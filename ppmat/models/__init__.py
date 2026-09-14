@@ -38,6 +38,8 @@ from ppmat.models.diffnmr.diffnmr import NMRNetCLIP
 from ppmat.models.dimenetpp.dimenetpp import DimeNetPlusPlus
 from ppmat.models.gpwno.GPWNO import GPWNO
 from ppmat.models.gpwno.graph_converter import GPWNOGraphConverter
+from ppmat.models.hienet.hienet import HIENet
+from ppmat.models.hienet.hienet_graph_converter import HIENetGraphConverter
 from ppmat.models.infgcn.infgcn import InfGCN
 from ppmat.models.mattergen.mattergen import MatterGen
 from ppmat.models.mattergen.mattergen import MatterGenWithCondition
@@ -79,6 +81,8 @@ __all__ = [
     "GPWNOGraphConverter",
     "SFIN",
     "SphereNet",
+    "HIENet",
+    "HIENetGraphConverter",
 ]
 
 # Warning:
