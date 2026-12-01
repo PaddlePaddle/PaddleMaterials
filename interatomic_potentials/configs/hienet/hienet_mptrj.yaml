@@ -1,0 +1,200 @@
+# HIENet training config (ppmat seven-section layout).
+
+Global:
+  do_train: True
+  do_eval: False
+  do_test: False
+
+  label_names: ['energy', 'force', 'stress']
+  graph_converter:
+    __class_name__: HIENetGraphConverter
+    __init_params__:
+      cutoff: 5.0
+
+  prim_eager_enabled: False
+
+Trainer:
+  max_epochs: 200
+  seed: 1
+  output_dir: ./output/hienet_mptrj
+  save_freq: 10
+  log_freq: 10
+  start_eval_epoch: 1
+  eval_freq: 1
+  # Pretrained model path, if null, no pretrained model will be loaded
+  pretrained_model_path: null
+  pretrained_weight_name: null
+  resume_from_checkpoint: null
+  use_amp: False
+  amp_level: 'O1'
+  # force/stress are energy derivatives, so eval must not run under no_grad
+  eval_with_no_grad: False
+  gradient_accumulation_steps: 1
+  best_metric_indicator: 'eval_metric'
+  # the key of the energy metric, which is named after its dataset label
+  name_for_best_metric: 'uncorrected_total_energy'
+  greater_is_better: False
+  compute_metric_during_train: True
+  metric_strategy_during_eval: 'step'
+  use_visualdl: False
+  use_wandb: False
+  use_tensorboard: False
+
+Model:
+  __class_name__: HIENet
+  __init_params__:
+    # dataset label keys (the raw MPtrj field names); the model maps
+    # uncorrected_total_energy to its energy output
+    property_names: ['uncorrected_total_energy', 'force', 'stress']
+    # species map: injected by build_model from the top-level Vocabulary entry,
+    # not written here (see "Configuration constants" in README.md)
+    config:
+      cutoff: 5.0
+      irreps_manual:
+        - '384x0e'
+        - '512x0e+128x1e+64x2e'
+        - '512x0e+128x1e+64x2e+32x3e'
+        - '512x0e+128x1e+64x2e+32x3e'
+        - '512x0e'
+      sh: "1x0e + 1x1e + 1x2e + 1x3e"
+      inv_features: [384, 384]
+      triplet_features: 512
+      num_invariant_conv: 1
+      use_comf_embedding: False
+      use_edge_conv: False
+      use_cgcnn_embedding: False
+      lmax: 3
+      lmax_edge: -1
+      lmax_node: -1
+      is_parity: False
+      radial_basis:
+        radial_basis_name: bessel
+        bessel_basis_num: 8
+      cutoff_function:
+        cutoff_function_name: poly_cut
+        poly_cut_p_value: 6
+      act_radial: silu
+      act_scalar:
+        e: silu
+        o: tanh
+      act_gate:
+        e: silu
+        o: tanh
+      conv_denominator: 35.989574 # 'avg_num_neigh'
+      weight_nn_hidden_neurons: [64, 64]
+      num_convolution_layer: 3
+      self_connection_type: linear
+      use_bias_in_linear: False
+      readout_as_fcn: False
+      _normalize_sph: True
+      dropout: 0.04 # dropout for mlps
+      dropout_attn: 0.08 # dropout on attention weigths
+      use_species_wise_shift_scale: True
+      train_shift_scale: False # allow shift/scale to be trainable params
+      train_denominator: False
+      # shift: elemwise_reference_energies is fitted by the training entry from
+      # the training set (same recipe as the original training entry); scale is
+      # the MPtrj force RMS. Both come from the weights when inferring or
+      # fine-tuning with released weights; explicit lists override.
+      shift: elemwise_reference_energies
+      scale: 0.799
+    loss_type: huber
+    huber_loss_delta: 0.01
+    loss_weights_dict:
+      energy: 1.0
+      force: 1.0
+      stress: 0.01
+
+Optimizer:
+  __class_name__: AdamW
+  __init_params__:
+    weight_decay: 0.001
+    lr:
+      __class_name__: Cosine
+      __init_params__:
+        learning_rate: 0.01
+        eta_min: 5e-6
+        warmup_epoch: 0
+        by_epoch: False
+
+Vocabulary: hienet_mptrj
+
+Metric:
+  # A metric pairs the prediction and the label of the same key, so the energy
+  # metric is named after its dataset label; the model exposes the energy
+  # prediction under that key as well.
+  uncorrected_total_energy:
+    __class_name__: IgnoreNanMetricWrapper
+    __init_params__:
+      __class_name__: paddle.nn.L1Loss
+      __init_params__: {}
+  force:
+    __class_name__: IgnoreNanMetricWrapper
+    __init_params__:
+      __class_name__: paddle.nn.L1Loss
+      __init_params__: {}
+  stress:
+    __class_name__: HIENetStressVoigtMetric
+    __init_params__: {}
+
+Dataset:
+  train:
+    dataset:
+      __class_name__: MPTrjDataset
+      __init_params__:
+        path: "./data/MPtrj_2022.9_full/train.json"
+        # label keys as stored in the split JSON
+        property_names: ['uncorrected_total_energy', 'force', 'stress']
+        build_structure_cfg:
+          format: dict
+          num_cpus: 10
+        build_graph_cfg: ${Global.graph_converter}
+        # kBar -> eV/A^3 (1 / 1602.1766208); sign preserved
+        filter_unvalid: False
+        transforms:
+          - __class_name__: Scale
+            __init_params__:
+              scale: 0.0006241509125883258
+              apply_keys: ['stress']
+        # keep the graph cache separate from configs using other converters
+        cache_path: "./data/MPtrj_2022.9_full_cache_hienet/train"
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: True
+        drop_last: True
+        batch_size: 48
+    loader:
+      num_workers: 0
+      use_shared_memory: False
+  val:
+    dataset:
+      __class_name__: MPTrjDataset
+      __init_params__:
+        path: "./data/MPtrj_2022.9_full/val.json"
+        property_names: ['uncorrected_total_energy', 'force', 'stress']
+        build_structure_cfg:
+          format: dict
+          num_cpus: 10
+        build_graph_cfg: ${Global.graph_converter}
+        filter_unvalid: False
+        transforms:
+          - __class_name__: Scale
+            __init_params__:
+              scale: 0.0006241509125883258
+              apply_keys: ['stress']
+        cache_path: "./data/MPtrj_2022.9_full_cache_hienet/val"
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: False
+        drop_last: False
+        batch_size: 48
+    loader:
+      num_workers: 0
+      use_shared_memory: False
+
+
+Predict:
+  graph_converter: ${Global.graph_converter}
+  eval_with_no_grad: False

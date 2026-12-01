@@ -61,7 +61,7 @@
 |--------|--------|--------------|
 | **物性予測** | MEGNet、iComformer、DimeNet++、SphereNet | MP2018、MP2024、JARVIS、QM9 など |
 | **構造生成** | MatterGen、DiffCSP | MP20、ALEX など |
-| **機械学習原子間ポテンシャル** | CHGNet、MatterSim、SphereNet | MPTRJ、MD17 など |
+| **機械学習原子間ポテンシャル** | CHGNet、MatterSim、SphereNet、HIENet | MPTRJ、MD17 など |
 | **電子構造** | InfGCN | QM9_ES、MP_ES、OMol25_MC_ES など |
 | **スペクトル解析** | DiffNMR | MSD_NMR など |
 | **スペクトル強調** | SFIN | SFIN-HAADF/BF など |

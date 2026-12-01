@@ -36,6 +36,8 @@ from ppmat.models.diffnmr.diffnmr import DiffPrior
 from ppmat.models.diffnmr.diffnmr import MolecularGraphFormer
 from ppmat.models.diffnmr.diffnmr import NMRNetCLIP
 from ppmat.models.dimenetpp.dimenetpp import DimeNetPlusPlus
+from ppmat.models.hienet.hienet import HIENet
+from ppmat.models.hienet.hienet_graph_converter import HIENetGraphConverter
 from ppmat.models.infgcn.infgcn import InfGCN
 from ppmat.models.mattergen.mattergen import MatterGen
 from ppmat.models.mattergen.mattergen import MatterGenWithCondition
@@ -75,6 +77,8 @@ __all__ = [
     "InfGCN",
     "SFIN",
     "SphereNet",
+    "HIENet",
+    "HIENetGraphConverter",
 ]
 
 # Warning:
@@ -177,6 +181,7 @@ MODEL_REGISTRY = {
     "infgcn_omol25_mc_5k_trimmed": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/infgcn/infgcn_omol25_mc_5k_trimmed.zip",
     "infgcn_qm9": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/infgcn/infgcn_qm9.zip",
     "diffnmr_msdnmr_nless15": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/spectrum_elucidation/diffnmr/diffnmr_msdnmr_nless15.zip",
+    "hienet_mptrj": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/hienet/hienet_mptrj.zip",
 }
 
 
@@ -191,9 +196,15 @@ def build_graph_converter(cfg: Dict, vocab=None):
     cfg = copy.deepcopy(cfg)
     class_name = cfg.pop("__class_name__")
     init_params = cfg.pop("__init_params__")
-    if vocab is not None:
+
+    cls = eval(class_name)
+    sig = inspect.signature(cls.__init__)
+    # vocab is injected only when the constructor declares it or accepts
+    # **kwargs, the same rule build_model applies to runtime dependencies.
+    accepts_kwargs = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
+    if vocab is not None and ("vocab" in sig.parameters or accepts_kwargs):
         init_params["vocab"] = vocab
-    graph_converter = eval(class_name)(**init_params)
+    graph_converter = cls(**init_params)
     logger.debug(str(graph_converter))
 
     return graph_converter
