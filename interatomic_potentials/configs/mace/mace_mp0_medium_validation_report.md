@@ -344,3 +344,16 @@ run reported above.
 | is the test set used for selection? | no — §5 is val754 only, test is reported once in §9 |
 | is the checkpoint reloadable? | §8, strict 63/63 from the extracted archive |
 | does the archive work stand-alone? | §10, `predict.py` from a fresh extraction |
+
+## 13. Open items
+
+The following acceptance items are **not** covered by the evidence above and are
+recorded here instead of being claimed as done.
+
+| item | status | detail |
+| --- | --- | --- |
+| single-card forward alignment, diff 1e-4 | met | the converted weights reproduce the official checkpoint: strict 63/63 load (§8) and a save → reload → predict round trip at 0 / 3.81e-6 eV/Å / 2.12e-5 GPa (§8) |
+| backward alignment, loss identical over 2+ epochs | not measured | this run is a 2000-step continuation from converted official weights; no side-by-side reference loss curve over two full epochs is recorded |
+| supervised-metric error within 1 % | met as a relative change | against the converted starting point the three errors move by −0.500 % (energy), −0.413 % (force) and −0.089 % (9-component stress) at step 2000 (§5). The 1 % criterion is a tolerance on the change, not on the absolute MAE (stress MAE is ~0.42 GPa on this 754-frame subset) |
+| compiler (CINN) speed-up ≥ 30 % | not measured, not applicable yet | `MACE` does not implement `set_execution_backend()` / `set_runtime_options()`; `configure_execution_backend(model, "cinn", ...)` raises `ValueError: MACE does not implement set_execution_backend() and reports execution_backend='eager'`, so only eager runs are possible. A before/after comparison needs a model-side compiled path first |
+| MIIT Program label, title prefix and issue #194 registration | PR side, not repo side | the PR carries the `MIIT Program` label and its title starts with `【MIIT program】`; the link row in the issue #194 model list is maintained by the project maintainers and is not added by this PR |

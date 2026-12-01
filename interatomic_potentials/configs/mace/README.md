@@ -47,9 +47,11 @@ validation subset of 754 frames / 60 materials from the MPtrj validation split.
 
 The released weights lower all three validation errors with respect to the
 converted starting point. A combined score
-`E / 17.0261 + F / 0.0614272 + S9 / 0.310582` (lower is better) was used to
-select step 2000 of the run. Per-step values, the checkpoint-selection rule and
-the validation of the reloaded archive are collected in the
+`E / 17.0261 + F / 0.0614272 + S / 0.310582` (lower is better) was used to
+select step 2000 of the run; its stress term is the 9-component MAE of the
+symmetric tensor, while the table above reports the 6-component MAE. Per-step
+values, the checkpoint-selection rule and the validation of the reloaded
+archive are collected in the
 [validation report](mace_mp0_medium_validation_report.md).
 
 ## Checkpoint and prediction
