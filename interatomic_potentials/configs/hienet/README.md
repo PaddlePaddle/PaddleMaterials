@@ -43,15 +43,13 @@ $$
 
 ### Configuration constants
 
-`_type_map`, `shift`, and `scale` in the `Model` section of `hienet_v3.yaml` are per-checkpoint constants carried by the released weights, not free hyperparameters: they are the concrete arrays the original training entry resolved at runtime from the symbolic entries of the upstream config:
+The `Model` section of `hienet_v3.yaml` carries no per-element arrays:
 
-- `chemical_species: auto` → the 89-species one-hot map,
-- `shift: elemwise_reference_energies` → per-element energy references,
-- `scale: forces_rms` → the normalization factor.
+- The species map comes from the top-level `Vocabulary: hienet_mptrj` entry: `build_vocab` loads the registered vocabulary and `build_model(vocab=...)` injects its `atomic_number_to_id` and `num_embeddings` into the model config.
+- `shift: elemwise_reference_energies` — per-element reference energies. When training from scratch, the training entry fits them from the training set before the first step (ridge regression of the total energy on the per-frame element counts, alpha 0.1, no intercept; the same recipe as the original training entry) and logs the resolved values.
+- `scale: 0.799` — the MPtrj force RMS, expanded to one value per species. `scale: force_rms` computes it from the training set instead.
 
-That entry script is not part of the AIRS original release, so the arrays stored in the released checkpoint are written out verbatim. Keep them unchanged when fine-tuning from or serving the released weights.
-
-Retraining from scratch on a new dataset requires recomputing them from that dataset (species list, per-element reference energies, force RMS), and other same-architecture checkpoints come with their own values — swap the three entries together with the weights.
+When inferring or fine-tuning from released weights, both `shift` and `scale` are restored from the checkpoint, overriding whatever the config resolves to. Explicit lists are used as-is. Without a training set (for example `predict.py` before the checkpoint is loaded) the symbolic `shift` resolves to zeros as a placeholder.
 
 ## Results
 

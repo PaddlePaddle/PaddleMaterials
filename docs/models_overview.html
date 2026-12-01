@@ -86,7 +86,7 @@
   <div class="card">
     <h4>interatomic_potentials/</h4>
     <p>原子间势（能量/力/应力）</p>
-    <p><span class="tag pred">预测式</span> &nbsp; <code>CHGNet</code> · <code>M3GNet</code>（MatterSim） · <code>SphereNet</code></p>
+    <p><span class="tag pred">预测式</span> &nbsp; <code>CHGNet</code> · <code>M3GNet</code>（MatterSim） · <code>SphereNet</code> · <code>HIENet</code></p>
     <div class="entry"><code>train.py</code> → BaseTrainer<br><code>predict.py</code> → PotentialPredictor</div>
   </div>
   <div class="card">
@@ -110,7 +110,7 @@
 </div>
 
 <h2 id="ov-predictor">预测式模型</h2>
-<p>8 个预测式模型的 <code>forward</code> <strong>完全一致</strong>：</p>
+<p>9 个预测式模型的 <code>forward</code> <strong>完全一致</strong>：</p>
 <pre><code>class MyModel(paddle.nn.Layer):
     def forward(self, data, return_loss=True, return_prediction=True):
         pred = self._forward(data)           # 内部前向（各模型不同）
@@ -137,6 +137,7 @@ flowchart LR
 <tr><td><code>SphereNet</code></td><td>性质/势</td><td>graph + triplet indices</td><td>能量 / 力</td></tr>
 <tr><td><code>CHGNet</code></td><td>势</td><td>graph（晶体 + angles）</td><td><code>energy_per_atom</code> · <code>force</code> · <code>stress</code> · <code>magmom</code></td></tr>
 <tr><td><code>M3GNet</code>（MatterSim）</td><td>势</td><td>graph（晶体/分子）</td><td>能量 / 力 / 应力</td></tr>
+<tr><td><code>HIENet</code></td><td>势</td><td>graph（晶体）</td><td><code>energy</code> · <code>force</code> · <code>stress</code></td></tr>
 <tr><td><code>SFIN</code></td><td>图像增强</td><td>image tensor</td><td>增强后的 <code>target_name</code> 图像</td></tr>
 </table>
 
@@ -180,14 +181,14 @@ flowchart TD
 <tr><td><code>DensityCollator</code></td><td>体密度场 batch（padding+mask）</td><td>电子结构</td></tr>
 <tr><td><code>MolecularSampler</code> · <code>StructureSampler</code></td><td>扩散采样编排</td><td>NMR、结构生成</td></tr>
 <tr><td><code>BasePredictor</code> → Field/Property/Potential/Spectrum</td><td>推理编排</td><td>预测式任务</td></tr>
-<tr><td><code>build_vocab</code></td><td>原子/键词表（注册+下载）</td><td>按需（电子结构、NMR）</td></tr>
+<tr><td><code>build_vocab</code></td><td>原子/键词表（注册+下载）</td><td>按需（电子结构、NMR、势）</td></tr>
 </table>
 
 <h2 id="ov-guide">选型建议</h2>
 <table>
 <tr><th>你的目标</th><th>推荐模型</th><th>理由</th></tr>
 <tr><td>预测分子/晶体标量性质</td><td><code>SphereNet</code> · <code>MEGNetPlus</code> · <code>DimeNetPlusPlus</code></td><td>成熟的 3D GNN，SE(3) 等变或消息传递</td></tr>
-<tr><td>预测能量/力/应力（势）</td><td><code>CHGNet</code> · <code>M3GNet</code>（MatterSim） · <code>SphereNet</code></td><td>含力/应力输出，适合 MD</td></tr>
+<tr><td>预测能量/力/应力（势）</td><td><code>CHGNet</code> · <code>M3GNet</code>（MatterSim） · <code>SphereNet</code> · <code>HIENet</code></td><td>含力/应力输出，适合 MD</td></tr>
 <tr><td>预测电子密度场</td><td><code>InfGCN</code></td><td>连续场算子学习，SE(3) 等变</td></tr>
 <tr><td>图像增强（STEM）</td><td><code>SFIN</code></td><td>专门的频谱图像增强网络</td></tr>
 <tr><td>从 NMR 谱生成分子</td><td><code>DiffNMR</code></td><td>扩散 + CLIP 条件</td></tr>

@@ -14,6 +14,7 @@
 
 # Adapted from https://github.com/divelab/AIRS (OpenMat/HIENet)
 
+import numbers
 from collections import OrderedDict
 from typing import Callable, Dict, List, Tuple
 
@@ -333,9 +334,14 @@ def build_E3_equivariant_model(config: dict, parallel=False):
     shift = config[KEY.SHIFT]
     scale = config[KEY.SCALE]
     train_shift_scale = config[KEY.TRAIN_SHIFT_SCALE]
-    rescale_module = (
-        SpeciesWiseRescale if config[KEY.USE_SPECIES_WISE_SHIFT_SCALE] else Rescale
-    )
+    species_wise = config[KEY.USE_SPECIES_WISE_SHIFT_SCALE]
+    # A scalar shift or scale is one value per species in the species-wise branch.
+    if species_wise:
+        if isinstance(shift, numbers.Real):
+            shift = [shift] * num_species
+        if isinstance(scale, numbers.Real):
+            scale = [scale] * num_species
+    rescale_module = SpeciesWiseRescale if species_wise else Rescale
     layers.update(
         {
             "rescale_atomic_energy": rescale_module(
