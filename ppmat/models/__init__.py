@@ -189,6 +189,7 @@ MODEL_REGISTRY = {
     "gpwno_mp": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/gpwno/gpwno_mp.zip",
     "gpwno_qm9": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/gpwno/gpwno_qm9.zip",
     "diffnmr_msdnmr_nless15": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/spectrum_elucidation/diffnmr/diffnmr_msdnmr_nless15.zip",
+    "hienet_mptrj": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/hienet/hienet_mptrj.zip",
 }
 
 
