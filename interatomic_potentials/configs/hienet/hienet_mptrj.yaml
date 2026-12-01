@@ -16,7 +16,7 @@ Global:
 Trainer:
   max_epochs: 200
   seed: 1
-  output_dir: ./output/hienet_v3
+  output_dir: ./output/hienet_mptrj
   save_freq: 10
   log_freq: 10
   start_eval_epoch: 1

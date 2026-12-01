@@ -46,7 +46,7 @@ $$
 
 ### Configuration constants
 
-`hienet_v3.yaml` carries no per-element arrays:
+`hienet_mptrj.yaml` carries no per-element arrays:
 
 - The species map is the registered vocabulary `hienet_mptrj`, named by the top-level `Vocabulary` entry of the config.
 - `shift` holds the per-element reference energies. With the default entry `elemwise_reference_energies`, a run that trains from scratch fits them from the training set before the first step, with the same recipe as the original training entry.
@@ -56,9 +56,9 @@ When inferring or fine-tuning from released weights, both `shift` and `scale` ar
 
 ## Results
 
-| Model Name | Dataset | Energy MAE (meV/atom) / Force MAE (meV/Å) / Stress MAE (kBar) | Config                      |
-| :--------- | :------ | :----------------------------------------------------------- | :-------------------------- |
-| hienet_v3  | MPtrj   | 6.77 / 24.82 / 2.31                                          | [hienet_v3](hienet_v3.yaml) |
+| Model Name   | Dataset | Energy MAE (meV/atom) / Force MAE (meV/Å) / Stress MAE (kBar) | Config                            |
+| :----------- | :------ | :------------------------------------------------------------ | :-------------------------------- |
+| hienet_mptrj | MPtrj   | 6.77 / 24.82 / 2.31                                           | [hienet_mptrj](hienet_mptrj.yaml) |
 
 **Note**: The model weights were converted from the [HIENet](https://github.com/divelab/AIRS) official torch implementation (the released checkpoint). We did not retrain the model on the full MPtrj dataset, so the MAE metrics in the table are cited from Table 2 of the original [paper](https://arxiv.org/abs/2503.05771) (validation split).
 
@@ -66,9 +66,9 @@ When inferring or fine-tuning from released weights, both `shift` and `scale` ar
 
 ```bash
 # multi-gpu training on MPtrj (the dataset archive downloads automatically)
-python -m paddle.distributed.launch --gpus="0,1,2,3" interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_v3.yaml
+python -m paddle.distributed.launch --gpus="0,1,2,3" interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_mptrj.yaml
 # single-gpu training on MPtrj
-python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_v3.yaml
+python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_mptrj.yaml
 ```
 
 ### Validation
@@ -76,7 +76,7 @@ python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/
 ```bash
 # Adjust program behavior on-the-fly using command-line parameters, e.g. --Global.do_eval=True
 
-python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_v3.yaml Global.do_eval=True Global.do_train=False Global.do_test=False Trainer.pretrained_model_path='your checkpoint path(*.pdparams)'
+python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_mptrj.yaml Global.do_eval=True Global.do_train=False Global.do_test=False Trainer.pretrained_model_path='your checkpoint path(*.pdparams)'
 ```
 
 ### Testing
@@ -84,7 +84,7 @@ python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/
 ```bash
 # Evaluate the model's performance on the test dataset.
 
-python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_v3.yaml Global.do_test=True Global.do_train=False Global.do_eval=False Trainer.pretrained_model_path='your checkpoint path(*.pdparams)'
+python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/hienet_mptrj.yaml Global.do_test=True Global.do_train=False Global.do_eval=False Trainer.pretrained_model_path='your checkpoint path(*.pdparams)'
 ```
 
 ### Prediction
@@ -94,10 +94,10 @@ python interatomic_potentials/train.py -c interatomic_potentials/configs/hienet/
 # The prediction results will be saved in a CSV file specified by the save_path parameter. Default save_path is 'result.csv'.
 
 # Mode 1: Leverage the registered pre-trained model. The implementation includes automated model download functionality, eliminating the need for manual configuration.
-python interatomic_potentials/predict.py --model_name='hienet_v3' --input_format=cif --input_path='./interatomic_potentials/example_data/cifs/'
+python interatomic_potentials/predict.py --model_name='hienet_mptrj' --input_format=cif --input_path='./interatomic_potentials/example_data/cifs/'
 
 # Mode 2: Use a custom configuration file and checkpoint.
-python interatomic_potentials/predict.py --config_path='interatomic_potentials/configs/hienet/hienet_v3.yaml' --checkpoint_path='./checkpoints/hienet_v3.pdparams' --input_format=cif --input_path='./interatomic_potentials/example_data/cifs/'
+python interatomic_potentials/predict.py --config_path='interatomic_potentials/configs/hienet/hienet_mptrj.yaml' --checkpoint_path='./checkpoints/hienet_mptrj.pdparams' --input_format=cif --input_path='./interatomic_potentials/example_data/cifs/'
 ```
 
 ## Citation

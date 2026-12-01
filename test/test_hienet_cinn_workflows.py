@@ -65,9 +65,7 @@ from ppmat.predictor import PotentialPredictor
 ALL_PROPERTIES = ("energy", "force", "stress")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-YAML = (
-    REPO_ROOT / "interatomic_potentials" / "configs" / "hienet" / "hienet_v3.yaml"
-)
+YAML = REPO_ROOT / "interatomic_potentials" / "configs" / "hienet" / "hienet_mptrj.yaml"
 # The released checkpoint and the pseudo-labeled frames live outside this
 # repository (see interatomic_potentials/configs/hienet/README.md);
 # HIENET_TEST_WORKSPACE points at the workspace holding them.
@@ -133,6 +131,7 @@ def fp64_build_hook():
     _model_build.build_E3_equivariant_model = _build_fp64
     yield
     _model_build.build_E3_equivariant_model = _ORIG_BUILD
+
 
 _CKPT = paddle.load(str(WEIGHTS))
 _CONFIG = dict(_CKPT["config"])
