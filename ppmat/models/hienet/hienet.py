@@ -70,6 +70,10 @@ class HIENet(RuntimeMixin, paddle.nn.Layer):
         train_dataset=None,
     ):
         super().__init__()
+        # Empty buffer read inside the runtime boundary (see _runtime_forward).
+        self.register_buffer(
+            "_eager_fallback_marker", paddle.zeros((0,)), persistent=False
+        )
         if vocab is not None:
             # Vocabulary-backed species mapping, injected into a shallow
             # config copy; the caller's dict is not mutated. The config
@@ -277,6 +281,13 @@ class HIENet(RuntimeMixin, paddle.nn.Layer):
     ):
         """Run the backbone numeric chain and differentiate the total energy
         w.r.t. the differentiable leaves (one numerical graph)."""
+        # Read for its effect on tracing, not for its value. An empty tensor
+        # in the traced values makes the SOT tracer skip compiling this call,
+        # so the whole boundary runs eagerly. The force and stress gradients
+        # are taken inside the boundary, so the forward and its paddle.grad
+        # calls must share one eager frame; a partially compiled boundary
+        # does not.
+        _ = self._eager_fallback_marker
         volume = paddle.sum(
             lattice[:, 0] * paddle.cross(lattice[:, 1], lattice[:, 2], axis=-1),
             axis=-1,
