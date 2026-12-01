@@ -6,13 +6,16 @@
 
 ## Abstract
 
-HIENet is a machine learning interatomic potential for crystalline materials that predicts total energy, per-atom forces, and the stress tensor from a periodic crystal graph. Rather than committing to a fully invariant or fully equivariant design, it mixes the two: one invariant message-passing layer (graph-transformer style, gated attention over scalar features) is followed by three equivariant layers built from tensor products with spherical harmonics up to l = 3. The energy is read out from invariant scalars, and forces and stress are computed as position and strain derivatives of the energy, so force conservation, force equilibrium, and stress symmetry hold by construction. Trained on the Materials Project Trajectory dataset, HIENet reports state-of-the-art energy/force/stress MAE with higher inference throughput than fully equivariant models such as EquiformerV2 and SevenNet. This directory contains the PaddlePaddle implementation, ported from the official torch release and verified against it in fp64.
+HIENet is a machine learning interatomic potential for crystalline materials that predicts total energy, per-atom forces, and the stress tensor from a periodic crystal graph. Rather than committing to a fully invariant or fully equivariant design, it mixes the two: one invariant message-passing layer (graph-transformer style, gated attention over scalar features) is followed by three equivariant layers built from tensor products with spherical harmonics up to l = 3. The energy is read out from invariant scalars, and forces and stress are computed as position and strain derivatives of the energy, so force conservation, force equilibrium, and stress symmetry hold by construction. Trained on the Materials Project Trajectory dataset, HIENet reports state-of-the-art energy/force/stress MAE with higher inference throughput than fully equivariant models such as EquiformerV2 and SevenNet. This directory contains the PaddlePaddle implementation.
 
 ## Datasets
 
-HIENet was trained on the Materials Project Trajectory (MPtrj) dataset; see the original [paper](https://arxiv.org/abs/2503.05771).
+HIENet is trained on the [Materials Project Trajectory (MPtrj) dataset](https://figshare.com/articles/dataset/Materials_Project_Trajectory_MPtrj_Dataset/23713842). It collects GGA/GGA+U static and relaxation trajectories of inorganic crystals:
 
-Training uses `hienet_v3.yaml` with the suite's `MPTrjDataset`: the dataset class reads the split JSON files (the archive downloads automatically when the configured `path` does not exist yet) and builds graphs through the HIENet converter. The model-contract labels are assembled in the config: the raw `uncorrected_total_energy` field (eV) feeds the energy term, forces pass through unchanged (eV/Å), and stress is scaled from kBar to eV/Å³ by an in-config `Scale` transform (factor 1/1602.1766208, sign preserved).
+- 145,923 unique compounds
+- 1,580,395 crystal structures
+
+Each structure carries the labels used for training: the uncorrected total energy (eV), forces (eV/Å), and the stress tensor (kBar).
 
 ## Models
 
@@ -43,13 +46,13 @@ $$
 
 ### Configuration constants
 
-The `Model` section of `hienet_v3.yaml` carries no per-element arrays:
+`hienet_v3.yaml` carries no per-element arrays:
 
-- The species map comes from the top-level `Vocabulary: hienet_mptrj` entry: `build_vocab` loads the registered vocabulary and `build_model(vocab=...)` injects its `atomic_number_to_id` and `num_embeddings` into the model config.
-- `shift: elemwise_reference_energies` — per-element reference energies. When training from scratch, the training entry fits them from the training set before the first step (ridge regression of the total energy on the per-frame element counts, alpha 0.1, no intercept; the same recipe as the original training entry) and logs the resolved values.
-- `scale: 0.799` — the MPtrj force RMS, expanded to one value per species. `scale: force_rms` computes it from the training set instead.
+- The species map is the registered vocabulary `hienet_mptrj`, named by the top-level `Vocabulary` entry of the config.
+- `shift` holds the per-element reference energies. With the default entry `elemwise_reference_energies`, a run that trains from scratch fits them from the training set before the first step, with the same recipe as the original training entry.
+- `scale` is the MPtrj force RMS, `0.799`, applied to every species; `force_rms` computes it from the training set instead.
 
-When inferring or fine-tuning from released weights, both `shift` and `scale` are restored from the checkpoint, overriding whatever the config resolves to. Explicit lists are used as-is. Without a training set (for example `predict.py` before the checkpoint is loaded) the symbolic `shift` resolves to zeros as a placeholder.
+When inferring or fine-tuning from released weights, both `shift` and `scale` are restored from the checkpoint. Explicit lists are used as they are.
 
 ## Results
 
@@ -96,37 +99,6 @@ python interatomic_potentials/predict.py --model_name='hienet_v3' --input_format
 # Mode 2: Use a custom configuration file and checkpoint.
 python interatomic_potentials/predict.py --config_path='interatomic_potentials/configs/hienet/hienet_v3.yaml' --checkpoint_path='./checkpoints/hienet_v3.pdparams' --input_format=cif --input_path='./interatomic_potentials/example_data/cifs/'
 ```
-
-## Accuracy Alignment
-
-Forward and training accuracy of the PaddlePaddle port were verified against the official torch implementation on a small pseudo-labeled validation set (Alexandria-derived structures labeled by the released weights). Three gates were run:
-
-| Gate                 | Comparison                                                              | Result                                                       |
-| :------------------- | :---------------------------------------------------------------------- | :----------------------------------------------------------- |
-| forward, fp64        | Paddle vs torch, 21-structure set                       | worst mean_abs: E 9.1e-13 / F 8.9e-15 / S 5.4e-16            |
-| contract wrapper     | ppmat contract model vs the ported full-chain forward                   | max_abs: E 3.6e-15 / F 5.8e-15 / S 1.6e-16 (tolerance 1e-10) |
-| training loss parity | 36 training steps (2 epochs × 18 steps), fp32 GPU                       | mean_rel across E/F/S/total: 2.1e-5 ~ 5.5e-5                 |
-
-The workflow tests can be reproduced from the repository root:
-
-```bash
-python -m pytest test/test_hienet_cinn_workflows.py -v   # 6 passed, 1 skipped (GPU-gated tier)
-```
-
-Across all three gates, the differences between the torch and PaddlePaddle implementations are at floating-point noise level.
-
-## CINN Acceleration
-
-Training can be switched to compiled execution by setting `Execution.backend=cinn` in the config yaml. The backend takes effect through `paddle.jit.to_static(backend="CINN")` with `full_graph=False`, i.e. the SOT tier.
-
-Steady-state training time per step (nvidia GPU, PaddlePaddle 3.4.0, batch 2, 40-frame subset, steady state = mean of epochs 2-5):
-
-| Mode            | steady-state s/step | Speedup |
-| :-------------- | :------------------ | :------ |
-| eager (default) | 0.495               | —       |
-| cinn (SOT)      | 0.479               | ~1.03x  |
-
-Training losses stay finite and consistent across the two modes, as checked by the workflow test.
 
 ## Citation
 
