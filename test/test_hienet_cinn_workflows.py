@@ -21,18 +21,23 @@ kernel path yields NaN force and stress for this model, while float64 runs
 clean, so float64 is the CPU truth form here. GPU compiled-execution parity
 is gated separately.
 
-Two workflow-specific patches:
+Three workflow-specific patches:
   - the harness Trainer config is patched to eval_with_no_grad=False
     (force/stress are paddle.grad outputs of the energy);
   - PotentialPredictor construction is patched around the registry
     builders: the model gets the float64 one-hot patch applied after the
     registry build, and the graph converter is wrapped to accept pymatgen
-    structures (the HIENet converter speaks ase Atoms).
+    structures (the HIENet converter speaks ase Atoms);
+  - the predictor config names the registered ``hienet_mptrj``
+    vocabulary, served from a local copy generated out of the checkpoint
+    config so the vocabulary -> model -> graph-converter chain runs
+    offline.
 """
 
 from __future__ import annotations
 
 import copy
+import json
 import os
 import types
 from pathlib import Path
@@ -40,6 +45,7 @@ from pathlib import Path
 import numpy as np
 import paddle
 import pytest
+from ase.data import chemical_symbols
 from ase.io import read
 from cinn_workflow_harness import WorkflowCase
 from cinn_workflow_harness import assert_gpu_cinn_matches_eager
@@ -48,6 +54,7 @@ from cinn_workflow_harness import assert_resume_parity
 from cinn_workflow_harness import requires_gpu_cinn
 
 import ppmat.models.hienet.model_build as _model_build
+import ppmat.vocab as _vocab
 from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.datasets.custom_data_type import ConcatNumpyWarper
 from ppmat.models.hienet.hienet import HIENet
@@ -76,10 +83,11 @@ if not (WEIGHTS.is_file() and DATA.is_file()):
         allow_module_level=True,
     )
 
-# float64 default dtype, session-scoped so the default is restored for any
-# other modules collected in the same run: the fp32 CPU kernel path yields
-# NaN force/stress for this model.
-@pytest.fixture(autouse=True, scope="session")
+# float64 default dtype, module-scoped so the default is restored before any
+# other module collected in the same run: the fp32 CPU kernel path yields
+# NaN force/stress for this model, and a leaked float64 default breaks models
+# built elsewhere without the cast hook below.
+@pytest.fixture(autouse=True, scope="module")
 def float64_default_dtype():
     original = paddle.get_default_dtype()
     paddle.set_default_dtype("float64")
@@ -88,8 +96,8 @@ def float64_default_dtype():
 
 
 # ---------------------------------------------------------------------------
-# float64 build hook (idempotent): the checkpoint stores float32 weights, so
-# every backbone parameter/buffer is cast on creation.
+# float64 build hook: the checkpoint stores float32 weights, so every
+# backbone parameter/buffer is cast on creation.
 # ---------------------------------------------------------------------------
 _ORIG_BUILD = _model_build.build_E3_equivariant_model
 
@@ -115,13 +123,16 @@ def _cast_fp64(model):
     return model
 
 
-if not getattr(_ORIG_BUILD, "_hienet_fp64_cast", False):
+def _build_fp64(cfg, parallel=False):
+    return _cast_fp64(_ORIG_BUILD(cfg, parallel=parallel))
 
-    def _build_fp64(cfg, parallel=False):
-        return _cast_fp64(_ORIG_BUILD(cfg, parallel=parallel))
 
-    _build_fp64._hienet_fp64_cast = True
+# module-scoped, so the hook does not leak into other test modules
+@pytest.fixture(autouse=True, scope="module")
+def fp64_build_hook():
     _model_build.build_E3_equivariant_model = _build_fp64
+    yield
+    _model_build.build_E3_equivariant_model = _ORIG_BUILD
 
 _CKPT = paddle.load(str(WEIGHTS))
 _CONFIG = dict(_CKPT["config"])
@@ -282,16 +293,56 @@ def test_state_dict_keys_are_unchanged_by_the_backend():
 # Workflow orchestration
 # ---------------------------------------------------------------------------
 @pytest.fixture
-def fp64_predictor_builders(monkeypatch):
+def offline_hienet_vocab(monkeypatch, tmp_path):
+    """Serve ``hienet_mptrj`` from a local raw-shape JSON, no network.
+
+    The file is generated from the checkpoint config's ``_type_map``
+    (element order = index order), built like the uploaded vocabulary. The
+    vocabulary builder is cached process-wide: a stale
+    entry would bypass the patched download hook, and the entry parsed
+    from the temporary file must not outlive the test, so the cache is
+    cleared on both sides.
+    """
+
+    tokens = [
+        {"value": chemical_symbols[z], "atomic_number": z}
+        for z, _ in sorted(_CONFIG["_type_map"].items(), key=lambda kv: kv[1])
+    ]
+    vocab_path = tmp_path / "hienet_mptrj_vocab.json"
+    vocab_path.write_text(
+        json.dumps(
+            {
+                "atom": {
+                    "type": "element",
+                    "num_embeddings": len(tokens),
+                    "tokens": tokens,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "ppmat.vocab.download.get_datasets_path_from_url",
+        lambda url, md5: str(vocab_path),
+    )
+    _vocab._build_vocab_from_name.cache_clear()
+    yield
+    _vocab._build_vocab_from_name.cache_clear()
+
+
+@pytest.fixture
+def fp64_predictor_builders(monkeypatch, offline_hienet_vocab):
     """Adapt PotentialPredictor construction to this module's needs.
 
     The model is built through the ppmat registry reflection, then gets the
     float64 one-hot patch (the session runs in float64); the converter is
-    wrapped to accept pymatgen structures, which the ppmat converters get
-    for free and the HIENet converter (ase Atoms) does not.
+    built through the registry builder as in production, then wrapped to
+    accept pymatgen structures, which the ppmat converters get for free
+    and the HIENet converter (ase Atoms) does not.
     """
 
     import ppmat.predictor.base as predictor_base
+    from ppmat.models import build_graph_converter as registry_build_graph_converter
     from ppmat.models import build_model as registry_build_model
 
     def fp64_build_model(cfg, vocab=None, **kwargs):
@@ -304,11 +355,8 @@ def fp64_predictor_builders(monkeypatch):
     def fp64_build_graph_converter(cfg, vocab=None):
         from pymatgen.io.ase import AseAtomsAdaptor
 
-        sub = dict(cfg)
-        cls_name = sub.pop("__class_name__")
-        params = sub.pop("__init_params__", {})
-        assert cls_name == "HIENetGraphConverter"
-        inner = HIENetGraphConverter(**params)
+        assert cfg["__class_name__"] == "HIENetGraphConverter"
+        inner = registry_build_graph_converter(cfg, vocab=vocab)
 
         def convert(structures):
             single = not isinstance(structures, list)
@@ -378,6 +426,7 @@ def _predictor_config(checkpoint_path, execution_backend="cinn"):
     predict_cfg["checkpoint_path"] = str(checkpoint_path)
     return {
         "Model": {"__class_name__": "HIENet", "__init_params__": params},
+        "Vocabulary": "hienet_mptrj",
         "Predict": predict_cfg,
     }
 

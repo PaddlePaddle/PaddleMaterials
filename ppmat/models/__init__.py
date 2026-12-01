@@ -195,9 +195,15 @@ def build_graph_converter(cfg: Dict, vocab=None):
     cfg = copy.deepcopy(cfg)
     class_name = cfg.pop("__class_name__")
     init_params = cfg.pop("__init_params__")
-    if vocab is not None:
+
+    cls = eval(class_name)
+    sig = inspect.signature(cls.__init__)
+    # vocab is injected only when the constructor declares it or accepts
+    # **kwargs, the same rule build_model applies to runtime dependencies.
+    accepts_kwargs = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
+    if vocab is not None and ("vocab" in sig.parameters or accepts_kwargs):
         init_params["vocab"] = vocab
-    graph_converter = eval(class_name)(**init_params)
+    graph_converter = cls(**init_params)
     logger.debug(str(graph_converter))
 
     return graph_converter

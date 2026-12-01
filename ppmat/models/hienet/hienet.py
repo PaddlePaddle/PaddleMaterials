@@ -39,6 +39,7 @@ from ppmat.models.common.runtime import runtime_boundary
 
 from . import _keys as KEY
 from . import model_build as _model_build  # late-bound import
+from . import normalization as _normalization
 
 TO_KB = 1602.1766208  # eV/A^3 -> kbar
 _STRESS_VOIGT_3x3 = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))
@@ -48,7 +49,13 @@ _ENERGY_LABEL_ALIASES = ("energy", "uncorrected_total_energy")
 
 
 class HIENet(RuntimeMixin, paddle.nn.Layer):
-    """HIENet potential with embedded loss (energy/force/stress)."""
+    """HIENet potential with embedded loss (energy/force/stress).
+
+    ``vocab`` (the output of ``build_vocab``) supplies the species mapping,
+    overriding the config entries. ``train_dataset`` resolves the symbolic
+    ``shift``/``scale`` entries of the config; without it they fall back to
+    placeholders. Explicit lists/arrays are used as they are.
+    """
 
     def __init__(
         self,
@@ -60,6 +67,7 @@ class HIENet(RuntimeMixin, paddle.nn.Layer):
         execution_backend: str = "eager",
         runtime_options: dict | None = None,
         vocab: dict | None = None,
+        train_dataset=None,
     ):
         super().__init__()
         if vocab is not None:
@@ -69,11 +77,13 @@ class HIENet(RuntimeMixin, paddle.nn.Layer):
             # vocab is supplied.
             atom = vocab["atom"]
             config = dict(config)
-            config[KEY.TYPE_MAP] = {
-                token["atomic_number"]: index
-                for index, token in enumerate(atom["tokens"])
-            }
+            config[KEY.TYPE_MAP] = dict(atom["atomic_number_to_id"])
             config[KEY.NUM_SPECIES] = atom["num_embeddings"]
+        energy_key = next(
+            (name for name in property_names if name in _ENERGY_LABEL_ALIASES),
+            "energy",
+        )
+        config = _normalization.resolve_normalization(config, train_dataset, energy_key)
         self._init_runtime(execution_backend, runtime_options)
         self.config = config
         self.cutoff = config[KEY.CUTOFF]
@@ -108,10 +118,16 @@ class HIENet(RuntimeMixin, paddle.nn.Layer):
         self._type_lut_data = lut
 
     def forward(self, data, return_loss=True, return_prediction=True):
+        """Return ``{"loss_dict", "pred_dict"}`` for a batch.
+
+        With ``return_loss`` (how the trainer calls the model) the energy
+        prediction is also exposed under its label key; ``predict()`` leaves
+        it out.
+        """
         assert (
             return_loss or return_prediction
         ), "At least one of return_loss or return_prediction must be True."
-        out = self._forward(data)
+        out = self._forward(data, expose_label_keys=return_loss)
         if not return_loss:
             out["loss_dict"] = {}
         if not return_prediction:
@@ -129,9 +145,13 @@ class HIENet(RuntimeMixin, paddle.nn.Layer):
             results.append({k: v.numpy() for k, v in result["pred_dict"].items()})
         return results if is_list else results[0]
 
-    def _forward(self, data):
+    def _forward(self, data, expose_label_keys=False):
         """Split Batch/Data into tensors + leaves, run the chain, assemble
-        the embedded loss and the prediction dict."""
+        the embedded loss and the prediction dict.
+
+        ``expose_label_keys`` adds the energy prediction under its label key
+        (see below); ``predict()`` leaves it out and keeps the canonical keys.
+        """
         graph = data["graph"]
 
         def _tensor(v):
@@ -191,6 +211,15 @@ class HIENet(RuntimeMixin, paddle.nn.Layer):
             num_atoms_per_graph=num_atoms,
         )
         pred_dict = {"energy": energy, "force": force, "stress": stress}
+        # The trainer pairs a prediction with its label by key, so the energy
+        # prediction is also exposed under its label key when the dataset
+        # names the label differently (e.g. uncorrected_total_energy). MPtrj
+        # stores a scalar label with one value per frame, hence the
+        # (num_graphs, 1) layout its metric masks against.
+        if expose_label_keys:
+            for name in self.property_names:
+                if name in _ENERGY_LABEL_ALIASES and name not in pred_dict:
+                    pred_dict[name] = energy.reshape([num_graphs, 1])
 
         loss_dict = {}
         total_loss = 0.0
