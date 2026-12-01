@@ -4,10 +4,13 @@
 CINN（开启 CINN），输出训练/推理精度及性能对比。它复用生产代码的
 `BaseTrainer.train_epoch` / `eval_epoch`，适用于已有模型配置和带标签数据集。
 
-2026-12-01 的 [A100 实测报告](A100_RESULTS_20261201.md) 包含 18 项默认对比、
-势能模型的静态图配置复测和 DimeNet++ 单卡复测。本次 A100 固定输入清单、
-默认 CINN 执行配置（`full_graph=false`）下 14/18 项通过；
-CHGNet/MatterSim 推理使用 `full_graph=true` 后通过，两个模型的训练仍有求导错误。
+2026-12-01 的 [PR #337 代码 A100 复测](A100_PR337_RESULTS_20261201.md)
+测试了提交 `5535c69`：18 项中 16 项通过，CHGNet/MatterSim 的 AST 训练仍因
+`pd_op.gather_nd_grad` 缺少梯度失败；两者 AST 推理通过。其他案例使用 SOT。
+报告给出逐项耗时、加速比、loss/metric 误差和首次调用成本。
+
+此前源码快照的 SOT 主矩阵、AST/Prim 补测和 DimeNet++ 隔离复测保留在
+[历史 A100 报告](A100_RESULTS_20261201.md)，两份报告的数值对应各自的源码与配置。
 
 | 模式 | 精度检查 | 计时范围 |
 | --- | --- | --- |
@@ -32,9 +35,10 @@ CHGNet/MatterSim 推理使用 `full_graph=true` 后通过，两个模型的训�
 --override Execution.__init_params__.full_graph=true
 ```
 
-本次 A100 主矩阵使用 SOT；CHGNet/MatterSim 的 AST 推理补测通过，AST 训练及
-AST 加 Prim 的训练仍失败。原有注册权重入口已为势能推理选择 AST；新入口保留
-YAML/命令行的显式配置，便于分别评估两种捕获方式。
+PR #337 的 A100 复测为 CHGNet/MatterSim 显式选择 AST，其余案例使用 SOT。
+两个势能模型推理通过、训练失败；Prim 补测属于历史源码快照。原有注册权重
+入口已为势能推理选择 AST；新入口保留 YAML/命令行的显式配置，便于分别评估
+两种捕获方式。
 
 ## 准备环境和数据
 
@@ -152,7 +156,8 @@ python benchmark/cinn/run_accuracy_matrix.py \
 ```
 
 CHGNet/MatterSim 的训练在此次 Paddle 3.3.1 软件栈上仍有二阶梯度错误；
-`full_graph=true` 和额外启用 `FLAGS_prim_all=true` 的失败记录均保留在报告中。
+当前提交的 AST 训练失败记录见 PR 复测报告；额外启用 `FLAGS_prim_all=true`
+的训练失败记录属于历史快照，见历史报告。
 
 ## 精度及性能口径
 
