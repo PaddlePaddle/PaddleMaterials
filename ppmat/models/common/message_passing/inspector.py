@@ -33,7 +33,7 @@ class Inspector(object):
         keys = []
         for func in func_names or list(self.params.keys()):
             keys += self.params[func].keys()
-        return keys
+        return list(dict.fromkeys(keys))
 
     def __implements__(self, cls, func_name: str) -> bool:
         if cls.__name__ == "MessagePassing":

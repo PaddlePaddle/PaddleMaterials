@@ -121,24 +121,22 @@ class MessagePassing(paddle.nn.Layer):
         self.inspector.inspect(self.message_and_aggregate, pop_first=True)
         self.inspector.inspect(self.update, pop_first=True)
         self.inspector.inspect(self.edge_update)
-        # Argument names as plain tuples in signature first-appearance order;
-        # traced iteration requires a tuple instead of a set.
+        # __collect__ iterates these names on every call. Iterating a set breaks
+        # the SOT graph, so keep them in a tuple.
         self.__user_args__ = tuple(
-            key
-            for key in self.inspector.ordered_keys(["message", "aggregate", "update"])
-            if key not in self.special_args
+            k
+            for k in self.inspector.ordered_keys(["message", "aggregate", "update"])
+            if k not in self.special_args
         )
         self.__fused_user_args__ = tuple(
-            key
-            for key in self.inspector.ordered_keys(
-                ["message_and_aggregate", "update"]
-            )
-            if key not in self.special_args
+            k
+            for k in self.inspector.ordered_keys(["message_and_aggregate", "update"])
+            if k not in self.special_args
         )
         self.__edge_user_args__ = tuple(
-            key
-            for key in self.inspector.ordered_keys(["edge_update"])
-            if key not in self.special_args
+            k
+            for k in self.inspector.ordered_keys(["edge_update"])
+            if k not in self.special_args
         )
         self.fuse = self.inspector.implements("message_and_aggregate")
         self._explain = False
