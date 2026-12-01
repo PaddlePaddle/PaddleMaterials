@@ -3,6 +3,10 @@
 本目录提供可复现的性能测试脚本。当前包含 CINN 注册权重性能测试，覆盖具备
 CINN 路径的 79 个权重。InfGCN 仅支持 eager，不在测试范围内。
 
+训练 loss、带标签推理 loss/metric，以及开启 CINN 前后的性能批量比较，使用
+[CINN 精度与性能批测](cinn/README.md) 中的 `run_accuracy_matrix.py`。
+此入口复用实际 YAML、数据集和 Trainer；下文的注册权重入口用于预测/采样耗时。
+
 ## 目录
 
 ```text

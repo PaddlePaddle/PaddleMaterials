@@ -1,0 +1,402 @@
+# Copyright (c) 2026 PaddlePaddle Authors. All Rights Reserved.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Benchmark one YAML workflow using the production Trainer loops.
+
+Paddle imports are lazy so the launcher, report and orchestration tests can run
+on a machine without CUDA or Paddle.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import math
+import os
+import statistics
+import subprocess
+import time
+import traceback
+from collections.abc import Mapping
+from pathlib import Path
+
+from accuracy_report import SCHEMA_VERSION
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def measure_passes(run, synchronize, reset, *, warmup, repeats, require_metric=False):
+    """Exclude compilation/warmup, then compare a fresh training trajectory."""
+    synchronize()
+    start = time.perf_counter()
+    run()
+    synchronize()
+    first = time.perf_counter() - start
+    for _ in range(warmup):
+        run()
+    synchronize()
+    # Restore parameters/buffers, recreate optimizer/scheduler, reset trainer
+    # state and RNG. Keep model-owned compiled runtimes to avoid recompiling.
+    reset()
+    losses, metrics, times = {}, {}, []
+    expected_keys = None
+    for _ in range(repeats):
+        synchronize()
+        start = time.perf_counter()
+        loss, metric = run()
+        synchronize()
+        times.append(time.perf_counter() - start)
+        if "loss" not in loss or (require_metric and not metric):
+            raise ValueError("Expected loss and, for inference, nonempty metric output")
+        keys = (set(loss), set(metric))
+        if expected_keys is not None and keys != expected_keys:
+            raise ValueError("Loss/metric keys changed between measured passes")
+        expected_keys = keys
+        for source, destination in ((loss, losses), (metric, metrics)):
+            for key, value in source.items():
+                value = float(value)
+                if not math.isfinite(value):
+                    raise ValueError(f"Nonfinite accuracy value: {key}={value}")
+                destination.setdefault(key, []).append(value)
+    return {
+        "first_seconds": first,
+        "warm_seconds": times,
+        "loss": losses,
+        "metric": metrics,
+    }
+
+
+class CachedLoader:
+    """Replay an already collated subset with fresh copies for mutating models."""
+
+    def __init__(self, batches, original):
+        self.batches = batches
+        self.dataset = original.dataset
+        self.batch_sampler = original.batch_sampler
+
+    def __len__(self):
+        return len(self.batches)
+
+    def __iter__(self):
+        return iter(copy.deepcopy(self.batches))
+
+
+def fingerprint(value) -> str:
+    """Hash numerical contents rather than tensor names or object addresses."""
+    digest = hashlib.sha256()
+
+    def visit(item):
+        # PGL Graph.numpy() returns the same graph after an in-place conversion.
+        # Handle graphs first so this conversion cannot recurse into itself.
+        if hasattr(item, "node_feat") and hasattr(item, "edges"):
+            visit(
+                {
+                    "num_nodes": item.num_nodes,
+                    "edges": item.edges,
+                    "node_feat": item.node_feat,
+                    "edge_feat": item.edge_feat,
+                    "graph_node_index": getattr(item, "graph_node_index", None),
+                    "graph_edge_index": getattr(item, "graph_edge_index", None),
+                }
+            )
+        elif hasattr(item, "numpy"):
+            converted = item.numpy()
+            if converted is item:
+                raise TypeError(f"Non-converting numpy() on {type(item).__name__}")
+            visit(converted)
+        elif hasattr(item, "dtype") and hasattr(item, "tobytes"):
+            digest.update(str((item.dtype, item.shape)).encode())
+            digest.update(item.tobytes())
+        elif isinstance(item, Mapping):
+            for key in sorted(item, key=str):
+                visit(str(key))
+                visit(item[key])
+        elif isinstance(item, (list, tuple)):
+            digest.update(str(len(item)).encode())
+            for child in item:
+                visit(child)
+        elif item is None or isinstance(item, (str, int, float, bool)):
+            digest.update(json.dumps(item, sort_keys=True).encode() + b"\0")
+        elif hasattr(item, "__dict__"):
+            visit(vars(item))
+        else:
+            raise TypeError(
+                f"Cannot fingerprint batch value of type {type(item).__name__}"
+            )
+
+    visit(value)
+    return digest.hexdigest()
+
+
+def build_workflow(request, output):
+    import paddle
+    from omegaconf import OmegaConf
+
+    from ppmat.datasets import build_dataloader
+    from ppmat.datasets import build_dataset_infos
+    from ppmat.datasets.transform import run_dataset_transform
+    from ppmat.metrics import build_metric
+    from ppmat.models import build_model
+    from ppmat.optimizer import build_optimizer
+    from ppmat.trainer.base_trainer import BaseTrainer
+    from ppmat.trainer.trainer_state import TrainerState
+    from ppmat.utils.eager_comp_setting import setting_eager_mode
+    from ppmat.utils.misc import set_random_seed
+    from ppmat.vocab import build_vocab
+
+    config = OmegaConf.merge(
+        OmegaConf.load(request["config"]), OmegaConf.from_dotlist(request["overrides"])
+    )
+    config = OmegaConf.to_container(config, resolve=True)
+    config_hash = hashlib.sha256(
+        json.dumps(config, sort_keys=True).encode()
+    ).hexdigest()
+    train_mode = request["mode"] == "train"
+    trainer_cfg = config["Trainer"]
+    if trainer_cfg.get("use_amp", False):
+        raise ValueError(
+            "CINN does not support AMP; "
+            "override Trainer.use_amp=false for both backends"
+        )
+    if trainer_cfg.get("resume_from_checkpoint"):
+        raise ValueError(
+            "Use a fixed pretrained checkpoint, not Trainer.resume_from_checkpoint"
+        )
+    if not train_mode and not config.get("Metric"):
+        raise ValueError(
+            "Inference requires a labelled dataset and a configured Metric"
+        )
+    set_random_seed(request["seed"])
+    global_cfg = config.get("Global", {})
+    setting_eager_mode(
+        global_cfg.get("prim_eager_enabled", False),
+        global_cfg.get("prim_backward_white_list"),
+    )
+    vocab = build_vocab(config.get("Vocabulary"))
+    dataset_cfg = config["Dataset"]
+    split = "train" if train_mode else request["eval_split"]
+    is_diffnmr = config["Model"]["__class_name__"] == "DiffNMR"
+    if dataset_cfg.get("split_dataset_ratio") is not None:
+        loaders = build_dataloader(dataset_cfg, vocab=vocab)
+    else:
+        needed = {split}
+        if is_diffnmr or dataset_cfg.get("transform"):
+            needed.add("train")
+        loaders = {
+            name: build_dataloader(dataset_cfg.get(name), vocab=vocab)
+            for name in sorted(needed)
+        }
+    loader = loaders.get(split)
+    if loader is None or len(loader) == 0:
+        raise ValueError(f"No batches in Dataset.{split}")
+    transform = dataset_cfg.get("transform")
+    if transform:
+        mean, std = run_dataset_transform(
+            transform["__class_name__"],
+            loaders["train"],
+            global_cfg["label_names"],
+            **transform.get("__init_params__", {}),
+        )
+        config["Model"]["__init_params__"].update(data_mean=mean, data_std=std)
+    dataset_infos = None
+    if is_diffnmr:
+        dataset_infos = build_dataset_infos(
+            config, dataloaders=loaders, vocab=vocab, recompute_statistics=False
+        )
+    clip = (
+        build_model(config["CLIP"], vocab=vocab, dataset_infos=dataset_infos)
+        if config.get("CLIP")
+        else None
+    )
+    batches = []
+    for batch in loader:
+        batches.append(batch)
+        if len(batches) == request["steps"]:
+            break
+    if not batches:
+        raise ValueError("Selected dataloader produced no batches")
+    batch_hash = fingerprint(batches)
+    cached_loader = CachedLoader(batches, loader)
+    # Data construction must not change the model initialization or dropout RNG.
+    set_random_seed(request["seed"])
+    model_cfg = copy.deepcopy(config["Model"])
+    model_cfg["__init_params__"]["execution_backend"] = "eager"
+    model = build_model(model_cfg, vocab=vocab, dataset_infos=dataset_infos, clip=clip)
+    trainer_cfg.update(
+        output_dir=str(output.parent / "trainer"),
+        seed=request["seed"],
+        compute_metric_during_train=False,
+        use_visualdl=False,
+        use_wandb=False,
+        use_tensorboard=False,
+        save_freq_steps=None,
+        eval_freq_steps=None,
+        max_iter=None,
+    )
+    if request.get("checkpoint"):
+        trainer_cfg.update(
+            pretrained_model_path=request["checkpoint"], pretrained_weight_name=None
+        )
+
+    def optimizer_factory():
+        if not train_mode:
+            return None, None
+        if not config.get("Optimizer"):
+            raise ValueError("Training requires Optimizer in the YAML config")
+        return build_optimizer(
+            config["Optimizer"], model, trainer_cfg["max_epochs"], len(loader)
+        )
+
+    optimizer, scheduler = optimizer_factory()
+    metrics = build_metric(config.get("Metric")) if not train_mode else None
+    ordinary = isinstance(metrics, dict) and all(
+        not hasattr(m, "update_step") for m in metrics.values()
+    )
+    execution = dict(config.get("Execution") or {}, backend=request["backend"])
+    trainer = BaseTrainer(
+        trainer_cfg,
+        model,
+        train_dataloader=cached_loader if train_mode else None,
+        val_dataloader=cached_loader if not train_mode else None,
+        optimizer=optimizer,
+        lr_scheduler=scheduler,
+        compute_metric_func_dict=metrics if ordinary else None,
+        execution_config=execution,
+    )
+    if metrics and not ordinary:
+        trainer.attach_metrics(
+            config["Metric"], model=model, dataset_infos=dataset_infos, clip=clip
+        )
+    initial_state = {key: value.clone() for key, value in model.state_dict().items()}
+    state_hash = fingerprint(initial_state)
+
+    def reset():
+        model.set_state_dict(initial_state)
+        model.clear_gradients()
+        trainer.optimizer, trainer.lr_scheduler = optimizer_factory()
+        trainer.state = TrainerState(epoch=1)
+        for metric in trainer.metric_modules.values():
+            if hasattr(metric, "reset"):
+                metric.reset()
+        set_random_seed(request["seed"])
+
+    def run():
+        # Record every microbatch as well as the Trainer aggregates: opposite
+        # errors in two batches must not cancel into a matching mean loss.
+        batch_losses = []
+
+        def capture_loss(layer, inputs, result):
+            batch_losses.append(
+                {
+                    key: value.detach()
+                    for key, value in result.get("loss_dict", {}).items()
+                }
+            )
+
+        handle = model.register_forward_post_hook(capture_loss)
+        try:
+            if train_mode:
+                _, loss, metric = trainer.train_epoch(cached_loader)
+            else:
+                _, loss, metric = trainer.eval_epoch(cached_loader)
+        finally:
+            handle.remove()
+        loss_values = {key: meter.avg for key, meter in loss.items()}
+        for index, values in enumerate(batch_losses):
+            for key, value in values.items():
+                loss_values[f"{key}/batch_{index:06d}"] = float(value)
+        return (
+            loss_values,
+            {key: meter.avg for key, meter in metric.items()},
+        )
+
+    trainer.state = TrainerState(epoch=1)
+    result = measure_passes(
+        run,
+        paddle.device.synchronize,
+        reset,
+        warmup=request["warmup"],
+        repeats=request["repeats"],
+        require_metric=not train_mode,
+    )
+    keys = [
+        ":".join(map(str, key)) for key in sorted(getattr(model, "_runtime_cache", {}))
+    ]
+    if request["backend"] == "cinn":
+        mode = "train" if train_mode else "eval"
+        if not any(key.startswith(f"cinn:{mode}:") for key in keys):
+            raise RuntimeError(
+                "CINN selected but measured workflow created no compiled runtime"
+            )
+    result.update(
+        config_hash=config_hash,
+        initial_state_hash=state_hash,
+        batch_hash=batch_hash,
+        steps=len(batches),
+        runtime_keys=keys,
+        device=paddle.get_device(),
+        cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
+        paddle_version=paddle.__version__,
+        gpu_name=paddle.device.cuda.get_device_name(),
+        scope="cached_batch_trainer_loop",
+        eval_split=split,
+        warm_median_seconds=statistics.median(result["warm_seconds"]),
+    )
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--request", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    request = json.loads(args.request.read_text(encoding="utf-8"))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    result = dict(request, schema_version=SCHEMA_VERSION, status="failed")
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    result["source_revision"] = (
+        revision.stdout.strip() if revision.returncode == 0 else None
+    )
+    try:
+        import paddle
+
+        paddle.set_device("gpu:0")
+        if (
+            not paddle.is_compiled_with_cuda()
+            or not paddle.base.is_compiled_with_cinn()
+        ):
+            raise RuntimeError(
+                "Paired benchmarks require a CUDA/CINN-enabled Paddle build"
+            )
+        result.update(build_workflow(request, args.output), status="passed")
+    # Preserve failures raised by arbitrary model code in a structured record.
+    except Exception as error:  # noqa: BLE001
+        result.update(
+            error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc()
+        )
+    args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(json.dumps(result, indent=2))
+    raise SystemExit(0 if result["status"] == "passed" else 1)
+
+
+if __name__ == "__main__":
+    main()
