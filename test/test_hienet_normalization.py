@@ -42,7 +42,7 @@ YAML = (
     / "interatomic_potentials"
     / "configs"
     / "hienet"
-    / "hienet_v3.yaml"
+    / "hienet_mptrj.yaml"
 )
 # The shape build_vocab() gives the atom role of an element vocabulary.
 VOCAB = {
