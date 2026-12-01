@@ -172,6 +172,15 @@ Optional fields include `material_id`, `spacegroup`, `energy`, and dataset split
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | diffcsp_mp20_ab_initio | mp20 | 13.71 | 37.19 | 99.21 | 73.60 | 0.429 | 1 | ~15.5 hours | [diffcsp_mp20_ab_initio.yaml](diffcsp_mp20_ab_initio.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/diffcsp/diffcsp_mp20_ab_initio.zip) |
 
+The ab initio row follows the MatterGen benchmark, which `GenerationMetric` implements:
+structures are relaxed with MatterSim 5M (the MatterGen evaluator defaults to 1M; pass
+`--potential_load_path=MatterSim-v1.0.0-5M.pth` for the same setting) and compared with the
+MatterGen reference dataset with MP2020 corrections. RMSD is the root-mean-square atomic
+displacement during relaxation, averaged over structures. Of the 1,000 generated structures, 110
+contain elements without a terminal phase in the reference dataset and are not evaluated, so the
+rates are over 890 structures; counting those 110 as not stable gives 12.20% S.U.N. and 33.10%
+stable.
+
 ---
 
 ## Command
@@ -219,6 +228,14 @@ python structure_generation/sample.py --model_name='diffcsp_mp20_ab_initio' --we
 
 # Mode 2: custom config + checkpoint
 python structure_generation/sample.py --config_path='structure_generation/configs/diffcsp/diffcsp_mp20_ab_initio.yaml' --checkpoint_path='./output/diffcsp_mp20_ab_initio/checkpoints/best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='by_dataloader'
+
+# Evaluation of ab initio generation: S.U.N., stable, unique and novel rates and relaxation RMSD
+# Download the MatterGen reference dataset (873 MB) once
+wget -P ./data https://huggingface.co/microsoft/mattergen/resolve/main/data-release/alex-mp/reference_MP2020correction.gz
+# Mode 1: pre-trained model
+python structure_generation/sample.py --model_name='diffcsp_mp20_ab_initio' --weights_name='best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='compute_metric' Sample.metrics.__class_name__=GenerationMetric Sample.metrics.__init_params__.reference_path='./data/reference_MP2020correction.gz'
+# Mode 2: custom config + checkpoint
+python structure_generation/sample.py --config_path='structure_generation/configs/diffcsp/diffcsp_mp20_ab_initio.yaml' --checkpoint_path='./output/diffcsp_mp20_ab_initio/checkpoints/best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='compute_metric'
 ```
 
 ---
