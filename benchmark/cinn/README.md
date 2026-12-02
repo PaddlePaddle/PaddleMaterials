@@ -4,14 +4,6 @@
 CINN（开启 CINN），输出训练/推理精度及性能对比。它复用生产代码的
 `BaseTrainer.train_epoch` / `eval_epoch`，适用于已有模型配置和带标签数据集。
 
-2026-12-01 的 [PR #337 代码 A100 复测](A100_PR337_RESULTS_20261201.md)
-测试了提交 `5535c69`：18 项中 16 项通过，CHGNet/MatterSim 的 AST 训练仍因
-`pd_op.gather_nd_grad` 缺少梯度失败；两者 AST 推理通过。其他案例使用 SOT。
-报告给出逐项耗时、加速比、loss/metric 误差和首次调用成本。
-
-此前源码快照的 SOT 主矩阵、AST/Prim 补测和 DimeNet++ 隔离复测保留在
-[历史 A100 报告](A100_RESULTS_20261201.md)，两份报告的数值对应各自的源码与配置。
-
 | 模式 | 精度检查 | 计时范围 |
 | --- | --- | --- |
 | `train` | 每个 batch 的总 loss、所有分项及轮次汇总 | forward、loss、backward、optimizer step |
@@ -35,10 +27,8 @@ CINN（开启 CINN），输出训练/推理精度及性能对比。它复用生�
 --override Execution.__init_params__.full_graph=true
 ```
 
-PR #337 的 A100 复测为 CHGNet/MatterSim 显式选择 AST，其余案例使用 SOT。
-两个势能模型推理通过、训练失败；Prim 补测属于历史源码快照。原有注册权重
-入口已为势能推理选择 AST；新入口保留 YAML/命令行的显式配置，便于分别评估
-两种捕获方式。
+原有注册权重入口为势能推理选择 AST；此配置入口保留 YAML/命令行的显式配置。
+测试输出写入指定的输出目录，实测报告、日志与结果 CSV 应留在本地，不加入源码提交。
 
 ## 准备环境和数据
 
@@ -65,7 +55,7 @@ python benchmark/cinn/run_accuracy_matrix.py \
   --output-dir output/cinn_smoke
 ```
 
-对默认清单执行完整批测：
+执行默认代表配置清单：
 
 ```bash
 python benchmark/cinn/run_accuracy_matrix.py \
@@ -75,8 +65,8 @@ python benchmark/cinn/run_accuracy_matrix.py \
 ```
 
 默认清单 `cases.json` 包含 MEGNet、ComFormer、DimeNet++、SphereNet QM9、CHGNet、
-MatterSim、SFIN、DiffNMR、DiffCSP 和 MatterGen 的代表配置。各案例的 GPU 测试状态、
-数据范围及性能结果见上述 A100 报告。默认 DiffCSP/MatterGen
+MatterSim、SFIN、DiffNMR、DiffCSP 和 MatterGen 的代表配置，覆盖 10 个模型系列；
+该清单不等于 `run_registry_matrix.py` 的全部 CINN 注册权重。默认 DiffCSP/MatterGen
 配置未提供评估 metric，因此仅列入 `train`；若要添加它们的 `infer`，应先在
 配置中提供适用于评估 forward 的 metric，脚本会拒绝空 metric。
 
@@ -147,7 +137,7 @@ python benchmark/cinn/run_accuracy_matrix.py --output-dir output/cinn_accuracy -
 任务的数据集或 checkpoint。若修改了这些文件的内容，或切换 Paddle/CUDA 环境、
 编译选项、环境变量，应使用新的输出目录或移除 `--resume` 重新运行。
 
-本次 A100 上已验证的势能模型推理配置为：
+势能模型的 AST 推理配置示例：
 
 ```bash
 python benchmark/cinn/run_accuracy_matrix.py \
@@ -155,9 +145,8 @@ python benchmark/cinn/run_accuracy_matrix.py \
   --override Execution.__init_params__.full_graph=true
 ```
 
-CHGNet/MatterSim 的训练在此次 Paddle 3.3.1 软件栈上仍有二阶梯度错误；
-当前提交的 AST 训练失败记录见 PR 复测报告；额外启用 `FLAGS_prim_all=true`
-的训练失败记录属于历史快照，见历史报告。
+势能训练需要高阶求导；如 Paddle 无法构建对应反向图，脚本会保存错误并将该项
+标为失败。切换编译配置或环境变量后，应使用新的输出目录重新运行。
 
 ## 精度及性能口径
 
