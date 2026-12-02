@@ -50,7 +50,8 @@ python -c "import paddle; print(paddle.__version__, paddle.is_compiled_with_cuda
 
 后两项应为 `True True`。首次使用注册权重时会下载并缓存模型包，需要网络和
 足够磁盘空间。按照对应配置准备真实标签数据；可通过清单或 `--override` 修改路径。
-数据读取、图构建、模型与 checkpoint 加载均在正式计时前完成。
+数据读取、Dataset 初始图构建、模型与 checkpoint 加载均在正式计时前完成。
+模型调用内部的动态图构建仍在计时范围内。
 以下命令在仓库根目录执行。
 
 仅列出或规划任务不需要安装 Paddle，也不下载模型包、不启动 GPU 进程：
@@ -202,6 +203,10 @@ python benchmark/cinn/run_accuracy_matrix.py \
    输入拷贝、Trainer 循环及日志，推理还包含 metric；不等同于纯 GPU kernel 延迟。
 6. `speedup = eager warm median / cinn warm median`；仅 `passed` 行输出加速比。
    数值失败时保留耗时供定位。
+
+`warm` 表示首次调用和预热之后的计时，不保证所有输入形状或动态拓扑都已完成
+编译。变化的执行路径仍可能触发图捕获、优化或编译，应同时查看各轮原始耗时，
+确认测量是否稳定。
 
 这些检查验证固定输入上的数值一致性，不代表完整训练收敛或完整测试集精度。
 首次调用、后续编译和系统负载可能影响延迟，应结合全部样本评估结果。
