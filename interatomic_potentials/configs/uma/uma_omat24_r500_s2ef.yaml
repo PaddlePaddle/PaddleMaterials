@@ -81,6 +81,7 @@ Dataset:
       __init_params__:
         path: ./data/OMat24/train/rattled-500
         build_graph_cfg: ${Global.graph_converter}
+        cache_path: ./data/OMat24/cache/train
         split: train
         property_names: ["energy", "forces"]
     loader:
@@ -100,6 +101,7 @@ Dataset:
       __init_params__:
         path: ./data/OMat24/val/rattled-500
         build_graph_cfg: ${Global.graph_converter}
+        cache_path: ./data/OMat24/cache/val
         split: val
         property_names: ["energy", "forces"]
     loader:

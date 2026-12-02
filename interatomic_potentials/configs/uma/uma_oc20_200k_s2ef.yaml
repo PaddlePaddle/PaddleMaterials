@@ -81,6 +81,7 @@ Dataset:
       __init_params__:
         path: ./data/oc20/uma_aselmdb/train
         build_graph_cfg: ${Global.graph_converter}
+        cache_path: ./data/oc20/uma_aselmdb/cache/train
         split: train
         property_names: ["energy", "forces"]
     loader:
@@ -100,6 +101,7 @@ Dataset:
       __init_params__:
         path: ./data/oc20/uma_aselmdb/val
         build_graph_cfg: ${Global.graph_converter}
+        cache_path: ./data/oc20/uma_aselmdb/cache/val
         split: val
         property_names: ["energy", "forces"]
         limit: 25000
@@ -120,6 +122,7 @@ Dataset:
       __init_params__:
         path: ./data/oc20/uma_aselmdb/test
         build_graph_cfg: ${Global.graph_converter}
+        cache_path: ./data/oc20/uma_aselmdb/cache/test
         split: test
         property_names: ["energy", "forces"]
     loader:

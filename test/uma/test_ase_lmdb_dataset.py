@@ -34,9 +34,10 @@ from ppmat.models import UMA
 from ppmat.utils import download
 
 
+@pytest.mark.parametrize("rank", [0, 1])
 @pytest.mark.parametrize("missing_path", [False, True])
 def test_omat24_cached_split_archives_are_isolated(
-    tmp_path, database_path, dataset_cache, graph_cfg, missing_path
+    tmp_path, database_path, dataset_cache, graph_cfg, missing_path, monkeypatch, rank
 ):
     paths = []
     for split in ("train", "val"):
@@ -49,6 +50,9 @@ def test_omat24_cached_split_archives_are_isolated(
             archive.addfile(directory)
             archive.add(database_path, arcname="rattled-500/sample.aselmdb")
 
+        # Materialize the archive as the node leader does before releasing peers.
+        download._decompress(str(cache_dir / "rattled-500.tar.gz"))
+        monkeypatch.setenv("PADDLE_RANK_IN_NODE", str(rank))
         for _ in range(2):
             dataset = OMat24Dataset(
                 build_graph_cfg=graph_cfg,
@@ -66,9 +70,10 @@ def test_omat24_cached_split_archives_are_isolated(
     assert paths[0] != paths[2]
 
 
+@pytest.mark.parametrize("rank", [0, 1])
 @pytest.mark.parametrize("nested", [False, True])
 def test_oc20_cached_archive_selects_each_split(
-    database_path, dataset_cache, graph_cfg, nested
+    database_path, dataset_cache, graph_cfg, nested, monkeypatch, rank
 ):
     cache_dir = dataset_cache
     cache_dir.mkdir(parents=True)
@@ -82,6 +87,8 @@ def test_oc20_cached_archive_selects_each_split(
                 database_path, f"{prefix}oc20/uma_aselmdb/{split}/sample.aselmdb"
             )
 
+    download._decompress(str(cache_dir / "uma_datasets.zip"))
+    monkeypatch.setenv("PADDLE_RANK_IN_NODE", str(rank))
     paths = []
     for split in ("train", "val", "test"):
         dataset = UMAOC20Dataset(build_graph_cfg=graph_cfg, split=split)
@@ -157,6 +164,7 @@ def test_uma_config_uses_registered_dataset_with_local_path(filename):
         assert params["split"] == split
         assert params["property_names"] == ["energy", "forces"]
         assert split in Path(params["path"]).parts
+        assert split in Path(params["cache_path"]).parts
         assert params["build_graph_cfg"] == config["Global"]["graph_converter"]
         if split != "train":
             assert settings["sampler"]["__init_params__"]["drop_last"] is False

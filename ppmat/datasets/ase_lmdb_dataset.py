@@ -65,6 +65,7 @@ class ASELMDBDataset(Dataset):
     md5: str | None = None
     splits: tuple[str, ...] | None = None
     download_subdir: str = ""
+    archive_subdir: str | None = None
     dataset_subdir: str = ""
 
     def __init__(
@@ -108,7 +109,9 @@ class ASELMDBDataset(Dataset):
                 root_path = download.get_path_from_url(url, cache_dir, self.md5)
             else:
                 root_path = download.get_datasets_path_from_url(url, self.md5)
-            package_path = osp.join(root_path, self.name)
+            # Non-leader ranks receive the extraction directory rather than
+            # the archive's top-level directory from the download utility.
+            package_path = osp.join(root_path, self.archive_subdir or self.name)
             if osp.isdir(package_path):
                 root_path = package_path
             relative_path = self.dataset_subdir.format(split=split)
@@ -347,6 +350,7 @@ class OMat24Dataset(ASELMDBDataset):
     )
     splits = ("train", "val")
     download_subdir = osp.join("{name}", "{split}")
+    archive_subdir = "rattled-500"
 
 
 class UMAOC20Dataset(ASELMDBDataset):
