@@ -12,12 +12,6 @@ slice and concat operations that support force-loss backpropagation.
 
 The pretrained package contains weights converted from upstream SevenNet-0.
 
-## Environment
-
-Run these commands from the repository root after following the
-[PaddleMaterials installation guide](../../../Install.md). The verification
-runs used a single GPU, Python 3.10, and PaddlePaddle GPU 3.3.0.
-
 ## Data
 
 For larger training runs, use the PaddleMaterials
