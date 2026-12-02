@@ -89,6 +89,11 @@ python benchmark/cinn/run_registry_matrix.py \
 顺序运行；不同注册权重可在不同 GPU 上并行。这也避免生产加载函数重复解压时，
 同一包的多个进程同时读写 checkpoint。
 
+注册模式未显式覆盖 `cache_path` 时，Dataset 缓存写入当前案例、模式输出目录下的
+`dataset_cache`，不同权重和模式使用独立目录；同一测试对的 eager/CINN 顺序复用
+该目录。清单或命令行显式指定的缓存路径仍按调用方设置使用，需避免并行任务写入
+同一目录。原始数据路径和完整数据集统计文件保持配置指定的位置。
+
 `--models` 与 `--cases` 是同一个筛选选项；默认清单中应使用完整注册名。
 
 ```bash

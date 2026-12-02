@@ -196,6 +196,51 @@ def load_benchmark_config(request, provenance=None, *, package_resolver=None):
     return config, directory
 
 
+def isolate_registered_dataset_caches(config, request, output):
+    """Keep default dataset caches private while preserving explicit overrides."""
+    if not request.get("registered_model"):
+        return
+
+    from omegaconf import OmegaConf
+
+    explicit = OmegaConf.to_container(
+        OmegaConf.from_dotlist(request.get("overrides") or []), resolve=False
+    )
+    cache_root = Path(output).parent / "dataset_cache"
+
+    def visit(node, path, options):
+        if isinstance(node, Mapping):
+            if str(node.get("__class_name__", "")).endswith("Dataset"):
+                selected = (
+                    options.get("__init_params__")
+                    if isinstance(options, Mapping)
+                    else None
+                )
+                if not isinstance(selected, Mapping) or "cache_path" not in selected:
+                    if node.get("__init_params__") is None:
+                        node["__init_params__"] = {}
+                    node["__init_params__"]["cache_path"] = str(
+                        cache_root.joinpath(*path)
+                    )
+            for key, child in node.items():
+                visit(
+                    child,
+                    (*path, str(key)),
+                    options.get(key) if isinstance(options, Mapping) else None,
+                )
+        elif isinstance(node, list):
+            for index, child in enumerate(node):
+                visit(
+                    child,
+                    (*path, str(index)),
+                    options[index]
+                    if isinstance(options, list) and index < len(options)
+                    else None,
+                )
+
+    visit(config.get("Dataset"), ("Dataset",), explicit.get("Dataset"))
+
+
 def load_registered_checkpoint(
     model, directory, weights_name=None, *, save_load_module=None
 ):
@@ -454,6 +499,7 @@ def build_workflow(request, output, provenance=None):
 
     provenance = provenance if provenance is not None else {}
     config, package_directory = load_benchmark_config(request, provenance)
+    isolate_registered_dataset_caches(config, request, output)
     normalized_config = copy.deepcopy(config)
     if normalized_config.get("Execution"):
         normalized_config["Execution"].pop("backend", None)

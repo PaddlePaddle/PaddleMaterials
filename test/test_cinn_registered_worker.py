@@ -215,6 +215,113 @@ class RegisteredWorkerTests(unittest.TestCase):
         config, _, _ = self.load(config=None)
         self.assertEqual(config["Model"], self.registered["Model"])
 
+    def test_registered_default_caches_are_private_to_each_case_and_backend_pair(self):
+        config = {
+            "Model": copy.deepcopy(self.registered["Model"]),
+            "Dataset": {
+                split: {
+                    "dataset": {
+                        "__class_name__": "QM9Dataset",
+                        "__init_params__": {
+                            "path": "/original/qm9/" + split + ".csv",
+                            "cache_path": "/shared/default-cache",
+                            "statistics_cache_path": "/original/full-statistics",
+                        },
+                    }
+                }
+                for split in ("train", "val")
+            },
+        }
+        config["Dataset"]["val"]["dataset"]["__init_params__"].pop("cache_path")
+        eager, cinn, other = (copy.deepcopy(config) for _ in range(3))
+        base = self.root / "case_a/train"
+        self.worker.isolate_registered_dataset_caches(
+            eager, dict(self.request, backend="eager"), base / "eager.json"
+        )
+        self.worker.isolate_registered_dataset_caches(
+            cinn, self.request, base / "cinn.json"
+        )
+        self.worker.isolate_registered_dataset_caches(
+            other,
+            dict(self.request, case="case_b", registered_model="case_b"),
+            self.root / "case_b/train/eager.json",
+        )
+        self.assertEqual(eager, cinn)
+        for split in ("train", "val"):
+            params = eager["Dataset"][split]["dataset"]["__init_params__"]
+            self.assertEqual(
+                params["cache_path"],
+                str(base / "dataset_cache/Dataset" / split / "dataset"),
+            )
+            self.assertNotEqual(
+                params["cache_path"],
+                other["Dataset"][split]["dataset"]["__init_params__"]["cache_path"],
+            )
+            self.assertEqual(
+                params["statistics_cache_path"], "/original/full-statistics"
+            )
+        self.assertEqual(eager["Model"], config["Model"])
+        self.assertEqual(
+            config["Dataset"]["train"]["dataset"]["__init_params__"]["cache_path"],
+            "/shared/default-cache",
+        )
+
+    def test_explicit_cache_overrides_are_respected_including_parent_mappings(self):
+        self.registered["Dataset"] = {
+            "dataset": {
+                "__class_name__": "JarvisDataset",
+                "__init_params__": {"path": "/original/jarvis"},
+            },
+            "split_dataset_ratio": {"train": 0.8, "val": 0.1, "test": 0.1},
+        }
+        for override, expected in (
+            (
+                "Dataset.dataset.__init_params__.cache_path=/explicit/cache",
+                "/explicit/cache",
+            ),
+            (
+                "Dataset.dataset.__init_params__={cache_path: /explicit/cache}",
+                "/explicit/cache",
+            ),
+            (
+                "Dataset.dataset={__init_params__: {cache_path: /explicit/cache}}",
+                "/explicit/cache",
+            ),
+            (
+                "Dataset={dataset: {__init_params__: {cache_path: /explicit/cache}}}",
+                "/explicit/cache",
+            ),
+            ("Dataset.dataset.__init_params__.cache_path=null", None),
+        ):
+            with self.subTest(override=override):
+                config, _, _ = self.load(overrides=[override])
+                self.worker.isolate_registered_dataset_caches(
+                    config,
+                    dict(self.request, overrides=[override]),
+                    self.root / "registered/infer/eager.json",
+                )
+                self.assertEqual(
+                    config["Dataset"]["dataset"]["__init_params__"]["cache_path"],
+                    expected,
+                )
+
+    def test_legacy_dataset_cache_configuration_remains_unchanged(self):
+        config = {
+            "Dataset": {
+                "dataset": {
+                    "__class_name__": "QM9Dataset",
+                    "__init_params__": {"cache_path": "/legacy/cache"},
+                }
+            }
+        }
+        original = copy.deepcopy(config)
+        request = dict(self.request)
+        request.pop("registered_model")
+        self.worker.isolate_registered_dataset_caches(
+            config, request, self.root / "legacy/eager.json"
+        )
+        self.assertEqual(config, original)
+
     def test_labelled_dataset_must_contain_the_registered_target(self):
         model = {"__init_params__": {"property_name": "band_gap"}}
         with self.assertRaisesRegex(self.worker.BenchmarkUnconfigured, "band_gap"):
