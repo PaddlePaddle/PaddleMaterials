@@ -28,9 +28,6 @@ The two solvents share a molecular GCN encoder. An interaction MPNN captures hyd
 
 ## Training
 
-Follow the [repository installation guide](../../../Install.md). The commands
-below were verified with Python 3.10 and PaddlePaddle 3.2.2.
-
 Prepare the binaryGamma composition split using the [split script](../../../ppmat/datasets/split_binary_activity_data.py).
 
 ```bash
