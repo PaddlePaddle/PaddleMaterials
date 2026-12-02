@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import paddle
 
+from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.utils.scatter import scatter_mean
 from ppmat.utils.scatter import scatter_sum
 
@@ -288,6 +289,15 @@ class GEGNNBinary(paddle.nn.Layer):
             prediction["d_excess_gibbs_energy_dx1"] = derivative
         return {"loss_dict": loss_dict, "pred_dict": prediction}
 
-    def predict(self, data):
-        _, _, output = self._forward(data)
-        return {self.property_name: output}
+    def predict(self, samples):
+        """Predict one mixture or a list of mixtures in a single forward pass."""
+        is_list = isinstance(samples, list)
+        if not is_list and samples["x1"].ndim == 2:
+            # A pre-collated batch retains the tensor output used by existing callers.
+            return {self.property_name: self._forward(samples)[2]}
+        if is_list and not samples:
+            return []
+        batch = DefaultCollator()(samples if is_list else [samples])
+        _, _, output = self._forward(batch)
+        results = [{self.property_name: row} for row in output.numpy()]
+        return results if is_list else results[0]

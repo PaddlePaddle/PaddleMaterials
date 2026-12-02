@@ -23,8 +23,8 @@ The two solvents share a molecular GCN encoder. An interaction MPNN captures hyd
 
 | Model | Dataset | Property | MAE (Val) | Config | Checkpoint |
 | --- | --- | --- | --- | --- | --- |
-| gegnn_binary_activity (1 edge feature) | binaryGamma | ln(gamma1), ln(gamma2) | — | [config](gegnn_binary_activity.yaml) | — |
-| gegnn_binary_activity (3 edge features) | binaryGamma | ln(gamma1), ln(gamma2) | — | [config](gegnn_binary_activity.yaml), `Model.__init_params__.edge_in_feats=3` | [checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip) |
+| gegnn_binary_activity (1 edge feature) | binaryGamma | ln(gamma1), ln(gamma2) | 0.024247 (five-fold mean) | [config](gegnn_binary_activity.yaml) | — |
+| gegnn_binary_activity (3 edge features) | binaryGamma | ln(gamma1), ln(gamma2) | Unavailable (trained on the full dataset) | [config](gegnn_binary_activity.yaml), `Model.__init_params__.edge_in_feats=3` | [checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip) |
 
 ## Training
 
@@ -53,7 +53,7 @@ python property_prediction/predict.py --config_path=property_prediction/configs/
 For the downloadable checkpoint:
 
 ```bash
-python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity.yaml --checkpoint_path=https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv Model.__init_params__.edge_in_feats=3
+python property_prediction/predict.py --model_name=gegnn_binary_activity --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
 ```
 
 ## Citation

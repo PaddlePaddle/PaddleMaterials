@@ -25,7 +25,6 @@ from ppmat.datasets.build_molecule import BuildMolecule
 from ppmat.datasets.build_solvent import BuildBinaryMixture
 from ppmat.datasets.build_solvent import BuildSolvent
 from ppmat.datasets.build_structure import BuildStructure
-from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.predictor.base import BasePredictor
 from ppmat.utils import logger
 
@@ -97,13 +96,12 @@ class PropertyPredictor(BasePredictor):
         """Predict one mixture or a batch from prebuilt solvent data."""
         build_mixture = BuildBinaryMixture()
         if isinstance(data1, Mapping):
-            samples = [build_mixture(data1, data2, x1)]
-        else:
-            samples = [
-                build_mixture(first, second, composition)
-                for first, second, composition in zip(data1, data2, x1, strict=True)
-            ]
-        return self._run_model(DefaultCollator()(samples))
+            return self._run_model(build_mixture(data1, data2, x1))
+        samples = [
+            build_mixture(first, second, composition)
+            for first, second, composition in zip(data1, data2, x1, strict=True)
+        ]
+        return self._run_model(samples)
 
     def from_mixture_csv(self, csv_path, save_path=None, batch_size=32):
         """Predict log activity coefficients for SMILES pairs in a CSV."""
@@ -134,7 +132,7 @@ class PropertyPredictor(BasePredictor):
             result = self.from_mixture(
                 first_components, second_components, compositions
             )
-            predictions.extend(result[self.model.property_name].numpy().reshape(-1, 2))
+            predictions.extend(row[self.model.property_name] for row in result)
         predictions = pd.DataFrame(predictions, columns=["ln_gamma1", "ln_gamma2"])
         results = records.copy()
         results[predictions.columns] = predictions

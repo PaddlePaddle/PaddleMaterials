@@ -333,7 +333,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
         predictor = object.__new__(PropertyPredictor)
         predictor._run_model = lambda data: data
         data = predictor.from_mixture(builder("CCO"), builder("O"), 0.5)
-        self.assertEqual(data["x1"].shape, (1, 1))
+        self.assertEqual(data["x1"].shape, (1,))
         self.assertEqual(data["g1"].num_graph, 1)
         self.assertNotIn("gamma", data)
 
@@ -481,13 +481,9 @@ class TestMixtureCSVPrediction(unittest.TestCase):
         )
         builder = solvent_builder()
         for index, row in records.iterrows():
-            expected = (
-                self.predictor.from_mixture(
-                    builder(row.smiles1), builder(row.smiles2), row.x1
-                )["gamma"]
-                .numpy()
-                .reshape(2)
-            )
+            expected = self.predictor.from_mixture(
+                builder(row.smiles1), builder(row.smiles2), row.x1
+            )["gamma"]
             np.testing.assert_allclose(
                 results.loc[index, ["ln_gamma1", "ln_gamma2"]].to_numpy(dtype=float),
                 expected,
