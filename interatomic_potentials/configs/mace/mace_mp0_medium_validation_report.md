@@ -2,7 +2,9 @@
 
 This report documents the Paddle training run of `mace_mp0_medium` that produced
 the checkpoint shipped in `mace_mp0_medium.zip`, together with the evidence used
-to accept it. §11 lists the checks that can be repeated with the published files.
+to accept it. Section 11 lists the commands that reproduce the released
+checkpoint, and Sections 13–15 record the cross-framework checks, the related
+model regressions and the items that remain open.
 
 Protocol:
 
@@ -345,15 +347,132 @@ run reported above.
 | is the checkpoint reloadable? | §8, strict 63/63 from the extracted archive |
 | does the archive work stand-alone? | §10, `predict.py` from a fresh extraction |
 
-## 13. Open items
+## 13. Cross-framework parity
 
-The following acceptance items are **not** covered by the evidence above and are
-recorded here instead of being claimed as done.
+The parity checks compare the Paddle port with the original PyTorch
+implementation under identical inputs. They are implementation checks, not a
+replacement for the released-checkpoint metrics in Sections 5 and 9.
+
+### 13.1 Protocol
+
+| item | value |
+| --- | --- |
+| PyTorch | 2.11.0+cu130 |
+| PaddlePaddle | 3.1.0 |
+| NumPy | 2.2.6 |
+| precision | float32, single process |
+| PyTorch weights | `2023-12-03-mace-128-L1_epoch-199.model`, SHA256 `01bfe22100139f424713cf921144e5509cbe353d67aa9fa1be9c6e1e0ed35845` |
+| Paddle weights | `mace_mp0_medium.pdparams`, SHA256 `527da5ce716ace8ee1104a5141f7c3d4f2aa8bfa962f167a0eb55cf300c1a45e` |
+| sample | `mp-654105-0-2`, 48 atoms, 2120 directed edges |
+| graph | 6.0 Å periodic neighbour list, same edges passed to both frameworks; input SHA256 `6a6cb3da0add46014669da54efde0f279441c44c16c967eee05b61260652309e` |
+| labels | `uncorrected_total_energy / natoms`, stored forces, `-0.1 * stress_kBar` |
+| loss | per-property flatten, mean SmoothL1 with delta 0.1, total `E + F + 0.1 S` |
+
+Both models were loaded strictly. The Paddle model consumed 63 of 63 model
+tensors; the converted file additionally carries 16 entries that the target
+model does not use. The 79 matched state entries are not bit-identical: their
+largest difference is 6.47e-7, so the output and gradient differences below
+include this conversion residual as well as floating-point operation order. The
+parity file is another Paddle conversion of the official checkpoint; it is not
+byte-identical to the step-0 archive in Section 8 (`1f3190e2…`), so the check
+certifies this conversion rather than re-running the archived step-0 file.
+
+### 13.2 Results on the fixed sample
+
+| quantity | max absolute difference | mean absolute difference |
+| --- | ---: | ---: |
+| energy per atom | 0 | 0 |
+| force, eV/Å | 1.29e-5 | 1.86e-6 |
+| stress, GPa | 6.74e-6 | 1.85e-6 |
+
+| loss term | PyTorch | Paddle | absolute difference |
+| --- | ---: | ---: | ---: |
+| total | 0.0263293423 | 0.0263290796 | 2.6e-7 |
+| energy | 7.5322941484e-6 | 7.5322941484e-6 | 0 |
+| force | 0.02455765940 | 0.02455751039 | 1.49e-7 |
+| stress | 0.01764150523 | 0.01764036901 | 1.14e-6 |
+
+The backward pass was compared over the 29 trainable tensors that both
+implementations share, 4,688,656 gradient elements in total. The largest
+absolute gradient difference is 3.84e-6 and the relative L2 difference,
+`||g_Torch − g_Paddle||₂ / ||g_Torch||₂`, is 8.39e-6.
+
+### 13.3 Historical 754-frame record
+
+An earlier revision compared PyTorch and Paddle predictions on the full
+validation subset: 754 frames / 29,766 atoms, float32 on one V100. That record
+is quoted as historical evidence and was not re-executed for this report. The
+predictions are `v19_torch_ref_all_fix.npz` (SHA256 `39f6da8f…be5cd6`) and
+`v20_pred_orig.npz` (SHA256 `5b59da1a…a3b28`), evaluated against the fixed
+subset file (SHA256 `4307e507…8d01`).
+
+| quantity | max absolute difference | mean absolute difference |
+| --- | ---: | ---: |
+| energy per atom, eV | 1.58e-5 | 3.46e-7 |
+| force, eV/Å | 1.53e-5 | 3.35e-7 |
+| stress, GPa | 6.56e-5 | 2.53e-6 |
+
+On the same frames and labels, the MAEs of the two implementations against the
+MPtrj labels are: energy 0.01702613 (PyTorch) and 0.01702608 (Paddle) eV/atom,
+force 0.06142722 and 0.06142722 eV/Å, and 9-component stress 0.31058204 and
+0.31058207 GPa.
+
+### 13.4 Reload consistency
+
+The released checkpoint reloads strictly (63/63 tensors) and a save → reload →
+predict round trip changes energy, force and stress by 0, 3.81e-6 eV/Å and
+2.12e-5 GPa (Section 8). For the parity checkpoint, saving and reloading the
+Paddle model reproduces all three predictions exactly (0 for E, F and S).
+
+### 13.5 Fine-tuning before and after
+
+The released weights differ from the converted starting point as follows
+(Sections 5 and 9; Paddle only, no PyTorch fine-tuned counterpart):
+
+| split | quantity | step 0 | step 2000 |
+| --- | --- | ---: | ---: |
+| val754 | energy, meV/atom | 17.0261 | 16.9411 |
+| val754 | force, eV/Å | 0.061427 | 0.061174 |
+| val754 | stress, GPa (6 comp.) | 0.422468 | 0.422105 |
+| test326 | energy, meV/atom | 13.9885 | 14.0511 |
+| test326 | force, eV/Å | 0.062960 | 0.062653 |
+| test326 | stress, GPa (6 comp.) | 0.458858 | 0.460272 |
+
+The force error decreases on both splits, energy and stress decrease on val754,
+and the small energy/stress increases on test326 lie inside the paired
+confidence intervals reported in Section 9.2.
+
+### 13.6 Limits
+
+- The fresh parity experiment covers one structure (48 atoms) and one batch. It
+  verifies the implementation and the backward pass, not a full-split rerun.
+- The 754-frame agreement is historical and was not re-executed here.
+- There is no side-by-side PyTorch/Paddle loss curve over two or more epochs,
+  and no PyTorch fine-tuning counterpart of the released weights.
+- The stress differences in Sections 13.2 and 13.3 are absolute differences
+  between outputs; they are not metric errors against labels.
+
+## 14. Related-model regression checks
+
+The review asked whether the shared e3nn/metrics changes affect other models.
+The checks below use the same code path on the PR head and on the base branch.
+
+| area | evidence | status |
+| --- | --- | --- |
+| CHGNet | strict 136/136 load, finite energy; force and stress are non-finite in the fixed two-step check on both the PR head and the base branch (`exit_code=1`) | not a pass; the failure pre-dates the PR but is unresolved |
+| MatterSim | strict 89/89 load; two samples with finite energy and force; finite loss and gradients; two optimiser steps change parameters by about 1e-3 | limited pass; no full training or metric-set evaluation |
+| InfGCN | 29-tensor QM9 checkpoint, finite forward/backward and one parameter update; PR-head loss/MAE 8.8297787/2.6475992, base 8.8063421/2.6441531 | functional pass; outputs are close but not identical |
+| metrics | fresh check of `IgnoreNanMetricWrapper`: masked MAE 0.6666667 for labels `[1, 0, 3, NaN]`, all-NaN label returns NaN, mismatched shape raises when flattening is off, and same-numel `[1,3,3]` vs `[3,3]` flattens to MAE 1.0 | wrapper behaviour passes; no dedicated repository test and no distributed/aggregation test |
+| custom einsum | fresh check of three equations used by MACE: value differences 0, 0 and 9.54e-7; first-gradient differences 0, 0 and 3.81e-6; second gradients finite. An earlier audit covered 76 equations with zero failures and confirmed that native `paddle.einsum` has no second-order gradient | pass for the covered equations; not a proof for arbitrary equations |
+
+## 15. Open items
 
 | item | status | detail |
 | --- | --- | --- |
-| single-card forward alignment, diff 1e-4 | met | the converted weights reproduce the official checkpoint: strict 63/63 load (§8) and a save → reload → predict round trip at 0 / 3.81e-6 eV/Å / 2.12e-5 GPa (§8) |
-| backward alignment, loss identical over 2+ epochs | not measured | this run is a 2000-step continuation from converted official weights; no side-by-side reference loss curve over two full epochs is recorded |
-| supervised-metric error within 1 % | met as a relative change | against the converted starting point the three errors move by −0.500 % (energy), −0.413 % (force) and −0.089 % (9-component stress) at step 2000 (§5). The 1 % criterion is a tolerance on the change, not on the absolute MAE (stress MAE is ~0.42 GPa on this 754-frame subset) |
-| compiler (CINN) speed-up ≥ 30 % | not measured, not applicable yet | `MACE` does not implement `set_execution_backend()` / `set_runtime_options()`; `configure_execution_backend(model, "cinn", ...)` raises `ValueError: MACE does not implement set_execution_backend() and reports execution_backend='eager'`, so only eager runs are possible. A before/after comparison needs a model-side compiled path first |
-| MIIT Program label, title prefix and issue #194 registration | PR side, not repo side | the PR carries the `MIIT Program` label and its title starts with `【MIIT program】`; the link row in the issue #194 model list is maintained by the project maintainers and is not added by this PR |
+| single-card forward alignment, diff ≤1e-4 | partially met | fresh single-sample force/stress differences are 1.29e-5 eV/Å and 6.74e-6 GPa (Section 13.2); the historical 754-frame differences are 1.53e-5 eV/Å and 6.56e-5 GPa (Section 13.3). No fresh full-split rerun exists |
+| backward alignment, loss identical over 2+ epochs | not met | one fixed batch gives a total-loss difference of 2.6e-7 and a maximum parameter-gradient difference of 3.84e-6; no two-epoch side-by-side loss curve is recorded |
+| supervised-metric error within 1 % | not established | val754 relative changes are −0.500 % (energy), −0.413 % (force) and −0.089 % (9-component stress); test326 changes are +0.448 %, −0.488 % and +0.308 %. The criterion does not state whether it applies to the absolute MAE or to the change, and the absolute stress MAE is about 0.42 GPa. It is therefore not claimed as passed |
+| compiler (CINN) speed-up ≥ 30 % | not applicable yet | `MACE` does not implement `set_execution_backend()` / `set_runtime_options()`, so only eager execution is available and a compiled/uncompiled comparison cannot be made |
+| CHGNet force/stress NaN | open | reproduced on both branches in the fixed check; needs a clean CHGNet run before any no-regression claim |
+| metrics and InfGCN full regression | open | the wrapper and the InfGCN step are exercised, but there is no repository test for metric aggregation and no full InfGCN metric-set comparison |
+| MIIT Program label, title prefix and issue #194 registration | PR side, not repo side | the PR carries the `MIIT Program` label and the `【MIIT program】` title prefix; the link row in the issue #194 model list is maintained by the project maintainers |

@@ -1,57 +1,96 @@
-# MACE-MP-0
+# MACE-MP-0 medium
 
-[MACE: Higher Order Equivariant Message Passing Neural Networks for Fast and Accurate Force Fields](https://arxiv.org/abs/2401.00096)
+MACE is an equivariant interatomic potential that constructs higher-order
+messages with atomic cluster expansion and predicts energies, forces and
+stresses from a single model. This directory contains the PaddlePaddle
+implementation of the MACE-MP-0 medium architecture (89 elements, H to Bi) and
+the released `mace_mp0_medium` weights. The released weights are obtained by
+fine-tuning the converted official MACE-MP-0 medium checkpoint on MPtrj for
+2000 optimisation steps with PaddlePaddle.
 
-MACE is an equivariant interatomic potential that predicts energies, forces and
-stresses with higher-order message passing. This directory provides the
-PaddlePaddle implementation of MACE-MP-0 medium and the released
-`mace_mp0_medium` weights, which cover 89 elements (H to Bi).
+## Model
 
-## Datasets
+The model follows the architecture of the original MACE paper; the schematic is
+given in Figure 1 of [Batatia et al. (2024)](https://arxiv.org/abs/2401.00096),
+and the implementation reproduces that computation graph without architectural
+modifications. Atomic numbers are embedded as node features. Pair distances are
+expanded in a Bessel radial basis and angles in spherical harmonics. Two
+interaction blocks propagate many-body messages through symmetric tensor
+contractions, and a non-linear readout produces the atomic energy. The total
+energy is the sum of the atomic energies, while forces and stresses are obtained
+by differentiating the total energy with respect to positions and strain.
 
-MACE-MP-0 is trained on the Materials Project Trajectory (MPtrj, 2022.9)
-dataset: 145,923 compounds / 1,580,395 structures at the GGA/GGA+U level, split
-into fixed train / val / test JSON files. The configs read the same MPtrj files
-as the CHGNet config (`./data/MPtrj_2022.9_full/{train,val,test}.json`), with
-energies taken from `uncorrected_total_energy`, forces as stored and stresses
-converted once from kBar with `-0.1 * stress_kBar`.
+The hyper-parameters are those of
+[`mace_mp0_medium.yaml`](mace_mp0_medium.yaml):
 
-## Models
+| parameter | value |
+| --- | --- |
+| cutoff `r_max` | 6.0 Å |
+| Bessel functions `num_bessel` | 10 |
+| maximum degree `max_ell` | 3 |
+| interaction blocks `num_interactions` | 2 |
+| hidden irreps | `128x0e+128x1o` |
+| radial MLP | `[64, 64, 64]` |
+| correlation order | 3 |
+| elements `num_elements` | 89 |
 
-`mace_mp0_medium` follows the released MACE architecture: atomic numbers are
-embedded as node features, distances are expanded with a Bessel radial basis,
-angles with spherical harmonics, and two interaction blocks pass higher-order
-(3-body) messages through symmetric tensor contractions; atomic energies are
-summed and forces/stresses are obtained by differentiating the total energy.
+### Data and labels
 
-Hyper-parameters are those of `mace_mp0_medium.yaml`: `r_max = 6.0 Å`,
-`num_bessel = 10`, `max_ell = 3`, `num_interactions = 2`,
-`hidden_irreps = 128x0e+128x1o`, `radial_MLP = [64, 64, 64]`, `correlation = 3`,
-`num_elements = 89`.
+Training and evaluation use the Materials Project Trajectory (MPtrj, 2022.9)
+dataset, the same files as the CHGNet configuration:
+`./data/MPtrj_2022.9_full/{train,val,test}.json`. The splits contain 145,923
+compounds and 1,580,395 structures at the GGA/GGA+U level. The training subset
+is material-disjoint from the validation and test subsets.
+
+Labels are used unchanged from MPtrj, except for the stress unit:
+
+- energy: `uncorrected_total_energy / natoms`, reported in meV/atom;
+- force: the stored MPtrj forces, reported in eV/Å;
+- stress: `-0.1 * stress_kBar`, reported in GPa, with aggregates over the six
+  independent components of the symmetric tensor unless stated otherwise.
+
+Graphs are built with a 6.0 Å cutoff, `canonical = False`, `primitive = False`
+and `niggli = False`, matching the model configuration.
+
+## Training
+
+The released weights are the result of 2000 optimiser steps starting from the
+official MACE-MP-0 medium weights converted to Paddle. Training uses Adam with
+weight decay 0, a constant learning rate of `1e-6`, the model's SmoothL1 loss
+with energy : force : stress weights `1 : 1 : 0.1`, global gradient clipping at
+10 and seed 42. Batches are packed to at most 112 atoms and 8 frames. The run
+used one Tesla V100-PCIE-16GB with a peak memory of 7,012 MB and took 11,791 s
+including in-loop validation. The 40,010-frame training subset is drawn from the
+MPtrj training split.
+
+The training configuration is
+[`mace_mp0_medium_finetune.yaml`](mace_mp0_medium_finetune.yaml):
+
+```bash
+python interatomic_potentials/train.py \
+  -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml
+```
+
+The converted starting weights are expected at
+`./weights/mace_mp0_medium_converted.pdparams`.
 
 ## Results
 
-All numbers below were produced by this Paddle implementation, on 1x
-Tesla V100-PCIE-16GB with PaddlePaddle 3.1.0 in float32, evaluated on a fixed
-validation subset of 754 frames / 60 materials from the MPtrj validation split.
+The table reports the released Paddle weights only, in float32. Validation ran
+on one Tesla V100-PCIE-16GB; 40 of the 326 test frames ran on CPU, with a
+negligible difference (Section 9 of the report). The validation set is a fixed
+subset of 754 frames from 60 materials of the MPtrj validation split; the test
+set contains the 326 frames that fit in memory, out of 340, and was opened once
+after checkpoint selection. All entries are MAEs in the units defined above.
 
-- **energy**: `uncorrected_total_energy / natoms`, MAE in meV/atom
-- **force**: MPtrj forces, MAE in eV/Å
-- **stress**: `-0.1 * stress_kBar`, MAE over the 6 independent components of the
-  symmetric tensor, in GPa
+| split | frames | Energy (meV/atom) | Force (eV/Å) | Stress (GPa) |
+| --- | ---: | ---: | ---: | ---: |
+| validation | 754 | 16.9411 | 0.061174 | 0.42211 |
+| test | 326 | 14.0511 | 0.062653 | 0.46027 |
 
-| Checkpoint | Energy MAE (meV/atom) | Force MAE (eV/Å) | Stress MAE (GPa) |
-| --- | ---: | ---: | ---: |
-| converted MACE-MP-0 medium | 17.0261 | 0.061427 | 0.42247 |
-| **`mace_mp0_medium` (2000 steps, released)** | **16.9411** | **0.061174** | **0.42211** |
-
-The released weights lower all three validation errors with respect to the
-converted starting point. A combined score
-`E / 17.0261 + F / 0.0614272 + S / 0.310582` (lower is better) was used to
-select step 2000 of the run; its stress term is the 9-component MAE of the
-symmetric tensor, while the table above reports the 6-component MAE. Per-step
-values, the checkpoint-selection rule and the validation of the reloaded
-archive are collected in the
+Per-step validation values, the pre-registered checkpoint-selection rule, the
+held-out test evaluation, the cross-framework parity checks and the reload
+verification are documented in the
 [validation report](mace_mp0_medium_validation_report.md).
 
 ## Checkpoint and prediction
@@ -60,7 +99,7 @@ archive are collected in the
 
 https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip
 
-| Artifact | SHA256 |
+| artifact | SHA256 |
 | --- | --- |
 | `mace_mp0_medium.zip` | `ef2eef766e4d485ed99507a1014d3cab704dd7a73e7cf5ee4393bf5a65dbbb08` |
 | packaged `checkpoints/best.pdparams` | `6182192a55304de567c9c544dce8568f2a37d8881e113e91a96c76ce461ccb96` |
@@ -71,8 +110,11 @@ Run from the repository root after installing the project dependencies:
 python interatomic_potentials/predict.py \
   --model_name=mace_mp0_medium --device=cpu \
   --input_format=cif --input_path=./interatomic_potentials/example_data/cifs/
+```
 
-# Alternatively, after extracting mace_mp0_medium.zip into the repository root:
+Alternatively, after extracting `mace_mp0_medium.zip` into the repository root:
+
+```bash
 python interatomic_potentials/predict.py \
   --config_path=mace_mp0_medium/mace_mp0_medium.yaml \
   --checkpoint_path=mace_mp0_medium/checkpoints/best.pdparams \
@@ -80,29 +122,19 @@ python interatomic_potentials/predict.py \
   --input_path=./interatomic_potentials/example_data/cifs/
 ```
 
-The archive ships its own YAML and checkpoint, so both entry points run as is.
+The archive contains its own YAML and checkpoint, so both entry points run
+without further preparation.
 
-## Training
+## Validation
 
-`mace_mp0_medium` is a Paddle training run of 2000 steps that starts from the
-official MACE-MP-0 medium weights converted to Paddle and trains them further
-on MPtrj. The run uses Adam (weight decay 0), a constant learning rate of `1e-6`,
-the model's own SmoothL1 loss with E : F : S weights `1 : 1 : 0.1`, gradient
-clipping at 10, seed 42, and batches packed to at most 112 atoms and 8 frames.
-It used 1x V100-PCIE-16GB, peak GPU memory 7,012 MB, and 11,791 s including
-in-loop validation. The 40,010-frame training subset is drawn from the MPtrj
-train split and excludes the validation and test splits.
-
-[mace_mp0_medium_finetune.yaml](mace_mp0_medium_finetune.yaml) is the
-configuration for this training setup:
-
-```bash
-python interatomic_potentials/train.py \
-  -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml
-```
-
-The converted starting weights are expected at
-`./weights/mace_mp0_medium_converted.pdparams`.
+The released checkpoint loads strictly into the model (63/63 tensors), and a
+save–reload–predict round trip reproduces the predictions to within 0, 3.81e-6
+eV/Å and 2.12e-5 GPa for energy, force and stress. Cross-framework checks
+against the original PyTorch implementation, on the converted checkpoint and a
+fixed sample, agree to 1.29e-5 eV/Å for forces, 6.74e-6 GPa for stresses and
+3.84e-6 for the largest parameter-gradient difference; the converted weights
+themselves differ from the PyTorch tensors by at most 6.47e-7. The limits of
+this evidence are stated in the validation report.
 
 ## Citation
 
