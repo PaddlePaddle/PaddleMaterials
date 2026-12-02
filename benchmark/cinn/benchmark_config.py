@@ -38,6 +38,302 @@ from accuracy_report import SCHEMA_VERSION
 ROOT = Path(__file__).resolve().parents[2]
 
 
+class BenchmarkUnconfigured(ValueError):
+    """A selected registry entry lacks a labelled workflow or dataset."""
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def resolve_registered_package(model_name):
+    """Use the same package resolver as registered Predictor/Sampler loading."""
+    from omegaconf import OmegaConf
+
+    from ppmat.models import MODEL_REGISTRY
+    from ppmat.utils import download
+    from ppmat.utils.model_package import get_model_config_path
+    from ppmat.utils.model_package import resolve_model_package_dir
+
+    extracted = download.get_weights_path_from_url(MODEL_REGISTRY[model_name])
+    directory = Path(resolve_model_package_dir(model_name, extracted))
+    path = Path(get_model_config_path(model_name, str(directory)))
+    config = OmegaConf.to_container(OmegaConf.load(path), resolve=True)
+    return config, directory, path
+
+
+def merge_workflow_fallback(fallback, packaged):
+    """Complete missing workflow settings without mixing different components."""
+    if not isinstance(fallback, Mapping) or not isinstance(packaged, Mapping):
+        return copy.deepcopy(packaged)
+    if (
+        fallback.get("__class_name__")
+        and packaged.get("__class_name__")
+        and fallback["__class_name__"] != packaged["__class_name__"]
+    ):
+        return copy.deepcopy(packaged)
+    merged = copy.deepcopy(fallback)
+    for key, value in packaged.items():
+        merged[key] = (
+            merge_workflow_fallback(merged[key], value)
+            if key in merged
+            else copy.deepcopy(value)
+        )
+    return merged
+
+
+def load_benchmark_config(request, provenance=None, *, package_resolver=None):
+    """Attach labelled workflow settings without replacing the package model.
+
+    Package sections remain authoritative. The local YAML may fill/complete the
+    Dataset, Trainer, Optimizer and Metric sections needed by Trainer. Registered
+    architecture, normalization, vocabulary and CLIP configuration are always
+    read from the actual registered package, never a representative model YAML.
+    """
+    from omegaconf import OmegaConf
+
+    provenance = provenance if provenance is not None else {}
+    fallback = (
+        OmegaConf.to_container(OmegaConf.load(request["config"]), resolve=True)
+        if request.get("config")
+        else {}
+    )
+    model_name = request.get("registered_model")
+    overrides = list(request.get("overrides", []))
+    if not model_name:
+        if not fallback:
+            raise BenchmarkUnconfigured("No workflow config was provided")
+        merged = OmegaConf.merge(fallback, OmegaConf.from_dotlist(overrides))
+        return OmegaConf.to_container(merged, resolve=True), None
+
+    if request.get("checkpoint"):
+        raise ValueError(
+            "Registered entries load their package checkpoint; "
+            "select weights_name instead of replacing checkpoint"
+        )
+    for item in overrides:
+        key = item.split("=", 1)[0]
+        if key.split(".", 1)[0] in {"Model", "Vocabulary", "CLIP"} and not (
+            key.endswith(".pretrained_path") or key.endswith(".pretrained_model_path")
+        ):
+            raise ValueError(
+                f"Registered model architecture override is unsupported: {key}; "
+                "only dependency checkpoint path remapping is allowed"
+            )
+
+    resolver = package_resolver or resolve_registered_package
+    package, directory, path = resolver(model_name)
+    directory, path = Path(directory), Path(path)
+    if not package.get("Model"):
+        raise ValueError(f"Registered package {model_name} has no Model section")
+    for item in overrides:
+        key = item.split("=", 1)[0]
+        if key.split(".", 1)[0] not in {"Model", "Vocabulary", "CLIP"}:
+            continue
+        value = package
+        for part in key.split("."):
+            if not isinstance(value, Mapping) or part not in value:
+                raise ValueError(
+                    f"Dependency path override is absent from registered package: {key}"
+                )
+            value = value[part]
+    provenance.update(
+        registered_model=model_name,
+        package_directory=str(directory),
+        package_config=str(path),
+        package_config_hash=file_sha256(path),
+    )
+    config = copy.deepcopy(package)
+    for section in ("Dataset", "Trainer", "Optimizer", "Metric"):
+        if fallback.get(section):
+            config[section] = merge_workflow_fallback(
+                fallback[section], config.get(section) or {}
+            )
+
+    # Resolve the same compiler defaults for eager/CINN so configuration hashes
+    # differ only when the actual workload differs, not by backend selection.
+    from common import execution_overrides
+
+    overrides = [
+        item
+        for item in execution_overrides(model_name, "cinn", overrides)
+        if item.split("=", 1)[0] != "Execution.backend"
+    ]
+    config = OmegaConf.to_container(
+        OmegaConf.merge(config, OmegaConf.from_dotlist(overrides)), resolve=True
+    )
+    if config["Model"]["__class_name__"] == "DiffNMR":
+        from ppmat.sampler import MolecularSampler
+
+        MolecularSampler._resolve_package_paths(
+            config, config_base_dir=str(directory), checkpoint_dir=None
+        )
+    if not config.get("Dataset"):
+        raise BenchmarkUnconfigured(
+            f"{model_name}: package and local configuration have no Dataset"
+        )
+    if not config.get("Trainer"):
+        raise BenchmarkUnconfigured(
+            f"{model_name}: package and local configuration have no Trainer"
+        )
+    train_mode = request["mode"] == "train"
+    if train_mode and not config.get("Optimizer"):
+        raise BenchmarkUnconfigured(f"{model_name}: training requires Optimizer")
+    if not train_mode and not config.get("Metric"):
+        raise BenchmarkUnconfigured(
+            f"{model_name}: labelled inference requires configured Metric"
+        )
+    if "eval_with_no_grad" in (config.get("Predict") or {}):
+        config["Trainer"]["eval_with_no_grad"] = config["Predict"]["eval_with_no_grad"]
+    config["Trainer"].update(
+        pretrained_model_path=None,
+        pretrained_weight_name=None,
+    )
+    return config, directory
+
+
+def load_registered_checkpoint(
+    model, directory, weights_name=None, *, save_load_module=None
+):
+    """Load with production priority and observe its actual selected file.
+
+    Each benchmark worker is an isolated process. This scoped observer wraps
+    only the terminal file loader while the authoritative load_pretrain chooses
+    best/latest/epoch/custom weights; it never reimplements that priority.
+    """
+    if save_load_module is None:
+        from ppmat.utils import save_load as save_load_module
+
+    selected = []
+    original = save_load_module._load_pretrain_from_path
+
+    def observe(path, loaded_model):
+        original(path, loaded_model)
+        selected.append(Path(f"{path}.pdparams"))
+
+    save_load_module._load_pretrain_from_path = observe
+    try:
+        save_load_module.load_pretrain(model, str(directory), weights_name)
+    finally:
+        save_load_module._load_pretrain_from_path = original
+    if len(selected) != 1:
+        raise RuntimeError("Could not identify the registered checkpoint loaded")
+    return {
+        "checkpoint_path": str(selected[0]),
+        "checkpoint_hash": file_sha256(selected[0]),
+    }
+
+
+def preflight_local_dataset(dataset_config, description):
+    """Avoid constructors that download raw datasets when local input is absent.
+
+    The labelled datasets used by the registered catalogue take their raw input
+    in dataset.__init_params__.path. Cache/statistics directories are outputs and
+    intentionally are not checked here. An unused MSDnmrDataset datadir kwarg is
+    likewise not treated as an alternative to its required CSV path.
+    """
+    dataset = (dataset_config or {}).get("dataset") or {}
+    params = dataset.get("__init_params__") or {}
+    source = params.get("path")
+    paths = source if isinstance(source, (list, tuple)) else [source]
+    if not paths:
+        raise BenchmarkUnconfigured(f"{description} has no local dataset path")
+    for value in paths:
+        if not isinstance(value, (str, os.PathLike)) or not str(value).strip():
+            raise BenchmarkUnconfigured(f"{description} has no local dataset path")
+        path = Path(value).expanduser()
+        path = path if path.is_absolute() else ROOT / path
+        if not path.exists():
+            raise BenchmarkUnconfigured(
+                f"{description} local dataset input is unavailable: {path}"
+            )
+
+
+def build_benchmark_loaders(
+    dataset_config,
+    split,
+    vocab=None,
+    *,
+    registered=False,
+    require_train=False,
+    build_loader=None,
+):
+    """Preflight every required input before constructing any registered loader."""
+    if build_loader is None:
+        from ppmat.datasets import build_dataloader as build_loader
+
+    try:
+        if dataset_config.get("split_dataset_ratio") is not None:
+            if registered:
+                preflight_local_dataset(dataset_config, "Dataset")
+            return build_loader(dataset_config, vocab=vocab)
+        needed = {split, "train"} if require_train else {split}
+        if registered:
+            for name in sorted(needed):
+                preflight_local_dataset(dataset_config.get(name), f"Dataset.{name}")
+        return {
+            name: build_loader(dataset_config.get(name), vocab=vocab)
+            for name in sorted(needed)
+        }
+    except FileNotFoundError as error:
+        raise BenchmarkUnconfigured(f"Labelled dataset unavailable: {error}") from error
+
+
+def required_label_names(model_config):
+    """Read loss targets from the supported model constructor/forward contract."""
+    params = model_config.get("__init_params__") or {}
+    model_class = model_config.get("__class_name__", "").rsplit(".", 1)[-1]
+    if model_class == "M3GNet":
+        # Its forward computes loss for every non-None prediction key.
+        return [
+            key
+            for key in (
+                params.get("energy_key", "energy"),
+                params.get("force_key", "force"),
+                params.get("stress_key", "stress"),
+            )
+            if key is not None
+        ]
+    if model_class == "SphereNet":
+        names = [params.get("property_name", "energy")]
+        derivatives = params.get("derivative_properties") or ()
+        derivatives = (derivatives,) if isinstance(derivatives, str) else derivatives
+        if "force" in derivatives:
+            names.append(params.get("force_key", "force"))
+        return names
+    if model_class == "SFIN":
+        return [params.get("target_name", "gt_enhance")]
+    if model_class == "CHGNet":
+        names = params.get("property_names")
+        if names is None:
+            names = ["energy_per_atom", "force", "stress", "magmom"]
+    elif model_class == "DimeNetPlusPlus":
+        names = params.get("property_names", "formation_energy_per_atom")
+    elif model_class in {"MEGNetPlus", "iComformer"}:
+        names = params.get("property_name", "formation_energy_per_atom")
+    else:
+        names = params.get("property_names", params.get("property_name"))
+    if isinstance(names, str):
+        names = [names]
+    return names if isinstance(names, (tuple, list)) else []
+
+
+def validate_labelled_batches(model_config, batches):
+    """Reject a mapped dataset that lacks the package's actual loss targets."""
+    names = required_label_names(model_config)
+    for index, batch in enumerate(batches):
+        if isinstance(batch, Mapping):
+            missing = [name for name in names if name not in batch]
+            if missing:
+                raise BenchmarkUnconfigured(
+                    f"Batch {index} lacks registered model labels: {missing}"
+                )
+
+
 def measure_passes(run, synchronize, reset, *, warmup, repeats, require_metric=False):
     """Exclude compilation/warmup, then compare a fresh training trajectory."""
     synchronize()
@@ -141,9 +437,8 @@ def fingerprint(value) -> str:
     return digest.hexdigest()
 
 
-def build_workflow(request, output):
+def build_workflow(request, output, provenance=None):
     import paddle
-    from omegaconf import OmegaConf
 
     from ppmat.datasets import build_dataloader
     from ppmat.datasets import build_dataset_infos
@@ -157,13 +452,15 @@ def build_workflow(request, output):
     from ppmat.utils.misc import set_random_seed
     from ppmat.vocab import build_vocab
 
-    config = OmegaConf.merge(
-        OmegaConf.load(request["config"]), OmegaConf.from_dotlist(request["overrides"])
-    )
-    config = OmegaConf.to_container(config, resolve=True)
+    provenance = provenance if provenance is not None else {}
+    config, package_directory = load_benchmark_config(request, provenance)
+    normalized_config = copy.deepcopy(config)
+    if normalized_config.get("Execution"):
+        normalized_config["Execution"].pop("backend", None)
     config_hash = hashlib.sha256(
-        json.dumps(config, sort_keys=True).encode()
+        json.dumps(normalized_config, sort_keys=True).encode()
     ).hexdigest()
+    provenance["config_hash"] = config_hash
     train_mode = request["mode"] == "train"
     trainer_cfg = config["Trainer"]
     if trainer_cfg.get("use_amp", False):
@@ -176,7 +473,7 @@ def build_workflow(request, output):
             "Use a fixed pretrained checkpoint, not Trainer.resume_from_checkpoint"
         )
     if not train_mode and not config.get("Metric"):
-        raise ValueError(
+        raise BenchmarkUnconfigured(
             "Inference requires a labelled dataset and a configured Metric"
         )
     set_random_seed(request["seed"])
@@ -189,21 +486,22 @@ def build_workflow(request, output):
     dataset_cfg = config["Dataset"]
     split = "train" if train_mode else request["eval_split"]
     is_diffnmr = config["Model"]["__class_name__"] == "DiffNMR"
-    if dataset_cfg.get("split_dataset_ratio") is not None:
-        loaders = build_dataloader(dataset_cfg, vocab=vocab)
-    else:
-        needed = {split}
-        if is_diffnmr or dataset_cfg.get("transform"):
-            needed.add("train")
-        loaders = {
-            name: build_dataloader(dataset_cfg.get(name), vocab=vocab)
-            for name in sorted(needed)
-        }
+    loaders = build_benchmark_loaders(
+        dataset_cfg,
+        split,
+        vocab,
+        registered=package_directory is not None,
+        require_train=is_diffnmr
+        or bool(dataset_cfg.get("transform") and not package_directory),
+        build_loader=build_dataloader,
+    )
     loader = loaders.get(split)
     if loader is None or len(loader) == 0:
-        raise ValueError(f"No batches in Dataset.{split}")
+        raise BenchmarkUnconfigured(f"No batches in Dataset.{split}")
+    if is_diffnmr and loaders.get("train") is None:
+        raise BenchmarkUnconfigured("DiffNMR requires Dataset.train statistics")
     transform = dataset_cfg.get("transform")
-    if transform:
+    if transform and not package_directory:
         mean, std = run_dataset_transform(
             transform["__class_name__"],
             loaders["train"],
@@ -213,28 +511,52 @@ def build_workflow(request, output):
         config["Model"]["__init_params__"].update(data_mean=mean, data_std=std)
     dataset_infos = None
     if is_diffnmr:
-        dataset_infos = build_dataset_infos(
-            config, dataloaders=loaders, vocab=vocab, recompute_statistics=False
-        )
+        try:
+            dataset_infos = build_dataset_infos(
+                config, dataloaders=loaders, vocab=vocab, recompute_statistics=False
+            )
+        except FileNotFoundError as error:
+            raise BenchmarkUnconfigured(
+                f"Dataset statistics unavailable: {error}"
+            ) from error
     clip = (
         build_model(config["CLIP"], vocab=vocab, dataset_infos=dataset_infos)
         if config.get("CLIP")
         else None
     )
     batches = []
-    for batch in loader:
-        batches.append(batch)
-        if len(batches) == request["steps"]:
-            break
+    try:
+        for batch in loader:
+            batches.append(batch)
+            if len(batches) == request["steps"]:
+                break
+    except FileNotFoundError as error:
+        raise BenchmarkUnconfigured(f"Labelled dataset unavailable: {error}") from error
     if not batches:
         raise ValueError("Selected dataloader produced no batches")
+    if package_directory is not None:
+        validate_labelled_batches(config["Model"], batches)
     batch_hash = fingerprint(batches)
     cached_loader = CachedLoader(batches, loader)
     # Data construction must not change the model initialization or dropout RNG.
     set_random_seed(request["seed"])
     model_cfg = copy.deepcopy(config["Model"])
+    model_identity = copy.deepcopy(model_cfg)
+    model_identity.get("__init_params__", {}).pop("execution_backend", None)
+    provenance["model_config_hash"] = hashlib.sha256(
+        json.dumps(model_identity, sort_keys=True).encode()
+    ).hexdigest()
     model_cfg["__init_params__"]["execution_backend"] = "eager"
     model = build_model(model_cfg, vocab=vocab, dataset_infos=dataset_infos, clip=clip)
+    if package_directory is not None:
+        from common import default_weights_name
+
+        weights_name = request.get("weights_name")
+        if weights_name is None:
+            weights_name = default_weights_name(request["registered_model"])
+        provenance.update(
+            load_registered_checkpoint(model, package_directory, weights_name)
+        )
     trainer_cfg.update(
         output_dir=str(output.parent / "trainer"),
         seed=request["seed"],
@@ -266,6 +588,7 @@ def build_workflow(request, output):
         not hasattr(m, "update_step") for m in metrics.values()
     )
     execution = dict(config.get("Execution") or {}, backend=request["backend"])
+    provenance["execution_options"] = copy.deepcopy(execution)
     trainer = BaseTrainer(
         trainer_cfg,
         model,
@@ -342,7 +665,7 @@ def build_workflow(request, output):
                 "CINN selected but measured workflow created no compiled runtime"
             )
     result.update(
-        config_hash=config_hash,
+        **provenance,
         initial_state_hash=state_hash,
         batch_hash=batch_hash,
         steps=len(batches),
@@ -376,6 +699,7 @@ def main():
     result["source_revision"] = (
         revision.stdout.strip() if revision.returncode == 0 else None
     )
+    provenance = {}
     try:
         import paddle
 
@@ -387,12 +711,15 @@ def main():
             raise RuntimeError(
                 "Paired benchmarks require a CUDA/CINN-enabled Paddle build"
             )
-        result.update(build_workflow(request, args.output), status="passed")
+        result.update(build_workflow(request, args.output, provenance), status="passed")
+    except BenchmarkUnconfigured as error:
+        result.update(status="unconfigured", error=str(error))
     # Preserve failures raised by arbitrary model code in a structured record.
     except Exception as error:  # noqa: BLE001
         result.update(
             error=f"{type(error).__name__}: {error}", traceback=traceback.format_exc()
         )
+    result.update(provenance)
     args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result["status"] == "passed" else 1)

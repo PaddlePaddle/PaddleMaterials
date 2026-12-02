@@ -28,6 +28,13 @@ from pathlib import Path
 import numpy as np
 import paddle
 
+try:
+    import common as cinn_common
+except ModuleNotFoundError as error:
+    if error.name != "common":
+        raise
+    from benchmark.cinn import common as cinn_common
+
 from ppmat.datasets.build_image import BuildImage
 from ppmat.datasets.build_molecule import BuildMolecule
 from ppmat.datasets.build_structure import BuildStructure
@@ -71,13 +78,11 @@ def build_graph(predictor, input_format: str, input_path: Path):
 
 # Force and stress models differentiate inside the compiled boundary, where SOT
 # capture can split paddle.grad from its input; they need full-graph capture.
-FULL_GRAPH_PREFIXES = ("mattersim_", "chgnet_", "spherenet_md17_")
+FULL_GRAPH_PREFIXES = cinn_common.FULL_GRAPH_PREFIXES
 
 
 def build_workflow(model_name: str, backend: str):
-    overrides = [f"Execution.backend={backend}"]
-    if backend == "cinn" and model_name.startswith(FULL_GRAPH_PREFIXES):
-        overrides.append("Execution.__init_params__.full_graph=true")
+    overrides = cinn_common.execution_overrides(model_name, backend)
     if model_name.startswith(("spherenet_qm9_", "dimenetpp_qm9_")):
         predictor = PropertyPredictor(
             model_name=model_name,
@@ -129,7 +134,7 @@ def build_workflow(model_name: str, backend: str):
     if model_name == "diffnmr_msdnmr_nless15":
         sampler = MolecularSampler(
             model_name=model_name,
-            weights_name="best.pdparams",
+            weights_name=cinn_common.default_weights_name(model_name),
             config_overrides=[
                 *overrides,
                 f"Sampler.data.dataset.__init_params__.path={DIFFNMR_DATA}",

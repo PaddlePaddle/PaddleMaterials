@@ -39,6 +39,11 @@ IDENTITY_FIELDS = (
     "warmup",
     "seed",
 )
+REGISTERED_HASH_FIELDS = (
+    "package_config_hash",
+    "checkpoint_hash",
+    "model_config_hash",
+)
 
 
 def validate_record(record: dict) -> None:
@@ -51,6 +56,20 @@ def validate_record(record: dict) -> None:
     for key in IDENTITY_FIELDS:
         if key not in record:
             raise ValueError(f"Missing provenance field: {key}")
+    if "registered_model" in record:
+        if (
+            not isinstance(record["registered_model"], str)
+            or not record["registered_model"]
+        ):
+            raise ValueError("Missing or invalid registered_model identity")
+        for key in REGISTERED_HASH_FIELDS:
+            value = record.get(key)
+            if (
+                not isinstance(value, str)
+                or len(value) != 64
+                or any(character not in "0123456789abcdef" for character in value)
+            ):
+                raise ValueError(f"Missing or invalid registered provenance: {key}")
     if record.get("backend") not in {"eager", "cinn"}:
         raise ValueError("Invalid backend")
     if not isinstance(record["steps"], int) or record["steps"] < 1:
@@ -114,16 +133,67 @@ def compare_pair(
         "eager_status": (eager or {}).get("status"),
         "cinn_status": (cinn or {}).get("status"),
     }
+    registered = (eager or {}).get("registered_model") or (cinn or {}).get(
+        "registered_model"
+    )
+    if registered:
+        row["registered_model"] = registered
     try:
         if not eager or not cinn:
             raise ValueError("Missing eager or CINN result")
-        validate_record(eager)
-        validate_record(cinn)
         if eager["backend"] != "eager" or cinn["backend"] != "cinn":
             raise ValueError("Backend identity does not match result path")
+        failures = [
+            f"{name}: {record.get('error', 'Worker did not pass')}"
+            for name, record in (("eager", eager), ("cinn", cinn))
+            if record.get("status") not in {"passed", "unconfigured"}
+        ]
+        if failures:
+            raise ValueError("; ".join(failures))
+        for key in ("case", "mode", "run_id", "registered_model"):
+            if eager.get(key) != cinn.get(key):
+                raise ValueError(
+                    f"Incomparable {key}: {eager.get(key)!r} != {cinn.get(key)!r}"
+                )
+        if "unconfigured" in {eager["status"], cinn["status"]}:
+            for record in (eager, cinn):
+                if record.get("schema_version") != SCHEMA_VERSION:
+                    raise ValueError("Unsupported or missing result schema")
+                if (
+                    not isinstance(record.get("case"), str)
+                    or not record["case"]
+                    or record.get("mode") not in {"train", "infer"}
+                    or not isinstance(record.get("run_id"), str)
+                    or not record["run_id"]
+                ):
+                    raise ValueError("Missing or invalid unconfigured request identity")
+                if record["status"] == "unconfigured" and (
+                    not isinstance(record.get("error"), str)
+                    or not record["error"].strip()
+                ):
+                    raise ValueError("Unconfigured workflow requires an error reason")
+                if record["status"] == "passed":
+                    validate_record(record)
+            row.update(
+                status="unconfigured",
+                error="; ".join(
+                    f"{name}: {record.get('error', 'Workflow is not configured')}"
+                    for name, record in (("eager", eager), ("cinn", cinn))
+                    if record["status"] == "unconfigured"
+                ),
+            )
+            return row
+        validate_record(eager)
+        validate_record(cinn)
         for key in IDENTITY_FIELDS:
             if eager[key] != cinn[key]:
                 raise ValueError(f"Incomparable {key}: {eager[key]!r} != {cinn[key]!r}")
+        if registered:
+            for key in REGISTERED_HASH_FIELDS:
+                if eager[key] != cinn[key]:
+                    raise ValueError(
+                        f"Incomparable {key}: {eager[key]!r} != {cinn[key]!r}"
+                    )
         loss = compare_values(
             eager.get("loss", {}), cinn.get("loss", {}), eager["repeats"], atol, rtol
         )
@@ -201,25 +271,154 @@ def read_record(path: Path) -> dict:
         return {"status": "failed", "error": f"{path}: {error}"}
 
 
+def registered_selection(root: Path) -> list[dict]:
+    """Read the authoritative selected jobs when registered weights are present."""
+    path = root / "selection.json"
+    if not path.exists():
+        return []
+    try:
+        selected = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Cannot read benchmark selection: {error}") from error
+    if not isinstance(selected, list):
+        raise ValueError("Benchmark selection must be a list of jobs")
+    if not any(
+        isinstance(job, dict) and job.get("registered_model") for job in selected
+    ):
+        return []
+    pairs = set()
+    for job in selected:
+        if (
+            not isinstance(job, dict)
+            or not isinstance(job.get("case"), str)
+            or not job["case"]
+            or job.get("mode") not in {"train", "infer"}
+            or (
+                job.get("registered_model") is not None
+                and (
+                    not isinstance(job["registered_model"], str)
+                    or not job["registered_model"]
+                )
+            )
+        ):
+            raise ValueError("Invalid selected benchmark job")
+        pair = (job["case"], job["mode"])
+        if pair in pairs:
+            raise ValueError(f"Duplicate selected benchmark pair: {pair}")
+        pairs.add(pair)
+    return selected
+
+
+def registered_coverage(
+    selected: list[dict], rows: list[dict], missing: set[tuple[str, str]]
+) -> dict:
+    """Keep every requested registered weight and mode, including unavailable ones."""
+    by_pair = {(row["case"], row["mode"]): row for row in rows}
+    requested = {
+        (job["case"], job["mode"]): job
+        for job in selected
+        if job.get("registered_model")
+    }
+    weights = sorted({job["registered_model"] for job in requested.values()})
+    models = []
+    for weight in weights:
+        model_rows = [
+            by_pair[pair]
+            for pair, job in requested.items()
+            if job["registered_model"] == weight
+        ]
+        models.append(
+            {
+                "registered_model": weight,
+                "modes": {row["mode"]: row["status"] for row in model_rows},
+                "all_modes_passed": all(
+                    row["status"] == "passed" for row in model_rows
+                ),
+                "has_unconfigured_modes": any(
+                    row["status"] == "unconfigured" for row in model_rows
+                ),
+                "has_successful_execution": any(
+                    row["eager_status"] == row["cinn_status"] == "passed"
+                    for row in model_rows
+                ),
+            }
+        )
+    registered_rows = [by_pair[pair] for pair in requested]
+    counts = {
+        "passed": sum(row["status"] == "passed" for row in registered_rows),
+        "accuracy_failed": sum(
+            row["status"] == "accuracy_failed" for row in registered_rows
+        ),
+        # Invalid pairs include crashes, missing records and incomparable
+        # identities; none of these is an observed numerical accuracy failure.
+        "execution_failed": sum(row["status"] == "invalid" for row in registered_rows),
+        "unconfigured": sum(row["status"] == "unconfigured" for row in registered_rows),
+    }
+    return {
+        "registered_models": len(weights),
+        "requested_pairs": len(requested),
+        "reported_pairs": len(registered_rows),
+        "status_counts": counts,
+        "missing_pairs": [
+            {
+                "case": case,
+                "mode": mode,
+                "registered_model": requested[(case, mode)]["registered_model"],
+            }
+            for case, mode in sorted(missing & requested.keys())
+        ],
+        "models_with_successful_execution": sum(
+            model["has_successful_execution"] for model in models
+        ),
+        "models_with_unconfigured_modes": sum(
+            model["has_unconfigured_modes"] for model in models
+        ),
+        "models_fully_passed": sum(model["all_modes_passed"] for model in models),
+        "all_pairs_passed": counts["passed"] == len(requested),
+        "models": models,
+    }
+
+
 def write_report(
     root: Path, pairs: list[tuple[str, str]], atol: float, rtol: float
 ) -> dict:
+    selected = registered_selection(root)
+    expected = {(job["case"], job["mode"]): job for job in selected}
+    # A crashed worker may not leave any backend file. It must still appear in
+    # the final matrix, rather than silently reducing registry coverage.
+    pairs = list(dict.fromkeys([*pairs, *expected]))
     rows = []
+    missing = set()
     for case, mode in pairs:
         directory = root / case / mode
+        if not all(
+            (directory / f"{backend}.json").is_file() for backend in ("eager", "cinn")
+        ):
+            missing.add((case, mode))
         eager, cinn = read_record(directory / "eager.json"), read_record(
             directory / "cinn.json"
         )
+        registered_model = expected.get((case, mode), {}).get("registered_model")
         for record in (eager, cinn):
-            if record.get("status") == "passed" and (
-                record.get("case") != case or record.get("mode") != mode
+            if record.get("status") in {"passed", "unconfigured"} and (
+                record.get("case") != case
+                or record.get("mode") != mode
+                or (
+                    registered_model
+                    and record.get("registered_model") != registered_model
+                )
             ):
                 record.update(
                     status="failed",
-                    error="Case/mode identity does not match result path",
+                    error=(
+                        "Case/mode/registered-model identity "
+                        "does not match selection/path"
+                    ),
                 )
         row = compare_pair(eager, cinn, atol, rtol)
         row.update(case=case, mode=mode)
+        if registered_model:
+            row["registered_model"] = registered_model
         rows.append(row)
     summary = {
         "atol": atol,
@@ -229,12 +428,15 @@ def write_report(
         "failed": sum(row["status"] != "passed" for row in rows),
         "results": rows,
     }
+    if selected:
+        summary["coverage"] = registered_coverage(selected, rows, missing)
     root.mkdir(parents=True, exist_ok=True)
     (root / "comparison.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"
     )
     fields = (
         "case",
+        "registered_model",
         "mode",
         "status",
         "loss_accuracy",
@@ -276,6 +478,16 @@ def write_report(
         " Eager ms/batch | CINN ms/batch | Speedup |",
         "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
     ]
+    if selected:
+        coverage = summary["coverage"]
+        lines[6:6] = [
+            f"Registered coverage: {coverage['registered_models']} weights, "
+            f"{coverage['requested_pairs']} requested model/mode pairs; "
+            f"{coverage['status_counts']['unconfigured']} unconfigured, "
+            f"{coverage['status_counts']['execution_failed']} "
+            "invalid/execution failures.",
+            "",
+        ]
     for row in rows:
         values = [
             row.get(k, "-")
@@ -311,12 +523,17 @@ def main():
     args = parser.parse_args()
     if any(not math.isfinite(t) or t < 0 for t in (args.atol, args.rtol)):
         parser.error("Tolerances must be finite and nonnegative")
-    pairs = sorted(
-        {
-            (p.parent.parent.name, p.parent.name)
-            for p in args.root.glob("*/*/*.json")
-            if p.stem in {"eager", "cinn"}
-        }
+    selected = registered_selection(args.root)
+    pairs = (
+        [(job["case"], job["mode"]) for job in selected]
+        if selected
+        else sorted(
+            {
+                (p.parent.parent.name, p.parent.name)
+                for p in args.root.glob("*/*/*.json")
+                if p.stem in {"eager", "cinn"}
+            }
+        )
     )
     if not pairs:
         parser.error("No benchmark result pairs found")

@@ -33,6 +33,9 @@ from accuracy_report import compare_values
 from accuracy_report import read_record
 from accuracy_report import validate_record
 from accuracy_report import write_report
+from common import enumerate_registered_cases
+from common import execution_overrides
+from common import supported_models
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKER = Path(__file__).with_name("benchmark_config.py")
@@ -49,11 +52,21 @@ def load_cases(path: Path) -> list[dict]:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) or name in names:
             raise ValueError(f"Invalid or duplicate case name: {name!r}")
         names.add(name)
-        config = Path(case["config"])
-        config = config if config.is_absolute() else ROOT / config
-        if not config.is_file():
-            raise ValueError(f"Missing case config: {config}")
-        case["config"] = str(config.resolve())
+        registered = case.get("registered_model")
+        if registered and registered not in supported_models():
+            raise ValueError(f"Unknown CINN registered weight: {registered}")
+        if case.get("config"):
+            config = Path(case["config"])
+            config = config if config.is_absolute() else ROOT / config
+            if not config.is_file():
+                raise ValueError(f"Missing case config: {config}")
+            case["config"] = str(config.resolve())
+        elif registered:
+            # A registered package may itself provide the complete workflow.
+            # Preserve this model even when no local training YAML exists.
+            case["config"] = None
+        else:
+            raise ValueError(f"Case requires a config or registered_model: {name}")
         modes = case.setdefault("modes", ["train", "infer"])
         if not modes or not set(modes) <= {"train", "infer"}:
             raise ValueError(f"Invalid modes for {name}")
@@ -120,6 +133,7 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
     env.update(CUDA_VISIBLE_DEVICES=gpu, PYTHONHASHSEED=str(request["seed"]))
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     failure = None
+    child_exit_failure = False
     try:
         with path.with_suffix(".log").open("w", encoding="utf-8") as log:
             process = subprocess.Popen(
@@ -140,6 +154,7 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
             try:
                 returncode = process.wait(timeout=timeout)
                 if returncode:
+                    child_exit_failure = True
                     failure = (
                         f"Worker exited with code {returncode}; "
                         f"see {path.with_suffix('.log')}"
@@ -155,6 +170,17 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
         failure = str(error)
     if failure:
         record = read_record(path) if path.exists() else {}
+        if (
+            child_exit_failure
+            and record.get("status") == "unconfigured"
+            and isinstance(record.get("error"), str)
+            and record["error"]
+            and all(
+                record.get(key) == request[key]
+                for key in ("case", "mode", "backend", "run_id")
+            )
+        ):
+            return
         record.update(
             case=request["case"],
             mode=request["mode"],
@@ -191,10 +217,24 @@ def run_pair(
         gpu_queue.put(gpu)
 
 
+def run_group(jobs, output, gpu_queue, resume, timeout):
+    """Serialize a package's modes: production loading re-extracts its archive."""
+    gpu = gpu_queue.get()
+    assigned = queue.Queue()
+    assigned.put(gpu)
+    try:
+        for job in jobs:
+            run_pair(job, output, assigned, resume, timeout)
+    finally:
+        gpu_queue.put(gpu)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", type=Path, default=MANIFEST)
-    parser.add_argument("--cases", nargs="+")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--manifest", type=Path)
+    source.add_argument("--preset", choices=("representative",))
+    parser.add_argument("--cases", "--models", dest="cases", nargs="+")
     parser.add_argument(
         "--modes", nargs="+", choices=("train", "infer"), default=["train", "infer"]
     )
@@ -228,6 +268,7 @@ def main():
     )
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--list-models", action="store_true")
     args = parser.parse_args()
     if min(args.steps, args.repeats) < 1 or args.warmup < 0:
         parser.error("steps/repeats must be positive and warmup nonnegative")
@@ -238,12 +279,20 @@ def main():
     gpus = list(dict.fromkeys(g.strip() for g in args.gpus.split(",") if g.strip()))
     if not gpus:
         parser.error("--gpus must contain at least one device")
-    cases = load_cases(args.manifest)
+    if args.manifest is not None:
+        cases = load_cases(args.manifest)
+    elif args.preset == "representative":
+        cases = load_cases(MANIFEST)
+    else:
+        cases = enumerate_registered_cases()
     if args.cases:
         unknown = set(args.cases) - {case["name"] for case in cases}
         if unknown:
             parser.error(f"Unknown cases: {sorted(unknown)}")
         cases = [case for case in cases if case["name"] in args.cases]
+    if args.list_models:
+        print("\n".join(case["name"] for case in cases))
+        return
     identity = source_identity()
     jobs = []
     for case in cases:
@@ -263,10 +312,22 @@ def main():
                 eval_split=args.eval_split,
                 source_identity=identity,
             )
-            job["overrides"] = case["overrides"] + args.override
-            job["config_file_hash"] = hashlib.sha256(
-                Path(case["config"]).read_bytes()
-            ).hexdigest()
+            # Select the same capture policy for both backend requests before
+            # hashing the shared workflow. Explicit experiments still win.
+            job["overrides"] = [
+                value
+                for value in execution_overrides(
+                    case.get("registered_model", case["name"]),
+                    "cinn",
+                    case["overrides"] + args.override,
+                )
+                if value.partition("=")[0].strip() != "Execution.backend"
+            ]
+            job["config_file_hash"] = (
+                hashlib.sha256(Path(case["config"]).read_bytes()).hexdigest()
+                if case.get("config")
+                else None
+            )
             job["run_id"] = hashlib.sha256(
                 json.dumps(job, sort_keys=True).encode()
             ).hexdigest()
@@ -286,10 +347,15 @@ def main():
     gpu_queue = queue.Queue()
     for gpu in gpus:
         gpu_queue.put(gpu)
+    groups = {}
+    for job in jobs:
+        groups.setdefault(job.get("registered_model", job["case"]), []).append(job)
     with ThreadPoolExecutor(max_workers=len(gpus)) as executor:
         futures = [
-            executor.submit(run_pair, job, output, gpu_queue, args.resume, args.timeout)
-            for job in jobs
+            executor.submit(
+                run_group, group, output, gpu_queue, args.resume, args.timeout
+            )
+            for group in groups.values()
         ]
         for future in futures:
             future.result()

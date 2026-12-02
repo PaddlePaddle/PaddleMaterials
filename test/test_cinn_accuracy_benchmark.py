@@ -210,6 +210,8 @@ class LauncherTests(unittest.TestCase):
             [
                 sys.executable,
                 str(SCRIPTS / "run_accuracy_matrix.py"),
+                "--manifest",
+                str(SCRIPTS / "cases.json"),
                 "--cases",
                 "megnet",
                 "--modes",

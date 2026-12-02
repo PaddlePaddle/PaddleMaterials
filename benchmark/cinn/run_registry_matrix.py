@@ -27,23 +27,18 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import as_completed
 from pathlib import Path
 
-from ppmat.models import MODEL_REGISTRY
+try:
+    import common as cinn_common
+except ModuleNotFoundError as error:
+    if error.name != "common":
+        raise
+    from benchmark.cinn import common as cinn_common
 
 ROOT = Path(__file__).resolve().parents[2]
+MODEL_REGISTRY = cinn_common.load_model_registry(ROOT)
 BENCHMARK_ONE = Path(__file__).with_name("benchmark_registered.py")
 COMPARE_BACKENDS = Path(__file__).with_name("compare_backends.py")
-CINN_SUPPORTED_PREFIXES = (
-    "chgnet_",
-    "comformer_",
-    "diffcsp_",
-    "diffnmr_",
-    "dimenetpp_",
-    "mattergen_",
-    "mattersim_",
-    "megnet_",
-    "sfin_",
-    "spherenet_",
-)
+CINN_SUPPORTED_PREFIXES = cinn_common.CINN_SUPPORTED_PREFIXES
 
 
 def model_timeout(model_name: str) -> int:
@@ -57,11 +52,7 @@ def model_timeout(model_name: str) -> int:
 def supported_models() -> list[str]:
     """Return registered weights with a qualified CINN workflow."""
 
-    return sorted(
-        model_name
-        for model_name in MODEL_REGISTRY
-        if model_name.startswith(CINN_SUPPORTED_PREFIXES)
-    )
+    return cinn_common.supported_models(MODEL_REGISTRY)
 
 
 def valid_result(path: Path, model_name: str, backend: str) -> bool:
