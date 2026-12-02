@@ -19,15 +19,13 @@ from typing import Any
 from typing import Optional
 
 import numpy as np
-from ase import units
-from ase.calculators.calculator import Calculator
-from ase.calculators.calculator import all_changes
 from ase.filters import ExpCellFilter
 from ase.optimize import FIRE
-from ase.stress import full_3x3_to_voigt_6_stress
+from pymatgen.core import Structure
 from pymatgen.io.ase import AseAtomsAdaptor
 from tqdm import tqdm
 
+from ppmat.calculator.ase import ASECalculator
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.metrics.generation_utils import ReferenceDataset
 from ppmat.metrics.generation_utils import build_structure_matcher
@@ -38,53 +36,6 @@ from ppmat.metrics.generation_utils import get_novel_mask
 from ppmat.metrics.generation_utils import get_unique_mask
 from ppmat.metrics.generation_utils import supported_elements
 from ppmat.utils import logger
-
-
-class MatterSimCalculator(Calculator):
-    """ASE calculator for the total energy, forces and stress of MatterSim."""
-
-    implemented_properties = ["energy", "free_energy", "forces", "stress"]
-
-    def __init__(self, model, graph_converter, **kwargs):
-        super().__init__(**kwargs)
-        self.model = model
-        self.graph_converter = graph_converter
-
-    @classmethod
-    def from_name(cls, model_name, weights_name=None):
-        from ppmat.models import build_graph_converter
-        from ppmat.models import build_model_from_name
-
-        def predict_stress(model_config):
-            model_config["__init_params__"]["stress_key"] = "stress"
-            return model_config
-
-        model, config = build_model_from_name(
-            model_name, weights_name, model_config_modifier=predict_stress
-        )
-        model.eval()
-        graph_converter = build_graph_converter(config["Predict"]["graph_converter"])
-        return cls(model, graph_converter)
-
-    def calculate(self, atoms=None, properties=None, system_changes=all_changes):
-        super().calculate(atoms, properties, system_changes)
-        structure = AseAtomsAdaptor.get_structure(self.atoms)
-        prediction = self.model.predict(self.graph_converter(structure).tensor())
-        num_atoms = len(self.atoms)
-        # MatterSim predicts the energy per atom and the stress in GPa.
-        energy = float(np.asarray(prediction["energy"]).reshape(-1)[0]) * num_atoms
-        forces = np.asarray(prediction["force"], dtype=float).reshape(num_atoms, 3)
-        stress = np.asarray(prediction["stress"], dtype=float).reshape(3, 3)
-        if not (np.isfinite(energy) and np.isfinite(forces).all()):
-            raise FloatingPointError("MatterSim returned non-finite energy or forces.")
-        if not np.isfinite(stress).all():
-            raise FloatingPointError("MatterSim returned non-finite stress.")
-        self.results = {
-            "energy": energy,
-            "free_energy": energy,
-            "forces": forces,
-            "stress": full_3x3_to_voigt_6_stress(stress) * units.GPa,
-        }
 
 
 class GenerationMetric:
@@ -159,15 +110,22 @@ class GenerationMetric:
         self.calculator = None
 
     def __call__(self, pred_data, gt_data=None) -> Any:
+        """Evaluate structure arrays or prebuilt structures with failed slots."""
         self._load_reference()
         if self.calculator is None:
-            self.calculator = MatterSimCalculator.from_name(
+            self.calculator = ASECalculator.from_name(
                 self.potential_name, self.potential_weights_name
             )
 
         structures = []
         num_failed = 0
         for data in pred_data:
+            if data is None:
+                num_failed += 1
+                continue
+            if isinstance(data, Structure):
+                structures.append(data)
+                continue
             try:
                 structures.append(
                     BuildStructure.build_one(data, format="array", niggli=False)
@@ -221,6 +179,7 @@ class GenerationMetric:
     def relax(self, structure):
         """Relax a structure and return it with its total energy in eV."""
         atoms = AseAtomsAdaptor.get_atoms(structure)
+        atoms.info.update(charge=0, spin=0)
         atoms.calc = self.calculator
         optimizer = FIRE(ExpCellFilter(atoms), logfile=None)
         if self.max_steps is None:
@@ -265,12 +224,13 @@ class GenerationMetric:
     def _load_reference(self):
         if self.reference is not None:
             return
-        self.reference = ReferenceDataset(self.reference_path)
-        if "TRI2024" in str(self.reference.name):
+        reference = ReferenceDataset(self.reference_path)
+        if "TRI2024" in str(reference.name):
             raise ValueError(
                 "GenerationMetric applies MP2020 corrections; use the MP2020 "
                 "reference dataset."
             )
+        self.reference = reference
 
     @staticmethod
     def _relaxation_rmsd(relaxed_structure, structure):

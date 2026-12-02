@@ -18,16 +18,14 @@ import shutil
 from collections import defaultdict
 
 import lmdb
-import numpy as np
 import pytest
-from ase import units
+from ase.calculators.emt import EMT
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
 from pymatgen.entries.computed_entries import ComputedStructureEntry
-from pymatgen.io.ase import AseAtomsAdaptor
 
 from ppmat.metrics import build_metric
-from ppmat.metrics.generation_metric import MatterSimCalculator
+from ppmat.sampler import structure_sampler
 
 
 def cu_au():
@@ -52,7 +50,7 @@ def fcc(element, a=3.7):
     )
 
 
-def write_reference(path, entries):
+def write_reference(path, entries, name="test_reference"):
     """Write entries in the gzip-compressed LMDB format of MatterGen."""
     groups = defaultdict(lambda: defaultdict(list))
     for entry in entries:
@@ -65,7 +63,7 @@ def write_reference(path, entries):
         def put(key, value):
             txn.put(key.encode("ascii"), pickle.dumps(value))
 
-        put("name", "test_reference")
+        put("name", name)
         put("chemical_systems", list(groups))
         for chemsys, formulas in groups.items():
             put(f"{chemsys}.reduced_formulas", list(formulas))
@@ -84,28 +82,6 @@ def as_pred(structure):
         "frac_coords": structure.frac_coords.tolist(),
         "lattice": structure.lattice.matrix.tolist(),
     }
-
-
-class MatterSimLikeModel:
-    """Return MatterSim outputs: energy per atom, forces and stress in GPa."""
-
-    stress = np.array([[1.0, 0.6, 0.5], [0.6, 2.0, 0.4], [0.5, 0.4, 3.0]])
-
-    def predict(self, structure):
-        forces = np.arange(3 * len(structure), dtype=float).reshape(-1, 3) * 0.01
-        return {
-            "energy": np.array([[-2.5]]),
-            "force": forces,
-            "stress": self.stress[None],
-        }
-
-
-class Graph:
-    def __init__(self, structure):
-        self.structure = structure
-
-    def tensor(self):
-        return self.structure
 
 
 @pytest.fixture
@@ -127,7 +103,7 @@ def metric(tmp_path):
             "__init_params__": {"reference_path": str(reference)},
         }
     )
-    metric.calculator = MatterSimCalculator(MatterSimLikeModel(), Graph)
+    metric.calculator = EMT()
     return metric
 
 
@@ -164,29 +140,6 @@ def test_counts_joint_sun_with_failed_and_unsupported_structures(metric):
     assert result["relaxation_rmsd"] == pytest.approx(0.0, abs=1e-6)
 
 
-def test_calculator_converts_mattersim_outputs_to_ase_units():
-    atoms = AseAtomsAdaptor.get_atoms(l12("Cu", "Au"))
-    atoms.calc = MatterSimCalculator(MatterSimLikeModel(), Graph)
-
-    # Total energy from the per-atom prediction.
-    assert atoms.get_potential_energy() == pytest.approx(-10.0)
-    np.testing.assert_allclose(atoms.get_forces()[3], [0.09, 0.10, 0.11])
-    # Voigt order xx, yy, zz, yz, xz, xy, converted from GPa to eV/Angstrom^3.
-    np.testing.assert_allclose(
-        atoms.get_stress(), np.array([1.0, 2.0, 3.0, 0.4, 0.5, 0.6]) * units.GPa
-    )
-
-
-def test_calculator_rejects_non_finite_predictions():
-    model = MatterSimLikeModel()
-    model.stress = np.full((3, 3), np.nan)
-    atoms = AseAtomsAdaptor.get_atoms(l12("Cu", "Au"))
-    atoms.calc = MatterSimCalculator(model, Graph)
-
-    with pytest.raises(FloatingPointError):
-        atoms.get_stress()
-
-
 def test_missing_reference_fails_before_sampling(tmp_path):
     with pytest.raises(FileNotFoundError):
         build_metric(
@@ -195,3 +148,79 @@ def test_missing_reference_fails_before_sampling(tmp_path):
                 "__init_params__": {"reference_path": str(tmp_path / "missing.gz")},
             }
         )
+
+
+def test_rejected_reference_is_rejected_again(metric, tmp_path):
+    reference = tmp_path / "reference_TRI2024.gz"
+    entry = ComputedStructureEntry(cu_au(), -7.6)
+    write_reference(
+        reference,
+        [
+            ComputedStructureEntry(fcc("Cu"), -4.0),
+            ComputedStructureEntry(fcc("Au", 4.1), -3.0),
+            entry,
+        ],
+        name="reference_TRI2024correction",
+    )
+    metric.reference_path = str(reference)
+
+    for _ in range(2):
+        with pytest.raises(ValueError, match="MP2020"):
+            metric.compute_metrics([cu_au()], [entry])
+
+
+def test_prebuilt_structures_keep_failed_placeholders_in_denominator(metric):
+    metric.relax = lambda structure: (structure, -7.6)
+
+    result = metric([cu_au(), None, cu_au()])
+
+    assert result["num_generated"] == 3
+    assert result["num_evaluated"] == 2
+    assert result["num_failed"] == 1
+    assert result["num_unsupported"] == 0
+    assert result["stable_rate"] == pytest.approx(2 / 3)
+    assert result["unique_rate"] == pytest.approx(1 / 2)
+    assert result["novel_rate"] == pytest.approx(0.0)
+    assert result["sun_rate"] == pytest.approx(0.0)
+    assert result["relaxation_rmsd"] == pytest.approx(0.0, abs=1e-6)
+
+
+def test_sampler_counts_failed_constructions_with_real_generation_metric(
+    metric, monkeypatch, tmp_path
+):
+    predictions = [
+        as_pred(cu_au()),
+        {"atom_types": [29, 79], "frac_coords": [[0, 0, 0]]},
+        as_pred(l12("Au", "Cu")),
+    ]
+    energies = {"CuAu": -7.6, "CuAu3": -3.45 * 4}
+    metric.relax = lambda structure: (
+        structure,
+        energies[structure.composition.reduced_formula],
+    )
+    sampler = structure_sampler.StructureSampler.__new__(
+        structure_sampler.StructureSampler
+    )
+    sampler.sample_config = {
+        "metrics": {"__class_name__": "GenerationMetric", "__init_params__": {}},
+        "data": {},
+        "build_structure_cfg": {"format": "array", "niggli": False},
+    }
+    sampler.sample = lambda batch: {"result": predictions}
+    monkeypatch.setattr(structure_sampler, "build_dataloader", lambda cfg: [{}])
+    monkeypatch.setattr(structure_sampler, "build_metric", lambda cfg: metric)
+
+    result = sampler.compute_metric(save_path=tmp_path / "structures")
+
+    assert result["num_generated"] == 3
+    assert result["num_evaluated"] == 2
+    assert result["num_failed"] == 1
+    assert result["sun_rate"] == pytest.approx(1 / 3)
+    assert result["stable_rate"] == pytest.approx(2 / 3)
+    assert result["unique_rate"] == pytest.approx(1.0)
+    assert result["novel_rate"] == pytest.approx(1 / 2)
+    saved_formulas = {
+        Structure.from_file(path).composition.reduced_formula
+        for path in (tmp_path / "structures").glob("*.cif")
+    }
+    assert saved_formulas == {"CuAu", "CuAu3"}

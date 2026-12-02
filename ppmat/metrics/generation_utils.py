@@ -231,11 +231,17 @@ def reduced_formula(structure):
     return structure.composition.reduced_formula
 
 
-def get_unique_mask(structures, structure_matcher):
-    """Mark the first structure of each set of matching structures as unique."""
+def _group_structure_indices_by_reduced_formula(structures):
+    """Group indices by reduced formula without modifying the input structures."""
     groups = defaultdict(list)
     for index, structure in enumerate(structures):
         groups[reduced_formula(structure)].append(index)
+    return groups
+
+
+def get_unique_mask(structures, structure_matcher):
+    """Mark the first structure of each set of matching structures as unique."""
+    groups = _group_structure_indices_by_reduced_formula(structures)
 
     mask = np.zeros(len(structures), dtype=bool)
     for indices in groups.values():
@@ -252,9 +258,7 @@ def get_unique_mask(structures, structure_matcher):
 
 def get_novel_mask(structures, reference, structure_matcher):
     """Mark structures without a match of the same reduced formula in reference."""
-    groups = defaultdict(list)
-    for index, structure in enumerate(structures):
-        groups[reduced_formula(structure)].append(index)
+    groups = _group_structure_indices_by_reduced_formula(structures)
 
     mask = np.ones(len(structures), dtype=bool)
     for formula, indices in groups.items():
