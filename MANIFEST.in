@@ -14,6 +14,7 @@ prune interatomic_potentials
 prune output
 prune ppmatSim
 prune property_prediction
+include property_prediction/configs/gegnn/gegnn_binary_activity.yaml
 prune research
 prune spectrum_elucidation
 prune spectrum_enhancement

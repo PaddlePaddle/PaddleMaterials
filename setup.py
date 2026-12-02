@@ -59,8 +59,13 @@ if __name__ == "__main__":
         description=("An AI-driven materials science toolkit based on PaddlePaddle."),
         long_description=get_readme(),
         long_description_content_type="text/markdown",
-        packages=setuptools.find_namespace_packages(include=("ppmat", "ppmat.*")),
-        package_data={"": ["*.json"]},
+        packages=setuptools.find_namespace_packages(
+            include=("ppmat", "ppmat.*", "property_prediction.configs.gegnn"),
+        ),
+        package_data={
+            "": ["*.json"],
+            "property_prediction.configs.gegnn": ["gegnn_binary_activity.yaml"],
+        },
         license_files=("LICENSE",),
         python_requires=">=3.10",
         project_urls={
