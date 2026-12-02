@@ -20,7 +20,6 @@ No Paddle installation or downloaded model/data is needed.
 
 import importlib.util
 import json
-import queue
 import subprocess
 import sys
 import tempfile
@@ -283,8 +282,6 @@ class LauncherTests(unittest.TestCase):
                 "[0.04,0.04] if r['backend']=='eager' else [0.02,0.02]\n"
                 "Path(a.output).write_text(json.dumps(result))\n"
             )
-            gpus = queue.Queue()
-            gpus.put("7")
             job = {
                 "case": "tiny",
                 "mode": "infer",
@@ -292,11 +289,10 @@ class LauncherTests(unittest.TestCase):
                 "seed": 42,
             }
             with patch.object(self.runner, "WORKER", worker):
-                self.runner.run_pair(job, root, gpus, False, 10)
+                self.runner.run_pair(job, root, "7", False, 10)
             summary = self.runner.write_report(root, [("tiny", "infer")], 1e-5, 1e-4)
             self.assertEqual(summary["passed"], 1)
             self.assertEqual(summary["results"][0]["speedup"], 2.0)
-            self.assertEqual(gpus.get_nowait(), "7")
             self.assertTrue((root / "tiny/infer/cinn.log").exists())
 
     def test_timeout_cannot_reuse_a_stale_success(self):

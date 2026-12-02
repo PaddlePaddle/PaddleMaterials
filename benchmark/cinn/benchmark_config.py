@@ -630,7 +630,7 @@ def build_workflow(request, output, provenance=None):
 
     optimizer, scheduler = optimizer_factory()
     metrics = build_metric(config.get("Metric")) if not train_mode else None
-    ordinary = isinstance(metrics, dict) and all(
+    uses_metric_functions = isinstance(metrics, dict) and all(
         not hasattr(m, "update_step") for m in metrics.values()
     )
     execution = dict(config.get("Execution") or {}, backend=request["backend"])
@@ -642,10 +642,10 @@ def build_workflow(request, output, provenance=None):
         val_dataloader=cached_loader if not train_mode else None,
         optimizer=optimizer,
         lr_scheduler=scheduler,
-        compute_metric_func_dict=metrics if ordinary else None,
+        compute_metric_func_dict=metrics if uses_metric_functions else None,
         execution_config=execution,
     )
-    if metrics and not ordinary:
+    if metrics and not uses_metric_functions:
         trainer.attach_metrics(
             config["Metric"], model=model, dataset_infos=dataset_infos, clip=clip
         )

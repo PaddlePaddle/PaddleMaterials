@@ -192,39 +192,31 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
         path.write_text(json.dumps(record, indent=2), encoding="utf-8")
 
 
-def run_pair(
-    job: dict, output: Path, gpu_queue: queue.Queue, resume: bool, timeout: float
-):
-    gpu = gpu_queue.get()
-    try:
-        for backend in ("eager", "cinn"):
-            request = dict(job, backend=backend)
-            path = output / job["case"] / job["mode"] / f"{backend}.json"
-            # A resumed pair must stay on the GPU used for the previous result.
-            reusable = resume and valid_result(
-                path, job["case"], job["mode"], backend, job["run_id"]
-            )
-            reusable = reusable and read_record(path).get("cuda_visible_devices") == gpu
-            if not reusable:
-                run_worker(request, path, gpu, timeout)
-            status = read_record(path).get("status", "failed")
-            print(
-                f"[{job['case']}/{job['mode']}/{backend}] {status} gpu={gpu}"
-                + (" (resumed)" if reusable else ""),
-                flush=True,
-            )
-    finally:
-        gpu_queue.put(gpu)
+def run_pair(job: dict, output: Path, gpu: str, resume: bool, timeout: float):
+    for backend in ("eager", "cinn"):
+        request = dict(job, backend=backend)
+        path = output / job["case"] / job["mode"] / f"{backend}.json"
+        # A resumed pair must stay on the GPU used for the previous result.
+        reusable = resume and valid_result(
+            path, job["case"], job["mode"], backend, job["run_id"]
+        )
+        reusable = reusable and read_record(path).get("cuda_visible_devices") == gpu
+        if not reusable:
+            run_worker(request, path, gpu, timeout)
+        status = read_record(path).get("status", "failed")
+        print(
+            f"[{job['case']}/{job['mode']}/{backend}] {status} gpu={gpu}"
+            + (" (resumed)" if reusable else ""),
+            flush=True,
+        )
 
 
 def run_group(jobs, output, gpu_queue, resume, timeout):
     """Serialize a package's modes: production loading re-extracts its archive."""
     gpu = gpu_queue.get()
-    assigned = queue.Queue()
-    assigned.put(gpu)
     try:
         for job in jobs:
-            run_pair(job, output, assigned, resume, timeout)
+            run_pair(job, output, gpu, resume, timeout)
     finally:
         gpu_queue.put(gpu)
 

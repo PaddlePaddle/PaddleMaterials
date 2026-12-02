@@ -134,12 +134,9 @@ class RegistryLauncherTests(unittest.TestCase):
         self.assertIsNone(jobs[0]["config_file_hash"])
 
     def _run_unconfigured_child(self, delay, timeout):
-        sys.path.insert(0, str(RUNNER.parent))
-        spec = importlib.util.spec_from_file_location("registry_launcher", RUNNER)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
         from unittest.mock import patch
 
+        module = self.load_runner()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             worker = root / "worker.py"
@@ -174,20 +171,27 @@ class RegistryLauncherTests(unittest.TestCase):
 
         module = self.load_runner()
         jobs = [dict(case="x", mode=mode) for mode in ("train", "infer")]
-        gpus = queue.Queue()
-        gpus.put("3")
-        seen = []
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                gpus = queue.Queue()
+                gpus.put("3")
+                seen = []
 
-        def fake_pair(job, output, gpu_queue, resume, timeout):
-            gpu = gpu_queue.get_nowait()
-            seen.append((job["mode"], gpu))
-            gpu_queue.put(gpu)
-            self.assertTrue(gpus.empty())
+                def fake_pair(job, output, gpu, resume, timeout):
+                    seen.append((job["mode"], gpu))
+                    self.assertTrue(gpus.empty())
+                    if fail and job["mode"] == "infer":
+                        raise RuntimeError("pair failed")
 
-        with patch.object(module, "run_pair", side_effect=fake_pair):
-            module.run_group(jobs, Path("unused"), gpus, False, 10)
-        self.assertEqual(seen, [("train", "3"), ("infer", "3")])
-        self.assertEqual(gpus.get_nowait(), "3")
+                with patch.object(module, "run_pair", side_effect=fake_pair):
+                    if fail:
+                        with self.assertRaisesRegex(RuntimeError, "pair failed"):
+                            module.run_group(jobs, Path("unused"), gpus, False, 10)
+                    else:
+                        module.run_group(jobs, Path("unused"), gpus, False, 10)
+                self.assertEqual(seen, [("train", "3"), ("infer", "3")])
+                self.assertEqual(gpus.get_nowait(), "3")
+                self.assertTrue(gpus.empty())
 
 
 if __name__ == "__main__":
