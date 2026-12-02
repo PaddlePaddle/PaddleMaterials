@@ -27,18 +27,18 @@ from tqdm import tqdm
 
 from ppmat.calculator.ase import ASECalculator
 from ppmat.datasets.build_structure import BuildStructure
-from ppmat.metrics.generation_utils import ReferenceDataset
-from ppmat.metrics.generation_utils import build_structure_matcher
-from ppmat.metrics.generation_utils import compute_rmsd_angstrom
-from ppmat.metrics.generation_utils import get_computed_entry
-from ppmat.metrics.generation_utils import get_energy_above_hull
-from ppmat.metrics.generation_utils import get_novel_mask
-from ppmat.metrics.generation_utils import get_unique_mask
-from ppmat.metrics.generation_utils import supported_elements
+from ppmat.metrics.sum_utils import ReferenceDataset
+from ppmat.metrics.sum_utils import build_structure_matcher
+from ppmat.metrics.sum_utils import compute_rmsd_angstrom
+from ppmat.metrics.sum_utils import get_computed_entry
+from ppmat.metrics.sum_utils import get_energy_above_hull
+from ppmat.metrics.sum_utils import get_novel_mask
+from ppmat.metrics.sum_utils import get_unique_mask
+from ppmat.metrics.sum_utils import supported_elements
 from ppmat.utils import logger
 
 
-class GenerationMetric:
+class SUMMetric:
     """Stable, unique and novel (S.U.N.) metrics of generated crystals.
 
     The metric follows the MatterGen benchmark: each structure is relaxed with
@@ -227,7 +227,7 @@ class GenerationMetric:
         reference = ReferenceDataset(self.reference_path)
         if "TRI2024" in str(reference.name):
             raise ValueError(
-                "GenerationMetric applies MP2020 corrections; use the MP2020 "
+                "SUMMetric applies MP2020 corrections; use the MP2020 "
                 "reference dataset."
             )
         self.reference = reference

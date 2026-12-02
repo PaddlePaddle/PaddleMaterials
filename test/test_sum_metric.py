@@ -99,7 +99,7 @@ def metric(tmp_path):
     )
     metric = build_metric(
         {
-            "__class_name__": "GenerationMetric",
+            "__class_name__": "SUMMetric",
             "__init_params__": {"reference_path": str(reference)},
         }
     )
@@ -144,7 +144,7 @@ def test_missing_reference_fails_before_sampling(tmp_path):
     with pytest.raises(FileNotFoundError):
         build_metric(
             {
-                "__class_name__": "GenerationMetric",
+                "__class_name__": "SUMMetric",
                 "__init_params__": {"reference_path": str(tmp_path / "missing.gz")},
             }
         )
@@ -185,7 +185,7 @@ def test_prebuilt_structures_keep_failed_placeholders_in_denominator(metric):
     assert result["relaxation_rmsd"] == pytest.approx(0.0, abs=1e-6)
 
 
-def test_sampler_counts_failed_constructions_with_real_generation_metric(
+def test_sampler_counts_failed_constructions_with_real_sum_metric(
     metric, monkeypatch, tmp_path
 ):
     predictions = [
@@ -202,7 +202,7 @@ def test_sampler_counts_failed_constructions_with_real_generation_metric(
         structure_sampler.StructureSampler
     )
     sampler.sample_config = {
-        "metrics": {"__class_name__": "GenerationMetric", "__init_params__": {}},
+        "metrics": {"__class_name__": "SUMMetric", "__init_params__": {}},
         "data": {},
         "build_structure_cfg": {"format": "array", "niggli": False},
     }

@@ -17,7 +17,7 @@
 # https://github.com/microsoft/mattergen/tree/92423660a8bd70e83679086e88f88596d484dc16
 # Copyright (c) Microsoft Corporation. Licensed under the MIT License.
 
-"""Helpers for the stable, unique and novel (S.U.N.) generation metrics."""
+"""Helpers for SUMMetric's stable, unique and novel (S.U.N.) metrics."""
 
 from __future__ import annotations
 

@@ -26,10 +26,10 @@ from pymatgen.core import Lattice
 from pymatgen.core import Structure
 from pymatgen.entries.computed_entries import ComputedStructureEntry
 
-from ppmat.metrics.generation_utils import DisorderedStructureMatcher
-from ppmat.metrics.generation_utils import ReferenceDataset
-from ppmat.metrics.generation_utils import get_novel_mask
-from ppmat.metrics.generation_utils import get_unique_mask
+from ppmat.metrics.sum_utils import DisorderedStructureMatcher
+from ppmat.metrics.sum_utils import ReferenceDataset
+from ppmat.metrics.sum_utils import get_novel_mask
+from ppmat.metrics.sum_utils import get_unique_mask
 
 
 def _fcc(element):
