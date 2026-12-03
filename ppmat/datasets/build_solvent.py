@@ -60,7 +60,6 @@ class BuildBinaryMixture:
             "g1": solvent1["graph"],
             "g2": solvent2["graph"],
             "x1": column(x1),
-            "x2": column(1.0 - x1),
             "intra_hb1": column(solvent1["intra_hb"]),
             "intra_hb2": column(solvent2["intra_hb"]),
             "inter_hb": column(
@@ -70,8 +69,6 @@ class BuildBinaryMixture:
             "empty_solvsys": self.generate_solvsys(),
         }
         if gamma is not None:
-            sample["gamma1"] = column(float(gamma[0]))
-            sample["gamma2"] = column(float(gamma[1]))
             sample["gamma"] = np.asarray(gamma, dtype="float32")
         return sample
 

@@ -72,7 +72,7 @@ class TestGEGNNTensorPredictor(unittest.TestCase):
             predictor.eval()
             np.testing.assert_allclose(
                 predictor(predictor.pack(data)).numpy(),
-                model.predict(data)["gamma"].numpy(),
+                model(data, return_loss=False)["pred_dict"]["gamma"].numpy(),
                 rtol=0,
                 atol=1e-6,
             )

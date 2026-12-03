@@ -138,7 +138,8 @@ def evaluate_folds(config_path, checkpoint_dir, data_root, output_path, device="
         predictions, targets = [], []
         start = time.perf_counter()
         for batch in loader:
-            predictions.append(model.predict(batch)[model.property_name].numpy())
+            result = model(batch, return_loss=False)
+            predictions.append(result["pred_dict"][model.property_name].numpy())
             targets.append(np.asarray(batch["gamma"]))
         predictions, targets = np.concatenate(predictions), np.concatenate(targets)
         if len(targets) != manifest["counts"]["val"]:

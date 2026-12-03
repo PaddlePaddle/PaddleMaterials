@@ -112,7 +112,6 @@ class BinaryActivityDataset(Dataset):
             else {
                 "__class_name__": "MolecularGraphConverter",
                 "__init_params__": {
-                    "vocab": vocab,
                     "remove_h": False,
                     "add_self_loops": True,
                     "edge_mode": "bidirectional",
@@ -205,8 +204,7 @@ class BinaryActivityDataset(Dataset):
 
     def read_data(self, path):
         """Read the binary-mixture records."""
-        dataset = pd.read_csv(path, low_memory=False)
-        return dataset.reset_index(drop=True)
+        return pd.read_csv(path, low_memory=False)
 
     def read_solvent_smiles(self, solvent_list_path):
         """Read SMILES for solvent IDs used by the dataset."""

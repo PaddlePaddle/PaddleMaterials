@@ -70,7 +70,9 @@ class TestGEGNNBinary(unittest.TestCase):
         batch = self._synthetic_batch()
         for edge_features in (1, 3):
             model = GEGNNBinary(in_dim=74, hidden_dim=8, edge_in_feats=edge_features)
-            self.assertEqual(model.predict(batch)["gamma"].shape, [2, 2])
+            self.assertEqual(
+                model(batch, return_loss=False)["pred_dict"]["gamma"].shape, [2, 2]
+            )
 
     def test_checkpoint_edge_dimension_mismatch_is_not_silently_ignored(self):
         reference = self._new_model()
@@ -96,11 +98,11 @@ class TestGEGNNBinary(unittest.TestCase):
         )
 
     def test_label_free_collation_for_prediction(self):
-        batch = DefaultCollator()([self._synthetic_sample(0.5)])
+        sample = self._synthetic_sample(0.5)
 
-        self.assertNotIn("gamma", batch)
-        prediction = self._new_model().predict(batch)
-        self.assertEqual(prediction["gamma"].shape, [1, 2])
+        self.assertNotIn("gamma", sample)
+        prediction = self._new_model().predict(sample)
+        self.assertEqual(prediction["gamma"].shape, (2,))
 
     def test_forward_loss_and_predict_on_synthetic_batch(self):
         batch = self._synthetic_batch()
@@ -110,14 +112,13 @@ class TestGEGNNBinary(unittest.TestCase):
         gamma = output["pred_dict"]["gamma"]
         loss = output["loss_dict"]["loss"]
         model.eval()
-        prediction = model.predict(batch)
+        prediction = model(batch, return_loss=False)["pred_dict"]
 
         self.assertEqual(gamma.shape, [2, 2])
-        self.assertIn("supervised_loss", output["loss_dict"])
+        self.assertEqual(set(output["loss_dict"]), {"loss"})
         self.assertNotIn("gibbs_duhem_loss", output["loss_dict"])
         self.assertTrue(np.isfinite(loss.numpy()).all())
-        self.assertIn("excess_gibbs_energy", output["pred_dict"])
-        self.assertIn("d_excess_gibbs_energy_dx1", output["pred_dict"])
+        self.assertEqual(set(output["pred_dict"]), {"gamma"})
         self.assertIn("gamma", prediction)
         self.assertEqual(prediction["gamma"].shape, [2, 2])
         self.assertTrue(np.isfinite(prediction["gamma"].numpy()).all())
@@ -129,10 +130,9 @@ class TestGEGNNBinary(unittest.TestCase):
 
         reference = model._forward(batch, create_graph=True)
         optimized = model._forward(batch)
-        for expected, actual in zip(reference, optimized):
-            np.testing.assert_allclose(
-                actual.numpy(), expected.numpy(), rtol=3e-5, atol=3e-6
-            )
+        np.testing.assert_allclose(
+            optimized.numpy(), reference.numpy(), rtol=3e-5, atol=3e-6
+        )
 
     def test_two_step_adam_training_is_deterministic(self):
         batch = self._synthetic_batch()
@@ -195,7 +195,7 @@ class TestGEGNNBinary(unittest.TestCase):
 
             def predict(inputs):
                 samples = [mixture(builder(a), builder(b), x) for a, b, x in inputs]
-                return model.predict(DefaultCollator()(samples))["gamma"].numpy()
+                return np.stack([row["gamma"] for row in model.predict(samples)])
 
             target = ("CCO", "O", 0.35)
             companion = ("CC(=O)C", "c1ccncc1", 0.6)

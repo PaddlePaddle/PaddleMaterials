@@ -266,38 +266,22 @@ class GEGNNBinary(paddle.nn.Layer):
             create_graph=create_graph,
             retain_graph=create_graph,
         )[0]
-        prediction = self.activity_coefficients(excess_gibbs_energy, x1, derivative)
-        return excess_gibbs_energy, derivative, prediction
+        return self.activity_coefficients(excess_gibbs_energy, x1, derivative)
 
     def forward(self, data, return_loss=True, return_prediction=True):
-        excess_gibbs_energy, derivative, output = self._forward(
-            data, create_graph=self.training and return_loss
-        )
+        output = self._forward(data, create_graph=self.training and return_loss)
         loss_dict = {}
         if return_loss:
-            labels = paddle.concat(
-                [self._as_column(data["gamma1"]), self._as_column(data["gamma2"])],
-                axis=1,
-            )
-            supervised_loss = paddle.nn.functional.mse_loss(output, labels)
-            loss_dict = {"supervised_loss": supervised_loss, "loss": supervised_loss}
-
-        prediction = {}
-        if return_prediction:
-            prediction[self.property_name] = output
-            prediction["excess_gibbs_energy"] = excess_gibbs_energy
-            prediction["d_excess_gibbs_energy_dx1"] = derivative
+            label = paddle.to_tensor(data[self.property_name], dtype=output.dtype)
+            loss_dict["loss"] = paddle.nn.functional.mse_loss(output, label)
+        prediction = {self.property_name: output} if return_prediction else {}
         return {"loss_dict": loss_dict, "pred_dict": prediction}
 
     def predict(self, samples):
-        """Predict one mixture or a list of mixtures in a single forward pass."""
         is_list = isinstance(samples, list)
-        if not is_list and samples["x1"].ndim == 2:
-            # A pre-collated batch retains the tensor output used by existing callers.
-            return {self.property_name: self._forward(samples)[2]}
-        if is_list and not samples:
+        samples = samples if is_list else [samples]
+        if not samples:
             return []
-        batch = DefaultCollator()(samples if is_list else [samples])
-        _, _, output = self._forward(batch)
+        output = self._forward(DefaultCollator()(samples))
         results = [{self.property_name: row} for row in output.numpy()]
         return results if is_list else results[0]

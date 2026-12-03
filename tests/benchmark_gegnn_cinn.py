@@ -83,7 +83,9 @@ class GEGNNTensorPredictor(paddle.nn.Layer):
                 flat[key + "_node_features"],
                 flat[key + "_graph_node_id"],
             )
-        return self.model.predict(data)[self.model.property_name]
+        return self.model(data, return_loss=False)["pred_dict"][
+            self.model.property_name
+        ]
 
 
 def measure(model, inputs, repeats, groups):
@@ -145,7 +147,9 @@ def main():
         dataset["sampler"]["__init_params__"]["batch_size"] = size
         batch = next(iter(build_dataloader(dataset)))
         inputs = eager.pack(batch)
-        reference = model.predict(batch)[model.property_name].numpy()
+        reference = model(batch, return_loss=False)["pred_dict"][
+            model.property_name
+        ].numpy()
         adapted = eager(inputs).numpy()
         paddle.device.synchronize()
         start = time.perf_counter()
