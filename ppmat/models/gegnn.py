@@ -34,29 +34,15 @@ class HigherOrderGraphConv(paddle.nn.Layer):
         )
 
     def forward(self, graph, feature):
-        edges = graph.edges
-        if not isinstance(edges, paddle.Tensor):
-            edges = paddle.to_tensor(edges, dtype="int64")
-        else:
-            edges = paddle.cast(edges, "int64")
-        src = edges[:, 0]
-        dst = edges[:, 1]
+        src, dst = graph.edges[:, 0], graph.edges[:, 1]
         num_nodes = int(graph.num_nodes)
-
-        destination_assignment = paddle.nn.functional.one_hot(
-            dst, num_classes=num_nodes
-        )
-        destination_assignment = paddle.cast(destination_assignment, feature.dtype)
-        degree = paddle.sum(destination_assignment, axis=0).reshape([-1, 1])
+        degree = scatter_sum(
+            paddle.ones_like(dst, dtype=feature.dtype), dst, dim=0, dim_size=num_nodes
+        ).reshape([-1, 1])
         norm = paddle.rsqrt(paddle.clip(degree, min=1.0))
-
         transformed = self.linear(feature) * norm
-        source_assignment = paddle.nn.functional.one_hot(src, num_classes=num_nodes)
-        source_assignment = paddle.cast(source_assignment, feature.dtype)
-        edge_messages = paddle.matmul(source_assignment, transformed)
-        aggregated = paddle.matmul(
-            destination_assignment, edge_messages, transpose_x=True
-        )
+        messages = paddle.index_select(transformed, src, axis=0)
+        aggregated = scatter_sum(messages, dst, dim=0, dim_size=num_nodes)
         return aggregated * norm + self.bias
 
 
@@ -82,11 +68,7 @@ class NNConv(paddle.nn.Layer):
         edge_weight = self.edge_network(edge_feats)
         edge_weight = paddle.reshape(edge_weight, [-1, self.in_size, self.out_size])
 
-        source_assignment = paddle.nn.functional.one_hot(
-            src, num_classes=int(graph.num_nodes)
-        )
-        source_assignment = paddle.cast(source_assignment, node_feats.dtype)
-        h_src = paddle.matmul(source_assignment, node_feats).unsqueeze(1)
+        h_src = paddle.index_select(node_feats, src, axis=0).unsqueeze(1)
         msg = paddle.matmul(h_src, edge_weight).squeeze(1)
 
         aggregated = scatter_sum(msg, dst, dim=0, dim_size=graph.num_nodes)
@@ -282,6 +264,7 @@ class GEGNNBinary(paddle.nn.Layer):
         samples = samples if is_list else [samples]
         if not samples:
             return []
-        output = self._forward(DefaultCollator()(samples))
+        result = self(DefaultCollator()(samples), return_loss=False)
+        output = result["pred_dict"][self.property_name]
         results = [{self.property_name: row} for row in output.numpy()]
         return results if is_list else results[0]
