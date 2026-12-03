@@ -58,10 +58,8 @@ The released weights are the result of 2000 optimiser steps starting from the
 official MACE-MP-0 medium weights converted to Paddle. Training uses Adam with
 weight decay 0, a constant learning rate of `1e-6`, the model's SmoothL1 loss
 with energy : force : stress weights `1 : 1 : 0.1`, global gradient clipping at
-10 and seed 42. Batches are packed to at most 112 atoms and 8 frames. The run
-used one Tesla V100-PCIE-16GB with a peak memory of 7,012 MB and took 11,791 s
-including in-loop validation. The 40,010-frame training subset is drawn from the
-MPtrj training split.
+10 and seed 42. Batches are packed to at most 112 atoms and 8 frames. The
+40,010-frame training subset is drawn from the MPtrj training split.
 
 The training configuration is
 [`mace_mp0_medium_finetune.yaml`](mace_mp0_medium_finetune.yaml):
@@ -76,9 +74,9 @@ The converted starting weights are expected at
 
 ## Results
 
-The table reports the released Paddle weights only, in float32. Validation ran
-on one Tesla V100-PCIE-16GB; 40 of the 326 test frames ran on CPU, with a
-negligible difference (Section 9 of the report). The validation set is a fixed
+The table reports the released Paddle weights only, in float32. 40 of the 326
+test frames were evaluated on CPU, with a negligible difference (Section 9 of
+the report). The validation set is a fixed
 subset of 754 frames from 60 materials of the MPtrj validation split; the test
 set contains the 326 frames that fit in memory, out of 340, and was opened once
 after checkpoint selection. All entries are MAEs in the units defined above.
