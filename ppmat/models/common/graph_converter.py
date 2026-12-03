@@ -492,9 +492,9 @@ class MolecularGraphConverter:
 class RadiusGraphConverter:
     """Convert atomic geometries into PGL radius graphs.
 
-    The existing callable interface accepts an RDKit ``Mol`` or a list of them.
-    ``from_arrays`` and ``from_structure`` provide equivalent paths for normalized
-    atomic arrays and cvve/pymatgen structures.
+    The callable interface accepts RDKit molecules, cvve/pymatgen structures,
+    or sequences of them. ``from_arrays`` provides an equivalent path for
+    normalized atomic arrays.
 
     Args:
         cutoff: Neighbor cutoff distance in the processed coordinates.
@@ -556,25 +556,24 @@ class RadiusGraphConverter:
         self.inclusive_cutoff = inclusive_cutoff
 
     def __call__(
-        self, molecule: Union[Chem.Mol, List[Chem.Mol]]
+        self,
+        molecule: Union[
+            Chem.Mol,
+            CVVEStructure,
+            Structure,
+            Sequence[Union[Chem.Mol, CVVEStructure, Structure]],
+        ],
     ) -> Union[Optional[pgl.Graph], List[Optional[pgl.Graph]]]:
-        if isinstance(molecule, Chem.Mol):
-            graph = self.get_graph_by_radius(molecule)
-        elif isinstance(molecule, list):
-            if self.num_cpus == 1:
-                graph = [self.get_graph_by_radius(mol) for mol in molecule]
-            else:
-                graph = p_map(
-                    self.get_graph_by_radius,
-                    molecule,
-                    num_cpus=self.num_cpus,
-                    desc="Building graphs",
-                    dynamic_ncols=True,
-                    mininterval=0.2,
-                )
-        else:
-            raise TypeError("The input must be an RDKit Mol or a list of them.")
-        return graph
+        if isinstance(molecule, (CVVEStructure, Structure)):
+            return self.from_structure(molecule)
+        if isinstance(molecule, Chem.Mol) or molecule is None:
+            return self.get_graph_by_radius(molecule)
+        if isinstance(molecule, (list, tuple)):
+            return self.from_structures(molecule)
+        raise TypeError(
+            "The input must be an RDKit Mol, a cvve/pymatgen structure, "
+            "or a list/tuple of them."
+        )
 
     def get_graph_by_radius(self, molecule: Chem.Mol) -> Optional[pgl.Graph]:
         if molecule is None:
@@ -591,6 +590,8 @@ class RadiusGraphConverter:
         atomic_numbers: np.ndarray,
         positions: np.ndarray,
         node_features: Optional[Dict[str, np.ndarray]] = None,
+        *,
+        cell: Optional[np.ndarray] = None,
     ) -> Optional[pgl.Graph]:
         """Build a radius graph from atomic numbers and Cartesian positions.
 
@@ -599,6 +600,9 @@ class RadiusGraphConverter:
             positions: Cartesian positions with shape ``[num_nodes, 3]``.
             node_features: Additional per-node arrays merged into
                 ``graph.node_feat``.
+            cell: Optional lattice matrix with shape ``[3, 3]``, forwarded by
+                ``from_structure`` for subclasses that process periodic images.
+                The base converter builds a nonperiodic radius graph.
         """
 
         atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64)
@@ -634,36 +638,35 @@ class RadiusGraphConverter:
                 [atomic_number_from_symbol(symbol) for symbol in structure.symbols],
                 dtype=np.int64,
             )
-            return self.from_arrays(
-                atomic_numbers,
-                structure.cartesian_positions(),
-                node_features=node_features,
+            positions = structure.cartesian_positions()
+            cell = structure.lattice
+        elif isinstance(structure, Structure):
+            atomic_numbers = np.asarray(structure.atomic_numbers, dtype=np.int64)
+            positions = structure.cart_coords
+            cell = structure.lattice.matrix
+        else:
+            raise TypeError(
+                "structure must be a cvve.Structure or pymatgen.Structure, but got "
+                f"{type(structure)}."
             )
-        if isinstance(structure, Structure):
-            return self.from_arrays(
-                np.asarray(structure.atomic_numbers, dtype=np.int64),
-                structure.cart_coords,
-                node_features=node_features,
-            )
-        raise TypeError(
-            "structure must be a cvve.Structure or pymatgen.Structure, but got "
-            f"{type(structure)}."
+        return self.from_arrays(
+            atomic_numbers, positions, node_features=node_features, cell=cell
         )
 
     def from_structures(
         self,
-        structures: Sequence[Union[CVVEStructure, Structure]],
+        structures: Sequence[Union[Chem.Mol, CVVEStructure, Structure]],
     ) -> List[Optional[pgl.Graph]]:
-        """Build radius graphs from cvve or pymatgen structures."""
+        """Build radius graphs from molecules or cvve/pymatgen structures."""
 
         if not isinstance(structures, (list, tuple)):
             raise TypeError("structures must be a list or tuple.")
         if not structures:
             return []
         if self.num_cpus == 1:
-            return [self.from_structure(structure) for structure in structures]
+            return [self(structure) for structure in structures]
         return p_map(
-            self.from_structure,
+            self,
             structures,
             num_cpus=self.num_cpus,
             desc="Building graphs",
