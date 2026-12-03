@@ -18,7 +18,6 @@ import copy
 import csv
 import hashlib
 import importlib.util
-import inspect
 import json
 import sys
 import types
@@ -175,9 +174,6 @@ class GenerationBenchmarkTests(unittest.TestCase):
         self.assertEqual(config["Model"], f.registered["Model"])
 
     def test_sample_metric_stage_is_outside_loss_timer_and_formal_trajectory(self):
-        self.assertIn(
-            "sample_metric", inspect.signature(self.worker.measure_passes).parameters
-        )
         clock, state = [0.0], [0]
 
         def run():
@@ -207,12 +203,10 @@ class GenerationBenchmarkTests(unittest.TestCase):
         self.assertEqual(result["metric"]["sun_rate"], [0.5, 0.5, 0.5])
 
     def test_all_unevaluated_sample_metrics_cannot_pass(self):
-        self.assertTrue(callable(getattr(self.worker, "validate_sample_metrics", None)))
         with self.assertRaisesRegex(ValueError, "evaluated"):
             self.worker.validate_sample_metrics({"sun_rate": 0.0, "num_evaluated": 0})
 
     def test_sampling_uses_cached_inputs_and_preserves_failed_slots(self):
-        self.assertTrue(callable(getattr(self.worker, "prepare_sampling", None)))
         reference = self.fixture.root / "reference.lmdb"
         reference.write_bytes(b"actual reference bytes")
         config = {
@@ -271,7 +265,6 @@ class GenerationBenchmarkTests(unittest.TestCase):
         )
 
     def test_sampling_only_flattening_retains_all_numeric_geometry(self):
-        self.assertTrue(callable(getattr(self.worker, "flatten_sample_outputs", None)))
         result = self.worker.flatten_sample_outputs(
             [{"atom_types": [8, 1], "coords": [[0.2, 0.3, 0.4]]}]
         )
