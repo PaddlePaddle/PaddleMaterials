@@ -4,12 +4,8 @@
 
 ## Abstract
 
-UMA is a family of equivariant machine-learning interatomic potentials. This
-implementation ports the single-task eSCN architecture to Paddle and integrates
-it with the native PaddleMaterials data, training, and prediction workflow. It
-supports direct energy and force prediction; FairChem multi-task, MoE, stress,
-Hessian, graph-parallel, and optimized execution backends are outside the scope
-of this implementation.
+UMA is a family of equivariant interatomic potentials. This implementation
+supports single-task eSCN energy and force prediction in PaddleMaterials.
 
 ![UMA architecture from the original paper](../../docs/uma.png)
 
@@ -17,21 +13,9 @@ Original UMA framework ([paper, Figure 2](https://arxiv.org/html/2506.23971v1#S2
 
 ## Datasets
 
-The supplied configurations use OMat24 rattled structures and OC20 S2EF
-structures with total-energy and atomic-force labels. Data are read through
-the corresponding `OMat24Dataset` and `UMAOC20Dataset`, converted to
-`pgl.Graph`, and batched by `DefaultCollator`.
-
-| Field | Description |
-| :-- | :-- |
-| `energy` | Total structure energy in eV, stored as float32 |
-| `forces` | Atomic forces in eV/Å, float32 with shape `[num_atoms, 3]` |
-
-OMat24Dataset downloads the official OMat24 rattled-500 train or val archive
-independently, with separate cache directories for each split. The OMat24
-configuration evaluates on val; no separate test split is configured. A local
-path may point directly to an ASE-LMDB file or a directory of shards. Both
-datasets download automatically when the configured local path is missing.
+Configurations are provided for OMat24 `rattled-500` and OC20 S2EF, with total
+energies in eV and atomic forces in eV/Å. Missing local data are downloaded
+automatically. OMat24 uses its validation split for evaluation.
 
 | Dataset | Train structures | Validation structures |
 | :-- | --: | --: |
@@ -40,10 +24,8 @@ datasets download automatically when the configured local path is missing.
 
 ## Models
 
-The model embeds atomic numbers and radial edge distances, rotates spherical
-node features into the local edge frame, and updates them with eSCN SO(2)
-convolutions and equivariant interaction blocks. A scalar head predicts energy
-and an equivariant L=1 head predicts forces directly.
+eSCN combines radial distance features with equivariant SO(2) message passing.
+Separate scalar and L=1 heads predict energies and forces.
 
 ## Results
 
@@ -52,16 +34,13 @@ and an equivariant L=1 head predicts forces directly.
 | UMA | OC20 `train_200K` / `val_id` | 3 | 0.008893 | 0.100804 | 8 × RTX 3090 | 2 h 56 min | [uma_oc20_200k_s2ef](uma_oc20_200k_s2ef.yaml) | [Checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip) | [Log](logs/uma_oc20_200k_s2ef.log) |
 | UMA | OMat24 `rattled-500` | 1 | 0.015218 | 0.179509 | 8 × RTX 3090 | 5 h 15 min | [uma_omat24_r500_s2ef](uma_omat24_r500_s2ef.yaml) | [Checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip) | [Log](logs/uma_omat24_r500_s2ef.log) |
 
-Energy MAE averages `abs(E_pred / N - E_label / N)` over structures, where `N`
-is the number of atoms in each structure. Force vector L2 averages the
-Euclidean force error over atoms within each structure, then over structures.
-Force vector L2 is not component-wise force MAE.
+Energy MAE is the mean absolute error in energy per atom. Force vector L2
+averages per-atom Euclidean errors within each structure, then across structures.
 
 ## Training
 
-Run from the repository root and set the dataset paths in the configuration
-or through command-line overrides. The examples below use eight GPUs and a
-global batch size of 32, with the epoch counts reported above.
+Run from the repository root and set the dataset paths in the configuration as
+needed.
 
 ```bash
 python -m paddle.distributed.launch --gpus=0,1,2,3,4,5,6,7 \
@@ -79,8 +58,7 @@ python -m paddle.distributed.launch --gpus=0,1,2,3,4,5,6,7 \
 
 ## Evaluation
 
-Use a single evaluation process to cover the complete configured validation
-split, including its final partial batch.
+Evaluate the validation split with a trained checkpoint:
 
 ```bash
 python interatomic_potentials/train.py \
