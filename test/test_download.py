@@ -1,3 +1,4 @@
+import multiprocessing
 import os
 import shutil
 import tarfile
@@ -87,3 +88,49 @@ def test_download_rebuilds_stale_extraction(cached_archive, invalidate, monkeypa
     assert download._decompress(str(cached_archive)) == extracted_path
     assert calls == [str(cached_archive)]
     assert next(Path(extracted_path).rglob("source.txt")).read_text() == "dataset"
+
+
+def _download_with_late_peer(rank, archive_path, cache_dir, barrier, published):
+    os.environ["PADDLE_RANK_IN_NODE"] = str(rank)
+    download.misc.dist.get_world_size = lambda: 2
+    download.misc.dist.barrier = lambda: barrier.wait(timeout=10)
+
+    def publish_archive(url, path, md5sum):
+        target = Path(path) / archive_path.name
+        shutil.copyfile(archive_path, target)
+        published.set()
+        return str(target)
+
+    download._download = publish_archive
+    if rank == 1:
+        assert published.wait(timeout=10)
+    extracted_path = download.get_path_from_url(
+        f"https://example.com/{archive_path.name}", str(cache_dir)
+    )
+    assert next(Path(extracted_path).rglob("source.txt")).read_text() == "dataset"
+
+
+def test_first_download_waits_for_late_peer(cached_archive, tmp_path):
+    cache_dir = tmp_path / "downloads"
+    cache_dir.mkdir()
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    published = context.Event()
+    processes = [
+        context.Process(
+            target=_download_with_late_peer,
+            args=(rank, cached_archive, cache_dir, barrier, published),
+        )
+        for rank in range(2)
+    ]
+    try:
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=30)
+        assert all(process.exitcode == 0 for process in processes)
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=5)

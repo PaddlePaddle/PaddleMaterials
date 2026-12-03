@@ -108,11 +108,11 @@ def get_path_from_url(url, root_dir, md5sum=None, check_exist=True, decompress=T
     # data, and the same node will only download data once.
     rank_id_curr_node = int(os.environ.get("PADDLE_RANK_IN_NODE", 0))
 
-    if osp.exists(fullpath) and check_exist and _md5check(fullpath, md5sum):
-        logger.message(f"Found {fullpath} exists, skip downloading.")
-    else:
-        with misc.RankZeroOnly(rank_id_curr_node) as is_master:
-            if is_master:
+    with misc.RankZeroOnly(rank_id_curr_node) as is_master:
+        if is_master:
+            if osp.exists(fullpath) and check_exist and _md5check(fullpath, md5sum):
+                logger.message(f"Found {fullpath} exists, skip downloading.")
+            else:
                 fullpath = _download(url, root_dir, md5sum)
 
     if decompress and (tarfile.is_tarfile(fullpath) or zipfile.is_zipfile(fullpath)):
