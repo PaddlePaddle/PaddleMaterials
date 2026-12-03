@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import os.path as osp
 import shutil
@@ -206,12 +207,18 @@ def _decompress(fname):
     """
     Decompress for zip and tar file
     """
-    logger.message(f"Decompressing {fname}...")
+    archive_stat = os.stat(fname)
+    signature = [archive_stat.st_size, archive_stat.st_mtime_ns]
+    cache_path = f"{fname}.extract.json"
+    try:
+        with open(cache_path) as cache_file:
+            cached_signature, cached_path = json.load(cache_file)
+        if cached_signature == signature and osp.exists(cached_path):
+            return cached_path
+    except (OSError, ValueError, TypeError):
+        pass
 
-    # For protecting decompressing interrupted,
-    # decompress to fpath_tmp directory firstly, if decompress
-    # succeed, move decompress files to fpath and delete
-    # fpath_tmp and remove download compress file.
+    logger.message(f"Decompressing {fname}...")
 
     if tarfile.is_tarfile(fname):
         uncompressed_path = _uncompress_file_tar(fname)
@@ -220,6 +227,8 @@ def _decompress(fname):
     else:
         raise TypeError(f"Unsupported compress file type {fname}")
 
+    with open(cache_path, "w") as cache_file:
+        json.dump([signature, uncompressed_path], cache_file)
     return uncompressed_path
 
 

@@ -11,6 +11,10 @@ supports direct energy and force prediction; FairChem multi-task, MoE, stress,
 Hessian, graph-parallel, and optimized execution backends are outside the scope
 of this implementation.
 
+![UMA architecture from the original paper](../../docs/uma.png)
+
+Original UMA framework ([paper, Figure 2](https://arxiv.org/html/2506.23971v1#S2.F2)).
+
 ## Datasets
 
 The supplied configurations use OMat24 rattled structures and OC20 S2EF
@@ -29,10 +33,10 @@ configuration evaluates on val; no separate test split is configured. A local
 path may point directly to an ASE-LMDB file or a directory of shards. Both
 datasets download automatically when the configured local path is missing.
 
-| Dataset | Download |
-| :-- | :-- |
-| OC20 | [Data](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/UMA/uma_datasets.zip) |
-| OMat24 | [Train](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/OMat24/train/rattled-500.tar.gz), [Validation](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/OMat24/val/rattled-500.tar.gz) |
+| Dataset | Train structures | Validation structures |
+| :-- | --: | --: |
+| OC20 `train_200K` / `val_id` | 200,000 | 25,000 |
+| OMat24 `rattled-500` | 6,922,197 | 71,522 |
 
 ## Models
 
@@ -43,18 +47,10 @@ and an equivariant L=1 head predicts forces directly.
 
 ## Results
 
-Both Paddle runs used eight RTX 3090 GPUs, a batch size of four
-per GPU (global batch size 32), and full-precision training. The native
-single-task model has 6.26M trainable parameters.
-
-| Dataset | Train structures | Validation structures | Epochs | Energy MAE (eV/atom) | Force vector L2 (eV/Å) | Training time |
-| :-- | --: | --: | --: | --: | --: | --: |
-| OC20 `train_200K` / `val_id` | 200,000 | 25,000 | 3 | 0.008893 | 0.100804 | 2 h 56 min |
-| OMat24 `rattled-500` | 6,922,197 | 71,522 | 1 | 0.015218 | 0.179509 | 5 h 15 min |
-
-Configurations: [OC20](uma_oc20_200k_s2ef.yaml),
-[OMat24](uma_omat24_r500_s2ef.yaml).
-Pretrained weights: [Checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip).
+| Model Name | Dataset | Epochs | Energy MAE (eV/atom) | Force vector L2 (eV/Å) | GPUs | Training time | Config | Checkpoint | Log |
+| :-- | :-- | --: | --: | --: | :-- | :-- | :-- | :-- | :-- |
+| UMA | OC20 `train_200K` / `val_id` | 3 | 0.008893 | 0.100804 | 8 × RTX 3090 | 2 h 56 min | [uma_oc20_200k_s2ef](uma_oc20_200k_s2ef.yaml) | [Checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip) | [Log](logs/uma_oc20_200k_s2ef.log) |
+| UMA | OMat24 `rattled-500` | 1 | 0.015218 | 0.179509 | 8 × RTX 3090 | 5 h 15 min | [uma_omat24_r500_s2ef](uma_omat24_r500_s2ef.yaml) | [Checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip) | [Log](logs/uma_omat24_r500_s2ef.log) |
 
 Energy MAE averages `abs(E_pred / N - E_label / N)` over structures, where `N`
 is the number of atoms in each structure. Force vector L2 averages the
@@ -87,14 +83,14 @@ Use a single evaluation process to cover the complete configured validation
 split, including its final partial batch.
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python interatomic_potentials/train.py \
+python interatomic_potentials/train.py \
   -c interatomic_potentials/configs/uma/uma_omat24_r500_s2ef.yaml \
   Global.do_train=False Global.do_eval=True Global.do_test=False \
   Trainer.pretrained_model_path="path/to/epoch_1.pdparams"
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 python interatomic_potentials/train.py \
+python interatomic_potentials/train.py \
   -c interatomic_potentials/configs/uma/uma_oc20_200k_s2ef.yaml \
   Global.do_train=False Global.do_eval=True Global.do_test=False \
   Trainer.pretrained_model_path="path/to/epoch_3.pdparams"
@@ -102,27 +98,23 @@ CUDA_VISIBLE_DEVICES=0 python interatomic_potentials/train.py \
 
 ## Prediction
 
-Registered packages are available as `uma_omat24_r500_s2ef` and
-`uma_oc20_200k_s2ef`. The default weight selection prefers `best.pdparams`.
+Use a registered model package:
 
 ```bash
 python interatomic_potentials/predict.py \
-  --model_name uma_omat24_r500_s2ef \
-  --input_path interatomic_potentials/example_data/cifs/mp-18767-LiMnO2.cif \
-  --input_format cif \
-  --output_path results
+  --model_name=uma_omat24_r500_s2ef \
+  --input_format=cif \
+  --input_path=interatomic_potentials/example_data/cifs/
 ```
 
-To use a local checkpoint instead of a registered package:
+Use a custom configuration and checkpoint:
 
 ```bash
 python interatomic_potentials/predict.py \
-  --config_path interatomic_potentials/configs/uma/uma_omat24_r500_s2ef.yaml \
-  --checkpoint_path path/to/epoch_1.pdparams \
-  --device cpu \
-  --input_path interatomic_potentials/example_data/cifs/mp-18767-LiMnO2.cif \
-  --input_format cif \
-  --output_path results
+  --config_path=interatomic_potentials/configs/uma/uma_omat24_r500_s2ef.yaml \
+  --checkpoint_path="path/to/epoch_1.pdparams" \
+  --input_format=cif \
+  --input_path=interatomic_potentials/example_data/cifs/
 ```
 
 Predicted energies and atomic forces are saved to `results/result.csv`.
