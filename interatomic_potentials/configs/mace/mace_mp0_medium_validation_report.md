@@ -313,6 +313,13 @@ for bit. The CSV is the repository's own output format (one record per CIF, the
 force and stress arrays are written as multi-line Python/numpy reprs), so the
 file has more physical lines than structures.
 
+The README entry `--model_name=mace_mp0_medium` was also exercised against an
+empty weights cache: the archive was downloaded and decompressed, the packaged
+`best.pdparams` was loaded through the same strict construction path, and the
+bundled example CIF was predicted on CPU with finite energy, force and stress.
+The downloaded archive and checkpoint reproduce the SHA256 values in the table
+above.
+
 ## 11. Running the model
 
 ```bash
@@ -400,11 +407,20 @@ absolute gradient difference is 3.84e-6 and the relative L2 difference,
 ### 13.3 Historical 754-frame record
 
 An earlier revision compared PyTorch and Paddle predictions on the full
-validation subset: 754 frames / 29,766 atoms, float32 on one V100. That record
-is quoted as historical evidence and was not re-executed for this report. The
-predictions are `v19_torch_ref_all_fix.npz` (SHA256 `39f6da8f…be5cd6`) and
-`v20_pred_orig.npz` (SHA256 `5b59da1a…a3b28`), evaluated against the fixed
-subset file (SHA256 `4307e507…8d01`).
+validation subset: 754 frames / 29,766 atoms, float32 on one V100. The
+predictions are `v19_torch_ref_all_fix.npz` (SHA256
+`39f6da8fcbbe34812dd1bcb9a1e8b454aaf0227d9ee91f9756eff3dfc5be5cd6`) and
+`v20_pred_orig.npz` (SHA256
+`5b59da1a635096fd8655071d29fc07f24ef67bff410f4b4e130dc675473a3b28`),
+evaluated against the fixed subset file (SHA256
+`4307e5079a86335a06aee4c6e83b583f0eac73b8556135b8b632e1326d5e8d01`), from the
+converted PyTorch checkpoint of Section 13.1 (SHA256 `01bfe221…d35845`).
+
+The forward passes were not re-executed for this report, but the stored arrays
+were audited against the subset file: the 754 rows are in subset order, and
+every `mp_id`, atom count and stored energy / force / stress label matches the
+raw MPtrj record on both sides (754/754 pass). The two prediction files also
+share the same frame order.
 
 | quantity | max absolute difference | mean absolute difference |
 | --- | ---: | ---: |
@@ -412,10 +428,13 @@ subset file (SHA256 `4307e507…8d01`).
 | force, eV/Å | 1.53e-5 | 3.35e-7 |
 | stress, GPa | 6.56e-5 | 2.53e-6 |
 
-On the same frames and labels, the MAEs of the two implementations against the
-MPtrj labels are: energy 0.01702613 (PyTorch) and 0.01702608 (Paddle) eV/atom,
-force 0.06142722 and 0.06142722 eV/Å, and 9-component stress 0.31058204 and
-0.31058207 GPa.
+Re-scored on the same frames with the label protocol of Section 2 (uncorrected
+energy per atom, stored forces, six independent stress components):
+
+| framework | energy (meV/atom) | force (eV/Å) | stress, 6 comp. (GPa) | stress, 9 comp. (GPa) |
+| --- | ---: | ---: | ---: | ---: |
+| PyTorch | 17.0261 | 0.061427 | 0.422468 | 0.310582 |
+| Paddle | 17.0261 | 0.061427 | 0.422468 | 0.310582 |
 
 ### 13.4 Reload consistency
 
@@ -446,7 +465,8 @@ confidence intervals reported in Section 9.2.
 
 - The fresh parity experiment covers one structure (48 atoms) and one batch. It
   verifies the implementation and the backward pass, not a full-split rerun.
-- The 754-frame agreement is historical and was not re-executed here.
+- The 754-frame agreement comes from an earlier run. Its stored arrays were
+  audited and re-scored here, but the forward passes were not re-executed.
 - There is no side-by-side PyTorch/Paddle loss curve over two or more epochs,
   and no PyTorch fine-tuning counterpart of the released weights.
 - The stress differences in Sections 13.2 and 13.3 are absolute differences

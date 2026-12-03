@@ -93,6 +93,14 @@ held-out test evaluation, the cross-framework parity checks and the reload
 verification are documented in the
 [validation report](mace_mp0_medium_validation_report.md).
 
+Cross-framework parity was measured on the converted starting weights, not on
+the fine-tuned checkpoint. On the same 754 validation frames and labels, the
+PyTorch and Paddle implementations give the same accuracy: energy
+17.0261 meV/atom on both sides, force 0.061427 eV/Å on both sides and
+six-component stress 0.422468 GPa on both sides. The largest per-frame
+prediction differences are 1.58e-5 eV/atom, 1.53e-5 eV/Å and 6.56e-5 GPa
+(Section 13 of the report).
+
 ## Checkpoint and prediction
 
 `--model_name=mace_mp0_medium` downloads the released archive:
