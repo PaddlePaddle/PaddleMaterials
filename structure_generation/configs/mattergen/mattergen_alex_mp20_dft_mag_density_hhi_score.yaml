@@ -204,7 +204,7 @@ Sample:
   metrics:
     __class_name__: SUMMetric
     __init_params__:
-      reference_path: "./data/reference_MP2020correction.gz"
+      reference_name: "mattergen_mp2020"
 
   model_sample_params:
     num_inference_steps: 1000

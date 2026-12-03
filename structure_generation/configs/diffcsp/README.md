@@ -173,6 +173,12 @@ Optional fields include `material_id`, `spacegroup`, `energy`, and dataset split
 | diffcsp_mp20_ab_initio | mp20 | 13.71 | 37.19 | 99.21 | 73.60 | 0.429 | 1 | ~15.5 hours | [diffcsp_mp20_ab_initio.yaml](diffcsp_mp20_ab_initio.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/diffcsp/diffcsp_mp20_ab_initio.zip) |
 
 `SUMMetric` uses MatterSim 5M relaxation and the MatterGen MP2020 reference dataset.
+
+The default `reference_name: mattergen_mp2020` downloads the reference on first
+use, sharing its verified unpacked cache under `~/.paddlemat/assets`
+(`PADDLEMATERIALS_ASSET_HOME` overrides this directory). Set `reference_path`
+to a trusted local `.gz` or LMDB file to use it instead.
+
 RMSD is the mean relaxation RMSD in Å. The reported rates use 890 of 1,000 generated
 structures; 110 are excluded because their elements lack terminal reference phases.
 
@@ -225,8 +231,7 @@ python structure_generation/sample.py --model_name='diffcsp_mp20_ab_initio' --we
 python structure_generation/sample.py --config_path='structure_generation/configs/diffcsp/diffcsp_mp20_ab_initio.yaml' --checkpoint_path='./output/diffcsp_mp20_ab_initio/checkpoints/best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='by_dataloader'
 
 # S.U.N. evaluation
-wget -P ./data https://huggingface.co/microsoft/mattergen/resolve/main/data-release/alex-mp/reference_MP2020correction.gz
-python structure_generation/sample.py --model_name='diffcsp_mp20_ab_initio' --weights_name='best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='compute_metric' Sample.metrics.__class_name__=SUMMetric Sample.metrics.__init_params__.reference_path='./data/reference_MP2020correction.gz'
+python structure_generation/sample.py --model_name='diffcsp_mp20_ab_initio' --weights_name='best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='compute_metric' Sample.metrics.__class_name__=SUMMetric Sample.metrics.__init_params__.reference_name='mattergen_mp2020'
 python structure_generation/sample.py --config_path='structure_generation/configs/diffcsp/diffcsp_mp20_ab_initio.yaml' --checkpoint_path='./output/diffcsp_mp20_ab_initio/checkpoints/best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='compute_metric'
 ```
 

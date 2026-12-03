@@ -25,6 +25,7 @@ from pymatgen.core import Structure
 from pymatgen.io.ase import AseAtomsAdaptor
 from tqdm import tqdm
 
+from ppmat.assets import get_asset_path
 from ppmat.calculator.ase import ASECalculator
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.metrics.sum_utils import ReferenceDataset
@@ -54,10 +55,11 @@ class SUMMetric:
     ``stable_rate`` and ``sun_rate`` as not stable.
 
     Args:
-        reference_path (str): Path to the MatterGen reference dataset with MP2020
+        reference_path (Optional[str], optional): Local MatterGen reference with MP2020
             corrections, ``reference_MP2020correction.gz``. A decompressed LMDB
-            file can also be used, which avoids decompressing it on every run.
-            The file contains pickles, so only use trusted files.
+            file can also be used. Takes priority over ``reference_name`` and
+            never falls back to downloading when the supplied path is invalid.
+            The file contains pickles, so only use trusted local files.
         potential_name (str, optional): Registered MatterSim model used for
             relaxation. Defaults to "mattersim_5M".
         potential_weights_name (Optional[str], optional): Weights file of the
@@ -73,6 +75,9 @@ class SUMMetric:
         structure_matcher (str, optional): "disordered", which also matches
             ordered approximations of alloys as in the MatterGen benchmark, or
             "ordered". Defaults to "disordered".
+        reference_name (str, optional): Registered reference asset used when
+            ``reference_path`` is None. Defaults to "mattergen_mp2020", which
+            downloads, verifies and caches the unpacked reference once.
 
     Returns a dict with ``sun_rate``, ``stable_rate``, ``unique_rate`` and
     ``novel_rate`` (fractions), ``relaxation_rmsd`` (the root-mean-square atomic
@@ -82,22 +87,21 @@ class SUMMetric:
 
     def __init__(
         self,
-        reference_path: str,
+        reference_path: Optional[str] = None,
         potential_name: str = "mattersim_5M",
         potential_weights_name: Optional[str] = None,
         fmax: float = 0.05,
         max_steps: Optional[int] = None,
         stability_threshold: float = 0.1,
         structure_matcher: str = "disordered",
+        reference_name: str = "mattergen_mp2020",
     ):
         from pymatgen.entries.compatibility import MaterialsProject2020Compatibility
 
+        if reference_path is None:
+            reference_path = get_asset_path(reference_name)
         if not os.path.isfile(reference_path):
-            raise FileNotFoundError(
-                f"Reference dataset {reference_path} not found. Download "
-                "reference_MP2020correction.gz from https://huggingface.co/microsoft/"
-                "mattergen/tree/main/data-release/alex-mp."
-            )
+            raise FileNotFoundError(f"Reference dataset {reference_path} not found")
         self.reference_path = reference_path
         self.potential_name = potential_name
         self.potential_weights_name = potential_weights_name

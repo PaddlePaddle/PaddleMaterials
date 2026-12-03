@@ -308,6 +308,12 @@ The 13 non-CSP MP20/Alex-MP20 configurations use `Sample.metrics: SUMMetric`,
 including the conditional variants. It reports S.U.N. quality against the
 MP2020 reference; it does not measure whether each requested property condition
 was achieved. `mattergen_mp20_csp` retains `CSPMetric` for structure matching.
+
+The default `reference_name: mattergen_mp2020` downloads the reference on first
+use, sharing its verified unpacked cache under `~/.paddlemat/assets`
+(`PADDLEMATERIALS_ASSET_HOME` overrides this directory). Set `reference_path`
+to a trusted local `.gz` or LMDB file to use it instead.
+
 Registered model packages may predate these local configurations, so the
 `--model_name` evaluation example below supplies the metric overrides explicitly.
 
@@ -324,8 +330,7 @@ python structure_generation/sample.py --config_path='structure_generation/config
 python structure_generation/sample.py --config_path='structure_generation/configs/mattergen/mattergen_mp20.yaml' --checkpoint_path='./output/mattergen_mp20/checkpoints/latest.pdparams' --output_path='result_mattergen_mp20/' --mode='by_dataloader'
 
 # S.U.N. evaluation
-wget -P ./data https://huggingface.co/microsoft/mattergen/resolve/main/data-release/alex-mp/reference_MP2020correction.gz
-python structure_generation/sample.py --model_name='mattergen_mp20' --weights_name='latest.pdparams' --output_path='result_mattergen_mp20/' --mode='compute_metric' Sample.data.dataset.__init_params__.total_num=1000 Sample.metrics.__class_name__=SUMMetric Sample.metrics.__init_params__.reference_path='./data/reference_MP2020correction.gz'
+python structure_generation/sample.py --model_name='mattergen_mp20' --weights_name='latest.pdparams' --output_path='result_mattergen_mp20/' --mode='compute_metric' Sample.data.dataset.__init_params__.total_num=1000 Sample.metrics.__class_name__=SUMMetric Sample.metrics.__init_params__.reference_name='mattergen_mp2020'
 python structure_generation/sample.py --config_path='structure_generation/configs/mattergen/mattergen_mp20.yaml' --checkpoint_path='./output/mattergen_mp20/checkpoints/latest.pdparams' --output_path='result_mattergen_mp20/' --mode='compute_metric' Sample.data.dataset.__init_params__.total_num=1000
 
 # mp20 dataset, crystal structure prediction: one structure per test composition

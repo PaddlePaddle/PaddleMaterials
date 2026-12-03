@@ -32,10 +32,20 @@ def test_all_3d_mattergen_variants_have_sample_metrics():
         assert (
             config.Sample.get("metrics", {}).get("__class_name__") == "SUMMetric"
         ), path
-        assert config.Sample.metrics.__init_params__.reference_path.endswith(
-            "reference_MP2020correction.gz"
+        assert (
+            config.Sample.metrics.__init_params__.reference_name == "mattergen_mp2020"
         )
+        assert "reference_path" not in config.Sample.metrics.__init_params__
         assert "Metric" not in config
+
+
+def test_diffcsp_ab_initio_uses_registered_sum_reference():
+    config = OmegaConf.load(
+        ROOT / "structure_generation/configs/diffcsp/diffcsp_mp20_ab_initio.yaml"
+    )
+    assert config.Sample.metrics.__class_name__ == "SUMMetric"
+    assert config.Sample.metrics.__init_params__.reference_name == "mattergen_mp2020"
+    assert "reference_path" not in config.Sample.metrics.__init_params__
 
 
 def test_csp_configs_keep_structure_matching_metric():
