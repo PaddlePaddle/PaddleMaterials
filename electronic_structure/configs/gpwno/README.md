@@ -25,11 +25,8 @@ The main components are:
 - Plane-wave neural operator refinement
 - Optional periodic-boundary support for crystalline systems
 
-With `pbc=true`, GPWNO restores the closed-cell boundary atom images used by
-the original MP training reader: atoms on lower cell faces are copied to the
-corresponding upper faces by `GPWNOGraphConverter` before model input. Images
-already present in the input are not added again. This is boundary completion,
-not a full 27-cell supercell expansion.
+For MP crystals, `GPWNOGraphConverter` completes the closed-cell boundary
+images expected by the pretrained weights.
 
 ### Method
 
@@ -62,13 +59,9 @@ $$
 
 The Fourier module is controlled mainly by `num_fourier`, `num_fourier_time`, `width`, `fourier_mode`, `padding`, and `using_ff`.
 
-The local Gaussian branch uses InfGCN-style equivariant message passing and
-Gaussian orbitals, but is implemented inside GPWNO rather than by instantiating
-the standalone `InfGCN` model. `num_local_gcn_layers` controls its depth when
-`model_sharing=false`; `input_local_density` optionally appends its predicted
-density at Fourier probes to the plane-wave input. Existing configurations using
-`num_infgcn_layer` / `input_infgcn` and checkpoints using `infgcns.*` keys remain
-loadable through compatibility aliases.
+GPWNO uses its own equivariant layers to learn local Gaussian coefficients.
+`num_local_gcn_layers` controls their depth when `model_sharing=false`;
+`input_local_density` adds their density estimates to the Fourier input.
 
 #### 4) Training objective and metric
 
@@ -180,16 +173,12 @@ python -m paddle.distributed.launch --gpus="0,1,2" electronic_structure/train.py
 
 ```bash
 python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno_md17_ethane.yaml Global.do_train=False Global.do_eval=True Global.do_test=False Trainer.pretrained_model_path='path/to/model.pdparams'
-
-python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno_qm9.yaml Global.do_train=False Global.do_eval=True Global.do_test=False Trainer.pretrained_model_path='path/to/checkpoints/best.pdparams'
 ```
 
 ### Testing
 
 ```bash
 python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno_md17_ethane.yaml Global.do_train=False Global.do_eval=False Global.do_test=True Trainer.pretrained_model_path='path/to/model.pdparams'
-
-python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno_qm9.yaml Global.do_train=False Global.do_eval=False Global.do_test=True Trainer.pretrained_model_path='path/to/checkpoints/best.pdparams'
 ```
 
 ### Prediction

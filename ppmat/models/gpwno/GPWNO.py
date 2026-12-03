@@ -419,6 +419,13 @@ class GPWNO(paddle.nn.Layer):
         self.residual = residual
         self.pbc = pbc
         self.num_fourier = num_fourier
+        axis = np.arange(num_fourier, dtype=np.float64) / max(num_fourier - 1, 1)
+        coordinates = np.stack(np.meshgrid(axis, axis, axis, indexing="ij"), axis=-1)
+        self.register_buffer(
+            "_fourier_grid",
+            paddle.to_tensor(coordinates[None], dtype="float32"),
+            persistable=False,
+        )
         self.num_fourier_time = num_fourier_time
         self.probe_cutoff = probe_cutoff
         self.use_max_cell = use_max_cell
@@ -552,26 +559,6 @@ class GPWNO(paddle.nn.Layer):
                 [info["radius"] for info in atom_info], dtype="float32"
             )
 
-    def set_state_dict(self, state_dict, use_structured_name=True):
-        """Load older checkpoints whose Gaussian layers were named ``infgcns``."""
-        if use_structured_name:
-            renamed = {}
-            for name, value in state_dict.items():
-                target = (
-                    "local_gcns." + name[len("infgcns.") :]
-                    if name.startswith("infgcns.")
-                    else name
-                )
-                if target in renamed:
-                    raise ValueError(
-                        f"Duplicate checkpoint key after renaming: {target}"
-                    )
-                renamed[target] = value
-            state_dict = renamed
-        return super().set_state_dict(
-            state_dict, use_structured_name=use_structured_name
-        )
-
     def _forward(self, data):
         grid = data["grid_coord"]
         graph = data["graph"].tensor()
@@ -579,26 +566,11 @@ class GPWNO(paddle.nn.Layer):
         atom_coord = graph.node_feat["cart_coords"]
         graph_batch = graph.graph_node_id.astype("int64")
         edge_index = graph.edges.t()
-        if "fourier_grid" not in data:
-            raise ValueError("GPWNO requires fourier_grid from its input transforms.")
-        fourier_grid = data["fourier_grid"]
-        if not isinstance(fourier_grid, paddle.Tensor):
-            fourier_grid = paddle.to_tensor(fourier_grid)
-        if fourier_grid.ndim == 4:
-            fourier_grid = fourier_grid.unsqueeze(0)
-        expected = [
-            grid.shape[0],
-            self.num_fourier,
-            self.num_fourier,
-            self.num_fourier,
-            3,
-        ]
-        if list(fourier_grid.shape) != expected:
-            raise ValueError(
-                f"Expected fourier_grid shape {expected}, "
-                f"got {list(fourier_grid.shape)}"
-            )
-        fourier_grid = fourier_grid.astype(atom_coord.dtype).to(atom_coord.place)
+        fourier_grid = (
+            self._fourier_grid.astype(atom_coord.dtype)
+            .to(atom_coord.place)
+            .expand([grid.shape[0], -1, -1, -1, -1])
+        )
         info = data.get("info")
 
         chunk_size = data.get("grid_batch_size")

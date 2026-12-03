@@ -25,8 +25,6 @@ from ppmat.datasets.build_field import BuildField
 from ppmat.datasets.build_grid import BuildGrid
 from ppmat.datasets.collate_fn import DensityCollator
 from ppmat.datasets.density_dataset import DensityDataset
-from ppmat.datasets.transform import build_transforms
-from ppmat.datasets.transform.preprocess import AddFourierGrid
 from ppmat.models import MODEL_REGISTRY
 from ppmat.models.gpwno.GPWNO import GPWNO
 from ppmat.models.gpwno.graph_converter import GPWNOGraphConverter
@@ -72,19 +70,23 @@ def build_small_model(**overrides):
     return GPWNO(**small_model_params(**overrides))
 
 
-def test_fourier_coordinates_preserve_query_grid_and_are_reused():
-    transform = AddFourierGrid([4, 3, 1])
-    query = np.asarray([[2.0, 3.0, 4.0]], dtype="float32")
-    sample = {"grid_coord": query}
-    result = transform(sample)
-    assert "fourier_grid" not in sample
-    assert result["grid_coord"] is query
-    assert transform(sample)["fourier_grid"] is result["fourier_grid"]
-    expected = np.stack(
-        np.meshgrid(np.linspace(0, 1, 4), np.linspace(0, 1, 3), [0], indexing="ij"),
-        axis=-1,
+@pytest.mark.parametrize("size", [1, 4, 20, 40])
+def test_model_fourier_coordinates_match_legacy_grid_without_checkpoint_keys(size):
+    model = build_small_model(num_fourier=size)
+    legacy = (
+        BuildGrid(format="array")(
+            {
+                "shape": [size] * 3,
+                "voxel_vectors": np.eye(3) / max(size - 1, 1),
+            }
+        )
+        .cartesian_coordinates()
+        .astype("float32")
+        .reshape(1, size, size, size, 3)
     )
-    np.testing.assert_allclose(result["fourier_grid"], expected, atol=1e-7)
+    np.testing.assert_array_equal(model._fourier_grid.numpy(), legacy)
+    assert model._fourier_grid.stop_gradient
+    assert "_fourier_grid" not in model.state_dict()
 
 
 @pytest.mark.parametrize("periodic", [False, True])
@@ -96,9 +98,6 @@ def test_dataset_training_checkpoint_and_prediction(periodic, tmp_path, monkeypa
         "__class_name__": "GPWNOGraphConverter",
         "__init_params__": {"pbc": periodic, "cutoff": 3.0},
     }
-    transform_cfg = [
-        {"__class_name__": "AddFourierGrid", "__init_params__": {"shape": [4] * 3}}
-    ]
     grid = BuildGrid(format="array")(
         {
             "shape": [2, 2, 2],
@@ -142,9 +141,9 @@ def test_dataset_training_checkpoint_and_prediction(periodic, tmp_path, monkeypa
         vocab=vocab,
         build_graph_cfg=converter_cfg,
         build_field_cfg={"format": field_format, "name": "density", "num_cpus": 1},
-        transforms=build_transforms(transform_cfg),
     )
     sample = dataset[0]
+    assert "fourier_grid" not in sample
     assert sample["graph"].num_nodes == (4 if periodic else 3)
     loader = paddle.io.DataLoader(dataset, batch_size=2, collate_fn=DensityCollator())
     batch = next(iter(loader))
@@ -173,7 +172,6 @@ def test_dataset_training_checkpoint_and_prediction(periodic, tmp_path, monkeypa
                 "Model": {"__class_name__": "GPWNO", "__init_params__": params},
                 "Predict": {
                     "graph_converter": converter_cfg,
-                    "transforms": transform_cfg,
                 },
             }
         ),
@@ -213,15 +211,15 @@ def test_configs_share_training_and_prediction_preprocessing(name):
         / f"{name}.yaml"
     )
     cfg = OmegaConf.to_container(OmegaConf.load(path), resolve=True)
-    expected_shape = [cfg["Model"]["__init_params__"]["num_fourier"]] * 3
-    assert cfg["Global"]["transforms"][0]["__init_params__"]["shape"] == expected_shape
+    assert "transforms" not in cfg["Global"]
+    assert "transforms" not in cfg["Predict"]
     assert (
         cfg["Global"]["graph_converter"]["__init_params__"]["pbc"]
         == cfg["Model"]["__init_params__"]["pbc"]
     )
     for split in ("train", "val", "test"):
         params = cfg["Dataset"][split]["dataset"]["__init_params__"]
-        assert params["transforms"] == cfg["Predict"]["transforms"]
+        assert "transforms" not in params
         assert params["build_graph_cfg"] == cfg["Predict"]["graph_converter"]
 
 
@@ -237,14 +235,10 @@ def prepare_density_inputs(model, atom_types, atoms, grid, batch, info=None):
                 types, atoms.numpy()[selected], {"x": types}, cell=cell
             )
         )
-    coordinates = AddFourierGrid([model.num_fourier] * 3).coordinates
     return {
         "graph": pgl.Graph.batch(graphs),
         "grid_coord": grid,
         "info": info,
-        "fourier_grid": np.broadcast_to(
-            coordinates, [grid.shape[0], *coordinates.shape]
-        ).copy(),
     }
 
 
@@ -341,7 +335,7 @@ def test_centered_prediction_preserves_inputs_and_translation(using_ff, activati
     np.testing.assert_allclose(density.numpy(), translated.numpy(), atol=1e-5)
 
 
-def test_legacy_local_branch_configuration_and_weights():
+def test_legacy_local_branch_configuration_loads_current_weights():
     model = build_small_model(model_sharing=False)
     restored = build_small_model(
         model_sharing=False,
@@ -351,12 +345,7 @@ def test_legacy_local_branch_configuration_and_weights():
     )
     assert restored.num_local_gcn_layers == 1
     assert not restored.input_local_density
-    legacy_state = {
-        name.replace("local_gcns.", "infgcns.", 1): tensor.clone()
-        for name, tensor in model.state_dict().items()
-    }
-    assert any(name.startswith("infgcns.") for name in legacy_state)
-    missing, unexpected = restored.set_state_dict(legacy_state)
+    missing, unexpected = restored.set_state_dict(model.state_dict())
     assert not missing
     assert not unexpected
     for name, tensor in model.state_dict().items():
@@ -422,99 +411,87 @@ def test_local_density_input_matches_independent_graphs(model_sharing, periodic)
 
 @pytest.mark.parametrize("skewed", [False, True])
 def test_periodic_boundary_images_match_legacy_order_and_are_idempotent(skewed):
-    matrix = (
-        [[4.0, 0.4, 0.2], [0.0, 3.0, 0.3], [0.1, 0.2, 5.0]] if skewed else np.eye(3) * 4
+    cell = np.asarray(
+        [[4.0, 0.4, 0.2], [0.0, 3.0, 0.3], [0.1, 0.2, 5.0]]
+        if skewed
+        else np.eye(3) * 4,
+        dtype="float32",
     )
-    cell = paddle.to_tensor([matrix], dtype="float32")
-    fractional = paddle.to_tensor(
+    fractional = np.asarray(
         [[0.0, 0.25, 0.5], [0.2, 0.4, 0.6], [0.5, 0.0, 0.0]], dtype="float32"
     )
-    atoms = fractional @ cell[0]
-    atom_types = paddle.to_tensor([0, 1, 2], dtype="int64")
-    batch = paddle.zeros([3], dtype="int64")
-    original = atoms.numpy().copy()
+    atoms = fractional @ cell
+    atom_types = np.asarray([0, 1, 2], dtype="int64")
+    original = atoms.copy()
     (
         expanded_types,
         expanded_atoms,
-        expanded_batch,
-    ) = GPWNOGraphConverter._expand_boundary_atoms(atom_types, atoms, batch, cell)
-    sources = np.array([0, 0, 1, 2, 2, 2, 2])
+        sources,
+    ) = GPWNOGraphConverter._expand_boundary_atoms(atom_types, atoms, cell)
+    expected_sources = np.array([0, 0, 1, 2, 2, 2, 2])
     shifts = np.array(
         [[0, 0, 0], [1, 0, 0], [0, 0, 0], [0, 0, 0], [0, 1, 0], [0, 0, 1], [0, 1, 1]]
     )
-    np.testing.assert_array_equal(expanded_types.numpy(), atom_types.numpy()[sources])
+    np.testing.assert_array_equal(sources, expected_sources)
+    np.testing.assert_array_equal(expanded_types, atom_types[expected_sources])
     np.testing.assert_allclose(
-        expanded_atoms.numpy(),
-        original[sources] + shifts @ np.asarray(matrix),
+        expanded_atoms,
+        original[expected_sources] + shifts @ cell,
         rtol=1e-6,
         atol=1e-6,
     )
-    np.testing.assert_array_equal(expanded_batch.numpy(), np.zeros(7))
-    np.testing.assert_array_equal(atoms.numpy(), original)
+    np.testing.assert_array_equal(atoms, original)
     repeated = GPWNOGraphConverter._expand_boundary_atoms(
-        expanded_types, expanded_atoms, expanded_batch, cell
+        expanded_types, expanded_atoms, cell
     )
-    for actual, expected in zip(
-        repeated, (expanded_types, expanded_atoms, expanded_batch)
-    ):
-        assert actual is expected
+    assert repeated[0] is expanded_types
+    assert repeated[1] is expanded_atoms
+    np.testing.assert_array_equal(repeated[2], np.arange(len(expanded_atoms)))
 
 
-def test_periodic_boundary_images_use_each_graph_cell_and_species():
-    cells = paddle.to_tensor([np.eye(3) * 3, np.eye(3) * 5], dtype="float32")
-    atom_types = paddle.to_tensor([0, 1, 0, 1], dtype="int64")
-    atoms = paddle.to_tensor(
-        [[0, 0.6, 0.9], [0, 0.6, 0.9], [0, 1.0, 1.5], [1, 1, 1]], dtype="float32"
+def test_periodic_graph_preserves_species_features_and_readonly_inputs():
+    numbers = np.asarray([1, 6, 1], dtype="int64")
+    atoms = np.asarray([[0, 0.6, 0.9], [0, 0.6, 0.9], [3, 0.6, 0.9]], dtype="float32")
+    cell = np.eye(3, dtype="float32") * 3
+    labels = np.asarray([[10, 11], [20, 21], [30, 31]])
+    for array in (numbers, atoms, cell, labels):
+        array.flags.writeable = False
+    graph = GPWNOGraphConverter(pbc=True).from_arrays(
+        numbers, atoms, {"labels": labels}, cell=cell
     )
-    batch = paddle.to_tensor([0, 0, 1, 1], dtype="int64")
-    expanded = GPWNOGraphConverter._expand_boundary_atoms(
-        atom_types, atoms, batch, cells
-    )
-    expected_types, expected_atoms, expected_batch = [], [], []
-    for index in range(2):
-        selected = batch == index
-        types, positions, local_batch = GPWNOGraphConverter._expand_boundary_atoms(
-            atom_types[selected],
-            atoms[selected],
-            paddle.zeros([2], dtype="int64"),
-            cells[index : index + 1],
-        )
-        expected_types.append(types)
-        expected_atoms.append(positions)
-        expected_batch.append(local_batch + index)
-    for actual, expected in zip(
-        expanded, (expected_types, expected_atoms, expected_batch)
-    ):
-        np.testing.assert_allclose(actual.numpy(), paddle.concat(expected).numpy())
-    assert expanded[0].shape[0] == 7
-
-
-def test_periodic_boundary_images_preserve_coordinate_and_cell_gradients():
-    atoms = paddle.to_tensor([[0.0, 0.4, 0.5]], stop_gradient=False)
-    cell = paddle.to_tensor([np.eye(3) * 2], dtype="float32", stop_gradient=False)
-    _, positions, _ = GPWNOGraphConverter._expand_boundary_atoms(
-        paddle.zeros([1], dtype="int64"), atoms, paddle.zeros([1], dtype="int64"), cell
-    )
-    positions.sum().backward()
-    np.testing.assert_array_equal(atoms.grad.numpy(), [[2, 2, 2]])
-    np.testing.assert_array_equal(
-        cell.grad.numpy(), [[[1, 1, 1], [0, 0, 0], [0, 0, 0]]]
+    # The existing H image is retained; the coincident C needs its own image.
+    sources = [0, 1, 1, 2]
+    np.testing.assert_array_equal(graph.node_feat["atom_types"], numbers[sources])
+    np.testing.assert_array_equal(graph.node_feat["labels"], labels[sources])
+    np.testing.assert_array_equal(graph.node_feat["x"], [0, 1, 1, 0])
+    np.testing.assert_allclose(
+        graph.node_feat["cart_coords"],
+        [[0, 0.6, 0.9], [0, 0.6, 0.9], [3, 0.6, 0.9], [3, 0.6, 0.9]],
     )
 
 
-@pytest.mark.parametrize("offset", [0.0, 1e-7])
+@pytest.mark.parametrize("offset", [0.0, 1e-7, 4e-6])
 def test_periodic_corner_images_tolerate_coordinate_roundoff(offset):
-    cell = paddle.eye(3).unsqueeze(0) * 2
+    cell = np.eye(3, dtype="float32") * 2
     expanded = GPWNOGraphConverter._expand_boundary_atoms(
-        paddle.zeros([1], dtype="int64"),
-        paddle.to_tensor([[offset, 0.0, 0.0]]),
-        paddle.zeros([1], dtype="int64"),
+        np.zeros(1, dtype="int64"),
+        np.asarray([[offset, 0.0, 0.0]], dtype="float32"),
         cell,
     )
-    assert expanded[0].shape[0] == 8
-    repeated = GPWNOGraphConverter._expand_boundary_atoms(*expanded, cell)
-    for actual, expected in zip(repeated, expanded):
-        assert actual is expected
+    assert len(expanded[0]) == (4 if offset > 2e-6 else 8)
+    repeated = GPWNOGraphConverter._expand_boundary_atoms(*expanded[:2], cell)
+    np.testing.assert_array_equal(repeated[0], expanded[0])
+    np.testing.assert_array_equal(repeated[1], expanded[1])
+
+
+@pytest.mark.parametrize("count", [0, 1])
+def test_periodic_boundary_images_preserve_empty_and_interior_inputs(count):
+    numbers = np.ones(count, dtype="int64")
+    positions = np.full((count, 3), 0.5, dtype="float32")
+    actual = GPWNOGraphConverter._expand_boundary_atoms(numbers, positions, np.eye(3))
+    np.testing.assert_array_equal(actual[0], numbers)
+    np.testing.assert_array_equal(actual[1], positions)
+    np.testing.assert_array_equal(actual[2], np.arange(count))
 
 
 @pytest.mark.parametrize("local_density", [False, True])
@@ -532,7 +509,6 @@ def test_periodic_prediction_expands_boundaries_without_mutating_graph(local_den
         np.asarray([0, 1]), positions, {"x": np.asarray([0, 1])}, cell=np.eye(3) * 4
     )
     prepared_positions = graph.node_feat["cart_coords"].copy()
-    transform = AddFourierGrid([model.num_fourier] * 3)
     grid = BuildGrid(format="array")(
         {
             "shape": (2, 2, 2),
@@ -541,12 +517,12 @@ def test_periodic_prediction_expands_boundaries_without_mutating_graph(local_den
         }
     )
     with paddle.no_grad():
-        full = model.predict(
-            transform({"graph": graph, "grid": grid, "grid_batch_size": 8})
-        )["density"]
-        chunked = model.predict(
-            transform({"graph": graph, "grid": grid, "grid_batch_size": 2})
-        )["density"]
+        full = model.predict({"graph": graph, "grid": grid, "grid_batch_size": 8})[
+            "density"
+        ]
+        chunked = model.predict({"graph": graph, "grid": grid, "grid_batch_size": 2})[
+            "density"
+        ]
         expected, _ = run_density(
             model,
             paddle.to_tensor([0, 0, 1], dtype="int64"),
@@ -574,7 +550,6 @@ def test_periodic_prediction_expands_boundaries_without_mutating_graph(local_den
             "grid_coord": paddle.to_tensor(
                 grid.cartesian_coordinates(), dtype="float32"
             ).reshape([1, -1, 3]),
-            "fourier_grid": transform.coordinates,
             "density": paddle.ones([1, 8]),
             "info": {"cell": paddle.eye(3).unsqueeze(0) * 4},
         }
