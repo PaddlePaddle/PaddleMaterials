@@ -200,5 +200,11 @@ Sample:
     format: array
     niggli: False
 
+  # S.U.N. evaluation uses the same 3D reference as the unconditional model.
+  metrics:
+    __class_name__: SUMMetric
+    __init_params__:
+      reference_path: "./data/reference_MP2020correction.gz"
+
   model_sample_params:
     num_inference_steps: 1000

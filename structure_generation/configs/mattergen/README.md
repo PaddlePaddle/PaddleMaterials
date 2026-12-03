@@ -303,6 +303,14 @@ python structure_generation/train.py -c structure_generation/configs/mattergen/m
 ```
 
 ### Sample
+
+The 13 non-CSP MP20/Alex-MP20 configurations use `Sample.metrics: SUMMetric`,
+including the conditional variants. It reports S.U.N. quality against the
+MP2020 reference; it does not measure whether each requested property condition
+was achieved. `mattergen_mp20_csp` retains `CSPMetric` for structure matching.
+Registered model packages may predate these local configurations, so the
+`--model_name` evaluation example below supplies the metric overrides explicitly.
+
 ```bash
 # This command is used to predict the crystal structure using a trained model.
 # Mode 1: Use a pre-trained model (downloads automatically).

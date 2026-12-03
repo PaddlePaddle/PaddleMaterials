@@ -227,3 +227,62 @@ def test_csp_raw_arrays_keep_matching_semantics():
 
     assert result["match_rate"] == pytest.approx(0.5)
     assert result["rms_dist"] == pytest.approx(0.0, abs=1e-8)
+
+
+def test_from_model_preserves_loaded_model_runtime_and_postprocessing(monkeypatch):
+    model = BatchModel([])
+    model.execution_backend = "cinn"
+    model.training = True
+    model._runtime_cache = {"compiled": object()}
+    original_runtime = model._runtime_cache.copy()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Reusing a model must not reload it or configure its backend")
+
+    monkeypatch.setattr(structure_sampler, "build_model_from_name", unexpected)
+    monkeypatch.setattr(structure_sampler, "configure_execution_backend", unexpected)
+    transformed = object()
+    monkeypatch.setattr(
+        structure_sampler, "build_post_transforms", lambda cfg: lambda data: transformed
+    )
+    config = {"post_transforms": [{"__class_name__": "test"}], "data": {}}
+
+    sampler = structure_sampler.StructureSampler.from_model(model, config)
+
+    assert sampler.model is model
+    assert sampler.execution_backend == "cinn"
+    assert model.training is True
+    assert model._runtime_cache == original_runtime
+    assert sampler.sample_config is config
+    assert sampler.post_process({}) is transformed
+
+
+def test_provided_loader_preserves_metrics_and_failed_slots(sampling_case, monkeypatch):
+    sampler, _, conversions = sampling_case
+    expected = sampler.compute_metric()
+    conversions.clear()
+
+    def unexpected_loader(*args, **kwargs):
+        pytest.fail("A provided cached loader must not be rebuilt")
+
+    monkeypatch.setattr(structure_sampler, "build_dataloader", unexpected_loader)
+    cached_loader = [{"index": 0}, {"index": 1}]
+
+    actual = sampler.compute_metric(dataloader=cached_loader)
+
+    assert actual == expected
+    assert actual["num_generated"] == 3
+    assert actual["num_failed"] == 1
+    assert len(conversions) == 3
+
+
+def test_provided_empty_loader_does_not_fall_back(sampling_case, monkeypatch):
+    sampler, _, conversions = sampling_case
+
+    def unexpected_loader(*args, **kwargs):
+        pytest.fail("An explicitly empty loader must not be replaced")
+
+    monkeypatch.setattr(structure_sampler, "build_dataloader", unexpected_loader)
+
+    assert sampler.sample_by_dataloader(dataloader=[]) == []
+    assert conversions == []

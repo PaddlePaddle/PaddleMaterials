@@ -119,8 +119,23 @@ class StructureSampler:
 
         self.model.eval()
 
-        # sample config
-        sample_config = config.get("Sample", None)
+        self._init_sample_config(config.get("Sample"))
+
+    @classmethod
+    def from_model(cls, model, sample_config):
+        """Reuse a loaded model, retaining its mode, backend and runtime cache.
+
+        The caller owns the model's execution setup. Only sampler configuration
+        and post-processing are initialized; no weights or datasets are loaded.
+        """
+        sampler = cls.__new__(cls)
+        sampler.model = model
+        sampler.config = {"Sample": sample_config}
+        sampler.execution_backend = getattr(model, "execution_backend", None)
+        sampler._init_sample_config(sample_config)
+        return sampler
+
+    def _init_sample_config(self, sample_config):
         self.sample_config = sample_config
 
         self.post_transforms_cfg = self.sample_config.get("post_transforms", None)
@@ -132,12 +147,16 @@ class StructureSampler:
     def compute_metric(
         self,
         save_path=None,
+        dataloader=None,
     ):
+        """Evaluate generated structures, optionally replaying a supplied loader."""
         metrics_cfg = self.sample_config.get("metrics")
         assert metrics_cfg is not None, "metrics config must be provided."
         metrics_fn = build_metric(metrics_cfg)
 
-        total_results = self.sample_by_dataloader(save_path, return_structures=True)
+        total_results = self.sample_by_dataloader(
+            save_path, return_structures=True, dataloader=dataloader
+        )
 
         metric = metrics_fn(total_results)
         return metric
@@ -159,25 +178,27 @@ class StructureSampler:
         self,
         save_path=None,
         return_structures=False,
+        dataloader=None,
     ):
         """Sample raw predictions or prebuilt structures with failed slots.
 
         With ``return_structures=True``, construction failures are represented by
         ``None`` at their original positions so metrics retain the sample count.
+        A supplied dataloader is used directly instead of building Sample.data.
         """
-        dataset_cfg = self.sample_config["data"]
-        data_loader = build_dataloader(dataset_cfg)
+        if dataloader is None:
+            dataloader = build_dataloader(self.sample_config["data"])
 
         structure_converter = None
         if save_path is not None or return_structures:
             build_structure_cfg = self.sample_config["build_structure_cfg"]
             structure_converter = BuildStructure(**build_structure_cfg)
 
-        logger.info(f"Total iterations: {len(data_loader)}")
+        logger.info(f"Total iterations: {len(dataloader)}")
         logger.info("Start sampling process...\n")
 
         total_results = []
-        for iter_id, batch_data in enumerate(data_loader):
+        for iter_id, batch_data in enumerate(dataloader):
             pred_data = self.sample(batch_data)
             structures = []
             if structure_converter is not None:
