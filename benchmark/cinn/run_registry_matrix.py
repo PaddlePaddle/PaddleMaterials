@@ -76,6 +76,7 @@ def run_one(
     gpu_queue: queue.Queue,
     repeats: int,
     resume: bool = False,
+    cache_root: str | None = None,
 ) -> dict:
     """Run one registered weight and return its launcher result."""
 
@@ -114,6 +115,8 @@ def run_one(
         "--output",
         str(result_path),
     ]
+    if cache_root is not None:
+        command.extend(["--cache-root", cache_root])
     timeout = model_timeout(model_name)
 
     env = os.environ.copy()
@@ -165,6 +168,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output_dir", default="output/cinn_benchmark")
     parser.add_argument("--gpus", default="0")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--cache-root", help="Private per-case package extraction root")
     parser.add_argument(
         "--models",
         nargs="+",
@@ -198,6 +202,7 @@ def run_backend(
     gpus: list[str],
     repeats: int,
     resume: bool,
+    cache_root: str | None = None,
 ) -> dict:
     """Run one backend over *models* and write its launcher summary."""
 
@@ -216,6 +221,7 @@ def run_backend(
                 gpu_queue,
                 repeats,
                 resume,
+                cache_root,
             ): model
             for model in models
         }
@@ -281,6 +287,7 @@ def main() -> None:
             gpus,
             args.repeats,
             args.resume,
+            args.cache_root,
         )
         for backend in backends
     ]

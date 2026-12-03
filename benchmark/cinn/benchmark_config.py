@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import argparse
 import copy
+import csv
 import hashlib
 import json
 import math
+import numbers
 import os
 import statistics
 import subprocess
@@ -148,11 +150,15 @@ def load_benchmark_config(request, provenance=None, *, package_resolver=None):
         package_config_hash=file_sha256(path),
     )
     config = copy.deepcopy(package)
-    for section in ("Dataset", "Trainer", "Optimizer", "Metric"):
+    for section in ("Dataset", "Trainer", "Optimizer", "Metric", "Sample"):
         if fallback.get(section):
             config[section] = merge_workflow_fallback(
                 fallback[section], config.get(section) or {}
             )
+    # Metric workflows evolve independently from registered model packages.
+    # Replace the component, so an old CSPMetric argument cannot leak into SUMMetric.
+    if (fallback.get("Sample") or {}).get("metrics"):
+        config["Sample"]["metrics"] = copy.deepcopy(fallback["Sample"]["metrics"])
 
     # Resolve the same compiler defaults for eager/CINN so configuration hashes
     # differ only when the actual workload differs, not by backend selection.
@@ -172,6 +178,12 @@ def load_benchmark_config(request, provenance=None, *, package_resolver=None):
         MolecularSampler._resolve_package_paths(
             config, config_base_dir=str(directory), checkpoint_dir=None
         )
+    if request.get("inference_scope") == "sampling_only":
+        if request["mode"] != "infer" or not (
+            config.get("Sample") or request.get("sampling_fixture")
+        ):
+            raise BenchmarkUnconfigured("Sampling-only inference requires Sample")
+        return config, directory
     if not config.get("Dataset"):
         raise BenchmarkUnconfigured(
             f"{model_name}: package and local configuration have no Dataset"
@@ -183,7 +195,9 @@ def load_benchmark_config(request, provenance=None, *, package_resolver=None):
     train_mode = request["mode"] == "train"
     if train_mode and not config.get("Optimizer"):
         raise BenchmarkUnconfigured(f"{model_name}: training requires Optimizer")
-    if not train_mode and not config.get("Metric"):
+    if not train_mode and not (
+        config.get("Metric") or (config.get("Sample") or {}).get("metrics")
+    ):
         raise BenchmarkUnconfigured(
             f"{model_name}: labelled inference requires configured Metric"
         )
@@ -211,6 +225,8 @@ def isolate_registered_dataset_caches(config, request, output):
     def visit(node, path, options):
         if isinstance(node, Mapping):
             if str(node.get("__class_name__", "")).endswith("Dataset"):
+                if node["__class_name__"] == "NumAtomsCrystalDataset":
+                    return
                 selected = (
                     options.get("__init_params__")
                     if isinstance(options, Mapping)
@@ -239,6 +255,11 @@ def isolate_registered_dataset_caches(config, request, output):
                 )
 
     visit(config.get("Dataset"), ("Dataset",), explicit.get("Dataset"))
+    visit(
+        (config.get("Sample") or {}).get("data"),
+        ("Sample", "data"),
+        (explicit.get("Sample") or {}).get("data"),
+    )
 
 
 def load_registered_checkpoint(
@@ -379,28 +400,73 @@ def validate_labelled_batches(model_config, batches):
                 )
 
 
-def measure_passes(run, synchronize, reset, *, warmup, repeats, require_metric=False):
+def validate_sample_metrics(values):
+    """Reject missing, nonfinite or wholly unevaluated scientific metrics."""
+    if not isinstance(values, Mapping) or not values:
+        raise ValueError("Sampling produced no evaluated metrics")
+    if values.get("num_evaluated", 1) <= 0:
+        raise ValueError("No generated structure was evaluated")
+    for key, value in values.items():
+        if not math.isfinite(float(value)):
+            raise ValueError(f"Nonfinite sampling metric: {key}={value}")
+    return values
+
+
+def measure_passes(
+    run,
+    synchronize,
+    reset,
+    *,
+    warmup,
+    repeats,
+    require_metric=False,
+    sample_metric=None,
+    require_loss=True,
+    stage_callback=None,
+):
     """Exclude compilation/warmup, then compare a fresh training trajectory."""
+
+    def mark(name):
+        if stage_callback is not None:
+            stage_callback(name)
+
+    mark("loss_first")
     synchronize()
     start = time.perf_counter()
     run()
     synchronize()
     first = time.perf_counter() - start
-    for _ in range(warmup):
+    for index in range(warmup):
+        mark(f"loss_warmup_{index + 1}")
         run()
     synchronize()
+    sampling_times = None
+    if sample_metric is not None:
+        mark("sample_metric_first")
+        synchronize()
+        started = time.perf_counter()
+        validate_sample_metrics(sample_metric())
+        synchronize()
+        first_sampling = time.perf_counter() - started
+        for index in range(warmup):
+            mark(f"sample_metric_warmup_{index + 1}")
+            validate_sample_metrics(sample_metric())
+        sampling_times = []
     # Restore parameters/buffers, recreate optimizer/scheduler, reset trainer
     # state and RNG. Keep model-owned compiled runtimes to avoid recompiling.
     reset()
     losses, metrics, times = {}, {}, []
     expected_keys = None
-    for _ in range(repeats):
+    for index in range(repeats):
+        mark(f"loss_repeat_{index + 1}")
         synchronize()
         start = time.perf_counter()
         loss, metric = run()
         synchronize()
         times.append(time.perf_counter() - start)
-        if "loss" not in loss or (require_metric and not metric):
+        if (require_loss and "loss" not in loss) or (
+            require_metric and sample_metric is None and not metric
+        ):
             raise ValueError("Expected loss and, for inference, nonempty metric output")
         keys = (set(loss), set(metric))
         if expected_keys is not None and keys != expected_keys:
@@ -412,12 +478,36 @@ def measure_passes(run, synchronize, reset, *, warmup, repeats, require_metric=F
                 if not math.isfinite(value):
                     raise ValueError(f"Nonfinite accuracy value: {key}={value}")
                 destination.setdefault(key, []).append(value)
-    return {
+    # Scientific sampling is separate from loss timing and RNG trajectory.
+    if sample_metric is not None:
+        expected_sample_keys = None
+        for index in range(repeats):
+            mark(f"sample_metric_repeat_{index + 1}")
+            synchronize()
+            started = time.perf_counter()
+            values = validate_sample_metrics(sample_metric())
+            synchronize()
+            sampling_times.append(time.perf_counter() - started)
+            if (
+                expected_sample_keys is not None
+                and values.keys() != expected_sample_keys
+            ):
+                raise ValueError("Sampling metric keys changed between repeats")
+            expected_sample_keys = values.keys()
+            for key, value in values.items():
+                metrics.setdefault(key, []).append(float(value))
+    result = {
         "first_seconds": first,
         "warm_seconds": times,
         "loss": losses,
         "metric": metrics,
     }
+    if sampling_times is not None:
+        result.update(
+            first_sample_metric_seconds=first_sampling,
+            sample_metric_seconds=sampling_times,
+        )
+    return result
 
 
 class CachedLoader:
@@ -482,6 +572,282 @@ def fingerprint(value) -> str:
     return digest.hexdigest()
 
 
+def stage_progress(output, provenance, stage):
+    """Leave the last active stage available even after a killed worker."""
+    provenance["stage"] = stage
+    output.with_suffix(".stage.json").write_text(
+        json.dumps({"stage": stage, "updated_at_unix": time.time()}) + "\n"
+    )
+
+
+def flatten_sample_outputs(structures):
+    """Compare raw sampler geometry without claiming a scientific metric."""
+    result = {}
+
+    def visit(value, path):
+        if hasattr(value, "tolist"):
+            value = value.tolist()
+        if isinstance(value, Mapping):
+            for key in sorted(value):
+                visit(value[key], f"{path}/{key}")
+        elif isinstance(value, (list, tuple)):
+            if not value:
+                raise ValueError(f"Empty sampling output: {path}")
+            for index, child in enumerate(value):
+                visit(child, f"{path}/{index}")
+        elif isinstance(value, numbers.Real) and math.isfinite(float(value)):
+            result[path] = float(value)
+        else:
+            raise ValueError(f"Invalid numeric sampling output: {path}")
+
+    visit(structures, "result")
+    if not result:
+        raise ValueError("Sampler returned no numeric outputs")
+    return result
+
+
+def prepare_sampling(
+    config, model, request, provenance, *, build_loader=None, sampler_class=None
+):
+    """Bind the production sampler to the loaded model and immutable inputs."""
+    if build_loader is None:
+        from ppmat.datasets import build_dataloader as build_loader
+    if sampler_class is None:
+        from ppmat.sampler import StructureSampler as sampler_class
+
+    sample = config.get("Sample") or {}
+    data = sample.get("data")
+    if not data:
+        raise BenchmarkUnconfigured("Sampling inference requires Sample.data")
+    dataset = data.get("dataset") or {}
+    if dataset.get("__class_name__") != "NumAtomsCrystalDataset":
+        preflight_local_dataset(data, "Sample.data")
+    original = build_loader(data)
+    batches = []
+    for batch in original:
+        batches.append(batch)
+        if len(batches) >= request["steps"]:
+            break
+    if not batches:
+        raise BenchmarkUnconfigured("Sample.data produced no batches")
+    count = sum(len(batch["structure_array"]["num_atoms"]) for batch in batches)
+    provenance.update(
+        sample_size=count,
+        sample_batch_hash=fingerprint(batches),
+        sample_config_hash=hashlib.sha256(
+            json.dumps(sample, sort_keys=True).encode()
+        ).hexdigest(),
+        sample_num_inference_steps=sample.get("model_sample_params", {}).get(
+            "num_inference_steps", 1000
+        ),
+    )
+    if request.get("inference_scope") != "sampling_only":
+        metric = sample.get("metrics")
+        if not metric:
+            raise BenchmarkUnconfigured("Sampling inference requires Sample.metrics")
+        references = {}
+        params = metric.get("__init_params__") or {}
+        reference_inputs = {
+            key: params.get(key) for key in ("reference_path", "gt_file_path")
+        }
+        if (
+            metric["__class_name__"] == "SUMMetric"
+            and params.get("reference_path") is None
+        ):
+            from ppmat.assets import get_asset_path
+
+            reference_inputs["reference_path"] = get_asset_path(
+                params.get("reference_name", "mattergen_mp2020")
+            )
+        for key in ("reference_path", "gt_file_path"):
+            value = reference_inputs[key]
+            if value is not None:
+                path = Path(value)
+                if not path.is_file():
+                    raise BenchmarkUnconfigured(
+                        f"Sample.metrics input is unavailable: {path}"
+                    )
+                references[key] = file_sha256(path)
+                if metric["__class_name__"] == "CSPMetric" and key == "gt_file_path":
+                    csv.field_size_limit(2**31 - 1)
+                    with path.open(newline="") as stream:
+                        reference_count = sum(1 for _ in csv.DictReader(stream))
+                    if reference_count != count:
+                        raise BenchmarkUnconfigured(
+                            f"CSP reference has {reference_count} rows, "
+                            f"but the cached sampling input has {count} structures"
+                        )
+        provenance.update(
+            metric_source="Sample.metrics",
+            sample_metric_class=metric["__class_name__"],
+            metric_config_hash=hashlib.sha256(
+                json.dumps(metric, sort_keys=True).encode()
+            ).hexdigest(),
+            metric_reference_hashes=references,
+            metric_evaluator_backend=None,
+            metric_evaluator_checkpoint_hash=None,
+            metric_evaluator_device=None,
+            metric_evaluator_gpu_name=None,
+        )
+    sampler = sampler_class.from_model(model, sample)
+    return sampler, CachedLoader(batches, original)
+
+
+def sampling_metric_pass(sampler, loader, config, provenance):
+    """Use production metrics; observe the auxiliary potential's real weights."""
+    from ppmat.utils import save_load
+
+    original = save_load._load_pretrain_from_path
+    is_sum = config["Sample"]["metrics"]["__class_name__"] == "SUMMetric"
+
+    def observe(path, model):
+        original(path, model)
+        if is_sum:
+            import paddle
+
+            if getattr(model, "execution_backend", "eager") != "eager":
+                raise ValueError(
+                    "Sampling metric evaluator must use eager on both backends"
+                )
+            parameters = list(model.parameters())
+            if not parameters or not parameters[0].place.is_gpu_place():
+                raise ValueError("Sampling metric evaluator must run on GPU")
+            digest = file_sha256(Path(f"{path}.pdparams"))
+            previous = provenance.get("metric_evaluator_checkpoint_hash")
+            if previous and previous != digest:
+                raise ValueError("Sampling metric evaluator checkpoint changed")
+            provenance.update(
+                metric_evaluator_backend="eager",
+                metric_evaluator_checkpoint_hash=digest,
+                metric_evaluator_device=paddle.get_device(),
+                metric_evaluator_gpu_name=paddle.device.cuda.get_device_name(),
+            )
+
+    save_load._load_pretrain_from_path = observe
+    try:
+        values = sampler.compute_metric(dataloader=loader)
+    finally:
+        save_load._load_pretrain_from_path = original
+    if is_sum and not provenance.get("metric_evaluator_checkpoint_hash"):
+        raise ValueError("Could not verify sampling metric evaluator checkpoint")
+    if is_sum and "num_evaluated" not in values:
+        raise ValueError("SUMMetric did not report evaluated structure count")
+    return validate_sample_metrics(values)
+
+
+def build_sampling_only(config, directory, request, output, provenance):
+    """Measure sampler output parity without claiming loss or scientific metrics."""
+    import paddle
+
+    from ppmat.models import build_model
+    from ppmat.sampler import StructureSampler
+    from ppmat.utils.execution import configure_execution_backend
+    from ppmat.utils.misc import set_random_seed
+
+    set_random_seed(request["seed"])
+    model_config = copy.deepcopy(config["Model"])
+    identity = copy.deepcopy(model_config)
+    identity.get("__init_params__", {}).pop("execution_backend", None)
+    provenance["model_config_hash"] = hashlib.sha256(
+        json.dumps(identity, sort_keys=True).encode()
+    ).hexdigest()
+    model_config["__init_params__"]["execution_backend"] = "eager"
+    model = build_model(model_config)
+    provenance.update(
+        load_registered_checkpoint(model, directory, request.get("weights_name"))
+    )
+    model.eval()
+    execution = dict(config.get("Execution") or {}, backend=request["backend"])
+    configure_execution_backend(
+        model,
+        request["backend"],
+        init_params=execution.get("__init_params__"),
+        owner="CINN sampling-only benchmark",
+    )
+    fixture = request.get("sampling_fixture")
+    if fixture is not None:
+        if not isinstance(fixture.get("num_atoms"), int) or fixture["num_atoms"] < 1:
+            raise ValueError("Sampling fixture requires a positive num_atoms")
+        params = (
+            fixture.get("sample_params")
+            or (config.get("Sample") or {}).get("model_sample_params")
+            or {}
+        )
+        sampler = StructureSampler.from_model(model, config.get("Sample") or {})
+        loader = None
+        provenance.update(
+            sample_size=1,
+            sample_batch_hash=fingerprint(fixture),
+            sample_config_hash=fingerprint(
+                {"Sample": config.get("Sample"), "fixture": fixture}
+            ),
+            sample_num_inference_steps=params.get("num_inference_steps", 1000),
+        )
+    else:
+        sampler, loader = prepare_sampling(config, model, request, provenance)
+    initial = {key: value.clone() for key, value in model.state_dict().items()}
+    provenance.update(
+        initial_state_hash=fingerprint(initial),
+        batch_hash=provenance["sample_batch_hash"],
+        execution_options=execution,
+    )
+
+    def reset():
+        model.set_state_dict(initial)
+        set_random_seed(request["seed"])
+
+    def run():
+        if fixture is not None:
+            if fixture.get("conditions"):
+                raw = sampler.sample_by_condition(
+                    fixture["num_atoms"], fixture["conditions"], sample_params=params
+                )
+            else:
+                raw = sampler.sample_by_num_atoms(
+                    fixture["num_atoms"], sample_params=params
+                )
+            raw = raw["result"]
+        else:
+            raw = sampler.sample_by_dataloader(dataloader=loader)
+        return {}, flatten_sample_outputs(raw)
+
+    result = measure_passes(
+        run,
+        paddle.device.synchronize,
+        reset,
+        warmup=request["warmup"],
+        repeats=request["repeats"],
+        require_loss=False,
+        require_metric=True,
+        stage_callback=lambda stage: stage_progress(
+            output, provenance, stage.replace("loss", "sampling_outputs")
+        ),
+    )
+    result["sample_outputs"] = result.pop("metric")
+    result.pop("loss")
+    keys = [":".join(map(str, key)) for key in sorted(model._runtime_cache)]
+    if request["backend"] == "cinn" and not any(
+        key.startswith("cinn:eval:") for key in keys
+    ):
+        raise RuntimeError("Sampling-only CINN workflow created no compiled runtime")
+    result.update(
+        **provenance,
+        comparison_kind="sample_output_parity",
+        inference_scope="sampling_only",
+        scientific_metric_status="not_assessed_no_2d_reference",
+        scope="structure_sampling_output_parity",
+        runtime_keys=keys,
+        steps=len(loader) if loader is not None else 1,
+        device=paddle.get_device(),
+        cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
+        paddle_version=paddle.__version__,
+        gpu_name=paddle.device.cuda.get_device_name(),
+        eval_split="sample",
+        warm_median_seconds=statistics.median(result["warm_seconds"]),
+    )
+    return result
+
+
 def build_workflow(request, output, provenance=None):
     import paddle
 
@@ -498,6 +864,7 @@ def build_workflow(request, output, provenance=None):
     from ppmat.vocab import build_vocab
 
     provenance = provenance if provenance is not None else {}
+    stage_progress(output, provenance, "configuration")
     config, package_directory = load_benchmark_config(request, provenance)
     isolate_registered_dataset_caches(config, request, output)
     normalized_config = copy.deepcopy(config)
@@ -507,7 +874,14 @@ def build_workflow(request, output, provenance=None):
         json.dumps(normalized_config, sort_keys=True).encode()
     ).hexdigest()
     provenance["config_hash"] = config_hash
+    if request.get("inference_scope") == "sampling_only":
+        return build_sampling_only(
+            config, package_directory, request, output, provenance
+        )
     train_mode = request["mode"] == "train"
+    sample_metrics = not train_mode and bool(
+        (config.get("Sample") or {}).get("metrics")
+    )
     trainer_cfg = config["Trainer"]
     if trainer_cfg.get("use_amp", False):
         raise ValueError(
@@ -518,7 +892,7 @@ def build_workflow(request, output, provenance=None):
         raise ValueError(
             "Use a fixed pretrained checkpoint, not Trainer.resume_from_checkpoint"
         )
-    if not train_mode and not config.get("Metric"):
+    if not train_mode and not config.get("Metric") and not sample_metrics:
         raise BenchmarkUnconfigured(
             "Inference requires a labelled dataset and a configured Metric"
         )
@@ -529,6 +903,7 @@ def build_workflow(request, output, provenance=None):
         global_cfg.get("prim_backward_white_list"),
     )
     vocab = build_vocab(config.get("Vocabulary"))
+    stage_progress(output, provenance, "labelled_data")
     dataset_cfg = config["Dataset"]
     split = "train" if train_mode else request["eval_split"]
     is_diffnmr = config["Model"]["__class_name__"] == "DiffNMR"
@@ -586,6 +961,7 @@ def build_workflow(request, output, provenance=None):
     cached_loader = CachedLoader(batches, loader)
     # Data construction must not change the model initialization or dropout RNG.
     set_random_seed(request["seed"])
+    stage_progress(output, provenance, "model_loading")
     model_cfg = copy.deepcopy(config["Model"])
     model_identity = copy.deepcopy(model_cfg)
     model_identity.get("__init_params__", {}).pop("execution_backend", None)
@@ -629,7 +1005,11 @@ def build_workflow(request, output, provenance=None):
         )
 
     optimizer, scheduler = optimizer_factory()
-    metrics = build_metric(config.get("Metric")) if not train_mode else None
+    metrics = (
+        build_metric(config.get("Metric"))
+        if not train_mode and not sample_metrics
+        else None
+    )
     uses_metric_functions = isinstance(metrics, dict) and all(
         not hasattr(m, "update_step") for m in metrics.values()
     )
@@ -651,6 +1031,13 @@ def build_workflow(request, output, provenance=None):
         )
     initial_state = {key: value.clone() for key, value in model.state_dict().items()}
     state_hash = fingerprint(initial_state)
+    sample_metric = None
+    if sample_metrics:
+        stage_progress(output, provenance, "sampling_data_and_reference")
+        sampler, sample_loader = prepare_sampling(config, model, request, provenance)
+
+        def sample_metric():
+            return sampling_metric_pass(sampler, sample_loader, config, provenance)
 
     def reset():
         model.set_state_dict(initial_state)
@@ -700,6 +1087,8 @@ def build_workflow(request, output, provenance=None):
         warmup=request["warmup"],
         repeats=request["repeats"],
         require_metric=not train_mode,
+        sample_metric=sample_metric,
+        stage_callback=lambda stage: stage_progress(output, provenance, stage),
     )
     keys = [
         ":".join(map(str, key)) for key in sorted(getattr(model, "_runtime_cache", {}))
@@ -721,6 +1110,10 @@ def build_workflow(request, output, provenance=None):
         paddle_version=paddle.__version__,
         gpu_name=paddle.device.cuda.get_device_name(),
         scope="cached_batch_trainer_loop",
+        metric_scope="structure_sampling_and_scientific_evaluation"
+        if sample_metrics
+        else "trainer_metric",
+        loss_timing_excludes_sample_metric=sample_metrics,
         eval_split=split,
         warm_median_seconds=statistics.median(result["warm_seconds"]),
     )
@@ -735,6 +1128,11 @@ def main():
     request = json.loads(args.request.read_text(encoding="utf-8"))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     result = dict(request, schema_version=SCHEMA_VERSION, status="failed")
+    if request.get("inference_scope") == "sampling_only":
+        result.update(
+            comparison_kind="sample_output_parity",
+            scientific_metric_status="not_assessed_no_2d_reference",
+        )
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=ROOT,
@@ -750,6 +1148,18 @@ def main():
         import paddle
 
         paddle.set_device("gpu:0")
+        if request.get("cache_root") and request.get("registered_model"):
+            from common import load_model_registry
+            from package_cache import configure_package_cache
+
+            from ppmat.utils import download
+
+            provenance["package_cache"] = configure_package_cache(
+                request["cache_root"],
+                request["registered_model"],
+                load_model_registry(ROOT),
+                download,
+            )
         if (
             not paddle.is_compiled_with_cuda()
             or not paddle.base.is_compiled_with_cinn()
@@ -758,6 +1168,7 @@ def main():
                 "Paired benchmarks require a CUDA/CINN-enabled Paddle build"
             )
         result.update(build_workflow(request, args.output, provenance), status="passed")
+        stage_progress(args.output, provenance, "complete")
     except BenchmarkUnconfigured as error:
         result.update(status="unconfigured", error=str(error))
     # Preserve failures raised by arbitrary model code in a structured record.

@@ -219,6 +219,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--backend", choices=("eager", "cinn"), required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--repeats", type=int, default=10)
+    parser.add_argument("--cache-root", type=Path)
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -242,6 +243,15 @@ def main() -> None:
         # process-wide default. Set it before constructing any workflow so every
         # family measures the GPU path selected by CUDA_VISIBLE_DEVICES.
         paddle.set_device("gpu:0")
+        if args.cache_root is not None:
+            from common import load_model_registry
+            from package_cache import configure_package_cache
+
+            from ppmat.utils import download
+
+            result["package_cache"] = configure_package_cache(
+                args.cache_root, args.model_name, load_model_registry(ROOT), download
+            )
         np.random.seed(2026)
         paddle.seed(2026)
         workflow, call, scope = build_workflow(args.model_name, args.backend)

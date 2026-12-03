@@ -181,8 +181,15 @@ def enumerate_registered_cases(
             "registered_model": name,
             "config": training_config(name, root=root),
             "overrides": [],
-            "modes": ["train", "infer"],
+            "modes": ["infer"]
+            if name.startswith("mattergen_ml2ddb")
+            else ["train", "infer"],
             "weights_name": default_weights_name(name),
+            **(
+                {"inference_scope": "sampling_only"}
+                if name.startswith("mattergen_ml2ddb")
+                else {}
+            ),
         }
         for name in supported_models(registry, root=root)
     ]

@@ -2,7 +2,9 @@
 
 `run_accuracy_matrix.py` 默认读取生产 `MODEL_REGISTRY`，与原有
 `run_registry_matrix.py` 使用同一份 CINN 支持清单。当前清单包含 79 个注册权重，
-默认为每个权重安排 `train`、`infer` 两种模式，共 158 个 eager/CINN 测试对。
+默认安排 76 个训练和 79 个推理测试对，共 155 对、310 个后端进程。
+其中 3 个 ML2DDB 权重仅做推理，按已有 Sampler 比较原始数值输出与耗时；
+未取得对应二维科学参考数据时，明确标记科学 metric 未评估，不声称 loss/metric 精度通过。
 每个测试对包含两个独立后端进程；覆盖清单保留缺少配置、数据或 metric 的项目，
 全量枚举不表示这些项目都已具备测试条件或都已通过。
 
@@ -28,11 +30,23 @@ CINN 选择策略，计时范围分别记录，不能混合其加速比。原有
 `save_load.load_pretrain()` 加载 checkpoint。缺省权重优先级沿用生产实现；
 DiffNMR 沿用原有入口显式选择 `best.pdparams` 的规则。
 
-本地训练 YAML 只补充 Dataset、Trainer、Optimizer、Metric 等标注工作流设置，
+本地训练 YAML 补充 Dataset、Trainer、Optimizer、Metric、Sample 等工作流设置，
 不会用代表模型的结构、随机初始化参数或小样本统计值替换注册包模型与归一化参数。
 结果记录注册名、包配置、实际 checkpoint 与模型配置的指纹，用于校验配对身份。
 注册模式不能用 `checkpoint` 替换整个权重，也不能覆盖模型结构；若需选择包内的
 其他权重，应设置 `weights_name`。现有依赖 checkpoint 的路径可按清单覆盖重定位。
+匹配的新工作流可整体替换旧包的 `Sample.metrics` 组件，避免不同 metric 的参数混用。
+
+结构生成推理同时检查真实标签上的 loss 与生产 `Sample.metrics`。后者通过同一个
+已加载模型的 StructureSampler 采样、后处理、结构转换和科学指标计算，保留构造
+失败的样本位置。loss 与采样指标分别计时；`sample_metric_seconds` 不计入 Trainer
+的 `warm_seconds`，并逐轮检查指标。指标没有可评价结构、返回 NaN 或超时均不能通过。
+报告还保存采样输入、配置、参考文件与辅助势 checkpoint 的指纹、样本数和扩散步数。
+小样本数值对比不代表完整生成质量评估，不能用两步采样代替生产配置的完整扩散过程。
+
+两个批测入口均支持 `--cache-root /writable/benchmark_cache`，在每个注册 case 下
+私有解压模型包，并复用原缓存中的不可变 archive/vocabulary 文件。这样生成指标的
+辅助 MatterSim 加载也不会与其他 case 竞争解压目录；原始 archive 和真实数据不被改写。
 
 CHGNet、MatterSim 和 SphereNet MD17 的 CINN 默认使用 AST
 （`Execution.__init_params__.full_graph=true`）；其他工作流沿用包或 YAML 的执行配置，
@@ -174,11 +188,11 @@ python benchmark/cinn/run_accuracy_matrix.py \
 
 ## 覆盖状态与精度判据
 
-默认注册清单为每个权重保留训练和评估两种模式。缺少本地映射配置时仍尝试注册包
-自带配置；缺少 Dataset、Trainer、训练 Optimizer、推理 Metric 或实际标签数据时，
+默认注册清单覆盖所有权重，ML2DDB 只安排推理。缺少本地映射配置时仍尝试注册包
+自带配置；带标签模式缺少 Dataset、Trainer、训练 Optimizer、推理 Metric/Sample.metrics 或实际标签数据时，
 记录原因和 `unconfigured`，保留在覆盖汇总中。不会用虚构 metric 填补缺失项。
-部分生成模型配置不提供带标签评估 metric，因此该模式不具备精度通过条件；
-它们的 Predictor/Sampler 性能仍可由原有性能入口测试。
+生成科学指标还需要真实参考数据与相应的生产指标配置。ML2DDB 的
+`inference_scope: sampling_only` 单独报告输出一致性，科学 metric 未评估。
 
 - `passed`：数值、时序样本、身份和对应模式 CINN runtime 检查全部通过。
 - `accuracy_failed`：后端完成执行，但逐项 loss/metric 超出容差或缺少有效值。
@@ -200,7 +214,8 @@ python benchmark/cinn/run_accuracy_matrix.py \
    避免不同 batch 的误差在聚合时抵消。
 5. CUDA 在计时区间前后同步。`eager_ms_per_step` / `cinn_ms_per_step` 为正式轮次
    总耗时中位数除以实际 batch 数，梯度累积时仍以 microbatch 为单位。计时包含
-   输入拷贝、Trainer 循环及日志，推理还包含 metric；不等同于纯 GPU kernel 延迟。
+   输入拷贝、Trainer 循环及日志，普通推理还包含 metric；生成 Sample.metrics 在独立阶段
+   计时，不混入 loss 计时。不等同于纯 GPU kernel 延迟。
 6. `speedup = eager warm median / cinn warm median`；仅 `passed` 行输出加速比。
    数值失败时保留耗时供定位。
 

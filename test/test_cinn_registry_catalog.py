@@ -37,7 +37,7 @@ class RegistryCatalogueTests(unittest.TestCase):
     def setUpClass(cls):
         cls.common = load_common()
 
-    def test_every_qualified_weight_is_retained_in_both_modes(self):
+    def test_all_weights_are_retained_with_ml2ddb_inference_only(self):
         registry = self.common.load_model_registry()
         cases = self.common.enumerate_registered_cases(registry)
         expected = self.common.supported_models(registry)
@@ -50,7 +50,11 @@ class RegistryCatalogueTests(unittest.TestCase):
         )
         for case in cases:
             self.assertEqual(case["registered_model"], case["name"])
-            self.assertEqual(case["modes"], ["train", "infer"])
+            if case["name"].startswith("mattergen_ml2ddb"):
+                self.assertEqual(case["modes"], ["infer"])
+                self.assertEqual(case["inference_scope"], "sampling_only")
+            else:
+                self.assertEqual(case["modes"], ["train", "infer"])
             self.assertEqual(case["overrides"], [])
             if case["name"] == "diffnmr_msdnmr_nless15":
                 self.assertEqual(case["weights_name"], "best.pdparams")

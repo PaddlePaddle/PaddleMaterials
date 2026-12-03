@@ -88,11 +88,15 @@ def valid_result(path: Path, case: str, mode: str, backend: str, run_id: str) ->
     record = read_record(path)
     try:
         validate_record(record)
-        if not record.get("loss", {}).get("loss"):
-            return False
-        if mode == "infer" and not record.get("metric"):
-            return False
-        for group in ("loss", "metric") if mode == "infer" else ("loss",):
+        if record.get("comparison_kind") == "sample_output_parity":
+            groups = ("sample_outputs",)
+        else:
+            if not record.get("loss", {}).get("loss"):
+                return False
+            if mode == "infer" and not record.get("metric"):
+                return False
+            groups = ("loss", "metric") if mode == "infer" else ("loss",)
+        for group in groups:
             values = record.get(group, {})
             if not compare_values(values, values, record["repeats"], 0, 0)["passed"]:
                 return False
@@ -119,7 +123,15 @@ def source_identity() -> str:
     ):
         process = subprocess.run(command, cwd=ROOT, capture_output=True, check=False)
         digest.update(process.stdout)
-    for path in sorted(Path(__file__).parent.glob("*.py")):
+    paths = list(Path(__file__).parent.glob("*.py")) + list(
+        (ROOT / "ppmat").rglob("*.py")
+    )
+    for path in sorted(paths):
+        digest.update(
+            str(path.relative_to(ROOT)).encode()
+            if ROOT in path.parents
+            else path.name.encode()
+        )
         digest.update(path.read_bytes())
     return digest.hexdigest()
 
@@ -128,6 +140,8 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
     request_path = path.with_suffix(".request.json")
+    stage_path = path.with_suffix(".stage.json")
+    stage_path.unlink(missing_ok=True)
     request_path.write_text(json.dumps(request, indent=2), encoding="utf-8")
     env = os.environ.copy()
     env.update(CUDA_VISIBLE_DEVICES=gpu, PYTHONHASHSEED=str(request["seed"]))
@@ -170,6 +184,10 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
         failure = str(error)
     if failure:
         record = read_record(path) if path.exists() else {}
+        if stage_path.is_file():
+            stage = read_record(stage_path)
+            if isinstance(stage.get("stage"), str):
+                record["failed_stage"] = stage["stage"]
         if (
             child_exit_failure
             and record.get("status") == "unconfigured"
@@ -234,6 +252,9 @@ def main():
         "--output-dir", type=Path, default=ROOT / "output/cinn_accuracy"
     )
     parser.add_argument("--gpus", default="0")
+    parser.add_argument(
+        "--cache-root", type=Path, help="Private per-case package extraction root"
+    )
     parser.add_argument(
         "--steps",
         type=int,
@@ -304,6 +325,8 @@ def main():
                 eval_split=args.eval_split,
                 source_identity=identity,
             )
+            if args.cache_root is not None:
+                job["cache_root"] = str(args.cache_root.expanduser().resolve())
             # Select the same capture policy for both backend requests before
             # hashing the shared workflow. Explicit experiments still win.
             job["overrides"] = [

@@ -20,8 +20,10 @@ import queue
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "benchmark/cinn/run_accuracy_matrix.py"
@@ -44,17 +46,79 @@ class RegistryLauncherTests(unittest.TestCase):
             check=False,
         )
 
-    def test_default_keeps_all_registered_weights_and_both_modes(self):
+    def test_default_keeps_all_weights_with_ml2ddb_inference_only(self):
         result = self.run_cli("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         jobs = json.loads(result.stdout)
-        self.assertEqual(len(jobs), 158)
+        self.assertEqual(len(jobs), 155)
         self.assertEqual(len({j["registered_model"] for j in jobs}), 79)
         for name in {j["registered_model"] for j in jobs}:
             modes = {j["mode"] for j in jobs if j["registered_model"] == name}
-            self.assertEqual(modes, {"train", "infer"})
+            self.assertEqual(
+                modes,
+                {"infer"}
+                if name.startswith("mattergen_ml2ddb")
+                else {"train", "infer"},
+            )
         self.assertTrue(any(j["config"] is None for j in jobs))
         self.assertTrue(all(j["case"] == j["registered_model"] for j in jobs))
+
+    def test_cache_root_is_part_of_every_backend_request_identity(self):
+        result = self.run_cli("--dry-run", "--cache-root", "/tmp/cinn-private-cache")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        jobs = json.loads(result.stdout)
+        self.assertTrue(
+            all(
+                job.get("cache_root") == str(Path("/tmp/cinn-private-cache").resolve())
+                for job in jobs
+            )
+        )
+
+    def test_timeout_retains_the_last_active_sampling_stage(self):
+        module = self.load_runner()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / "child.py"
+            child.write_text(
+                "import argparse,json,time\nfrom pathlib import Path\n"
+                "p=argparse.ArgumentParser();p.add_argument('--request');"
+                "p.add_argument('--output');a=p.parse_args()\n"
+                "Path(a.output).with_suffix('.stage.json').write_text("
+                "json.dumps({'stage':'sample_metric_repeat_1'}))\ntime.sleep(10)\n"
+            )
+            module.WORKER = child
+            path = root / "eager.json"
+            module.run_worker(
+                {
+                    "case": "generation",
+                    "mode": "infer",
+                    "backend": "eager",
+                    "run_id": "run",
+                    "seed": 2026,
+                },
+                path,
+                "0",
+                0.3,
+            )
+            record = json.loads(path.read_text())
+            self.assertEqual(record.get("failed_stage"), "sample_metric_repeat_1")
+            self.assertIn("timed out", record["error"])
+
+    def test_source_identity_includes_model_code_without_git_metadata(self):
+        module = self.load_runner()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            model = root / "ppmat/models/model.py"
+            model.parent.mkdir(parents=True)
+            model.write_text("original model code")
+            module.ROOT = root
+            with patch.object(
+                module.subprocess, "run", return_value=types.SimpleNamespace(stdout=b"")
+            ):
+                before = module.source_identity()
+                model.write_text("changed metric or model implementation")
+                after = module.source_identity()
+            self.assertNotEqual(before, after)
 
     def test_registered_selection_uses_shared_ast_before_pairing(self):
         result = self.run_cli(

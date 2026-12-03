@@ -8,10 +8,13 @@
 | `cinn/run_registry_matrix.py` | 已有 Predictor/Sampler 的预测或采样 | 注册权重推理/采样耗时与 eager/CINN 对比 |
 | `cinn/run_accuracy_matrix.py` | 生产 Trainer 的训练与带标签评估 | 训练 loss、推理 loss/metric、数值误差与耗时对比 |
 
-默认精度入口为 79 个权重各安排 `train`、`infer` 两种模式，共 158 个测试对。
+默认精度入口安排 76 个训练与 79 个推理测试对，共 155 对。3 个 ML2DDB 权重仅
+比较已有 Sampler 的推理数值输出与耗时，并单独标记二维科学 metric 是否具备参考数据。
 缺少必要配置、真实标签数据或 metric 的项目仍保留在覆盖清单中，标明
 `unconfigured`，不算通过。原有预测/采样与带标签评估的计时范围不同，分别汇总。
 完整配置、状态定义与精度口径见 [CINN 精度与性能批测](cinn/README.md)。
+结构生成的真实 `Sample.metrics` 与带标签 loss 分别计时、逐轮比较；不把采样指标
+替换为虚构的 Trainer 属性指标。两个入口可用 `--cache-root` 隔离每个 case 的解压目录。
 
 ## 目录
 

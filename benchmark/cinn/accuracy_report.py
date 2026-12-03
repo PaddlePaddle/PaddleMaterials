@@ -44,6 +44,12 @@ REGISTERED_HASH_FIELDS = (
     "checkpoint_hash",
     "model_config_hash",
 )
+SAMPLING_IDENTITY_FIELDS = (
+    "sample_batch_hash",
+    "sample_config_hash",
+    "sample_size",
+    "sample_num_inference_steps",
+)
 
 
 def validate_record(record: dict) -> None:
@@ -88,6 +94,85 @@ def validate_record(record: dict) -> None:
             key.startswith(f"cinn:{mode}:") for key in record.get("runtime_keys", [])
         ):
             raise ValueError("No compiled CINN runtime for the measured mode")
+    if (
+        record.get("comparison_kind") == "sample_output_parity"
+        or record.get("metric_source") == "Sample.metrics"
+    ):
+        if record.get("comparison_kind") == "sample_output_parity" and (
+            record.get("mode") != "infer"
+            or record.get("inference_scope") != "sampling_only"
+            or record.get("scientific_metric_status") != "not_assessed_no_2d_reference"
+        ):
+            raise ValueError(
+                "Sampling-only parity must declare its unassessed scientific metrics"
+            )
+        for key in ("sample_batch_hash", "sample_config_hash"):
+            value = record.get(key)
+            if (
+                not isinstance(value, str)
+                or len(value) != 64
+                or set(value) - set("0123456789abcdef")
+            ):
+                raise ValueError(f"Invalid sampling provenance: {key}")
+        for key in ("sample_size", "sample_num_inference_steps"):
+            if not isinstance(record.get(key), int) or record[key] < 1:
+                raise ValueError(f"Invalid sampling setting: {key}")
+    if record.get("metric_source") == "Sample.metrics":
+        reference_keys = {"SUMMetric": "reference_path", "CSPMetric": "gt_file_path"}
+        metric_class = record.get("sample_metric_class")
+        if metric_class not in reference_keys:
+            raise ValueError("Missing or unsupported sample_metric_class")
+        metric_times = record.get("sample_metric_seconds", [])
+        if len(metric_times) != record["repeats"] or any(
+            not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value <= 0
+            for value in [record.get("first_sample_metric_seconds", 0), *metric_times]
+        ):
+            raise ValueError("Missing or invalid scientific metric timing samples")
+        hashes = record.get("metric_reference_hashes")
+        if not isinstance(hashes, dict):
+            raise ValueError("Missing metric_reference_hashes")
+        if reference_keys[metric_class] not in hashes:
+            raise ValueError(f"Missing {reference_keys[metric_class]} reference hash")
+        for value in [record.get("metric_config_hash"), *hashes.values()]:
+            if (
+                not isinstance(value, str)
+                or len(value) != 64
+                or set(value) - set("0123456789abcdef")
+            ):
+                raise ValueError(
+                    "Invalid scientific metric configuration/reference hash"
+                )
+        if any(
+            value <= 0 for value in record.get("metric", {}).get("num_evaluated", [])
+        ):
+            raise ValueError("No generated structure was evaluated")
+        if record.get("sample_metric_class") == "SUMMetric":
+            if (
+                not record.get("metric", {}).get("num_evaluated")
+                or record.get("metric_evaluator_backend") != "eager"
+            ):
+                raise ValueError(
+                    "SUMMetric requires evaluated structures "
+                    "and the common eager evaluator"
+                )
+            device = record.get("metric_evaluator_device")
+            gpu_name = record.get("metric_evaluator_gpu_name")
+            if (
+                not isinstance(device, str)
+                or not device.startswith("gpu:")
+                or not isinstance(gpu_name, str)
+                or not gpu_name
+            ):
+                raise ValueError("SUMMetric requires a recorded GPU evaluator device")
+            digest = record.get("metric_evaluator_checkpoint_hash")
+            if (
+                not isinstance(digest, str)
+                or len(digest) != 64
+                or set(digest) - set("0123456789abcdef")
+            ):
+                raise ValueError("Missing evaluator checkpoint hash")
 
 
 def compare_values(
@@ -132,7 +217,18 @@ def compare_pair(
         "status": "invalid",
         "eager_status": (eager or {}).get("status"),
         "cinn_status": (cinn or {}).get("status"),
+        "comparison_kind": source.get(
+            "comparison_kind",
+            "sample_output_parity"
+            if source.get("inference_scope") == "sampling_only"
+            else "loss_metric",
+        ),
     }
+    if source.get("inference_scope") == "sampling_only":
+        row.update(
+            inference_scope="sampling_only",
+            scientific_metric_status="not_assessed_no_2d_reference",
+        )
     registered = (eager or {}).get("registered_model") or (cinn or {}).get(
         "registered_model"
     )
@@ -194,6 +290,59 @@ def compare_pair(
                     raise ValueError(
                         f"Incomparable {key}: {eager[key]!r} != {cinn[key]!r}"
                     )
+        kind = eager.get("comparison_kind", "loss_metric")
+        if kind != cinn.get("comparison_kind", "loss_metric"):
+            raise ValueError("Incomparable comparison_kind")
+        if kind == "sample_output_parity" or "Sample.metrics" in {
+            eager.get("metric_source"),
+            cinn.get("metric_source"),
+        }:
+            fields = list(SAMPLING_IDENTITY_FIELDS)
+            if kind != "sample_output_parity":
+                fields += [
+                    "metric_source",
+                    "sample_metric_class",
+                    "metric_config_hash",
+                    "metric_reference_hashes",
+                    "metric_evaluator_backend",
+                    "metric_evaluator_checkpoint_hash",
+                    "metric_evaluator_device",
+                    "metric_evaluator_gpu_name",
+                ]
+            for key in fields:
+                if key not in eager or eager.get(key) != cinn.get(key):
+                    raise ValueError(f"Incomparable {key}")
+            row.update({key: eager[key] for key in SAMPLING_IDENTITY_FIELDS})
+        if kind == "sample_output_parity":
+            outputs = compare_values(
+                eager.get("sample_outputs", {}),
+                cinn.get("sample_outputs", {}),
+                eager["repeats"],
+                atol,
+                rtol,
+            )
+            row.update(
+                comparison_kind=kind,
+                status="passed" if outputs["passed"] else "accuracy_failed",
+                output_accuracy="passed" if outputs["passed"] else "failed",
+                sample_outputs=outputs["details"],
+                loss_accuracy="not_assessed",
+                metric_accuracy="not_assessed",
+                scientific_metric_status=eager.get("scientific_metric_status"),
+                eager_first_seconds=eager["first_seconds"],
+                cinn_first_seconds=cinn["first_seconds"],
+                eager_ms_per_step=statistics.median(eager["warm_seconds"])
+                * 1000
+                / eager["steps"],
+                cinn_ms_per_step=statistics.median(cinn["warm_seconds"])
+                * 1000
+                / cinn["steps"],
+            )
+            if outputs["passed"]:
+                row["speedup"] = statistics.median(
+                    eager["warm_seconds"]
+                ) / statistics.median(cinn["warm_seconds"])
+            return row
         loss = compare_values(
             eager.get("loss", {}), cinn.get("loss", {}), eager["repeats"], atol, rtol
         )
@@ -254,8 +403,21 @@ def compare_pair(
             eager_first_seconds=eager["first_seconds"],
             cinn_first_seconds=cinn["first_seconds"],
         )
+        if eager.get("metric_source") == "Sample.metrics":
+            row.update(
+                metric_source="Sample.metrics",
+                sample_metric_class=eager["sample_metric_class"],
+                scientific_metric_status="assessed",
+                metric_scope=eager.get("metric_scope"),
+                eager_sample_metric_seconds=eager["sample_metric_seconds"],
+                cinn_sample_metric_seconds=cinn["sample_metric_seconds"],
+            )
         if valid:
             row["speedup"] = eager_time / cinn_time
+            if eager.get("metric_source") == "Sample.metrics":
+                row["sample_metric_speedup"] = statistics.median(
+                    eager["sample_metric_seconds"]
+                ) / statistics.median(cinn["sample_metric_seconds"])
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         row["error"] = str(error)
     return row
@@ -341,6 +503,10 @@ def registered_coverage(
                     row["eager_status"] == row["cinn_status"] == "passed"
                     for row in model_rows
                 ),
+                "scientific_metrics_not_assessed": any(
+                    row.get("comparison_kind") == "sample_output_parity"
+                    for row in model_rows
+                ),
             }
         )
     registered_rows = [by_pair[pair] for pair in requested]
@@ -359,6 +525,10 @@ def registered_coverage(
         "requested_pairs": len(requested),
         "reported_pairs": len(registered_rows),
         "status_counts": counts,
+        "sampling_only_pairs": sum(
+            row.get("comparison_kind") == "sample_output_parity"
+            for row in registered_rows
+        ),
         "missing_pairs": [
             {
                 "case": case,
@@ -441,6 +611,18 @@ def write_report(
         "status",
         "loss_accuracy",
         "metric_accuracy",
+        "comparison_kind",
+        "inference_scope",
+        "output_accuracy",
+        "scientific_metric_status",
+        "sample_size",
+        "sample_num_inference_steps",
+        "metric_source",
+        "sample_metric_class",
+        "metric_scope",
+        "eager_sample_metric_seconds",
+        "cinn_sample_metric_seconds",
+        "sample_metric_speedup",
         "eager_loss",
         "cinn_loss",
         "eager_metric",
@@ -460,7 +642,7 @@ def write_report(
             {
                 key: (
                     json.dumps(value, sort_keys=True)
-                    if isinstance(value, dict)
+                    if isinstance(value, (dict, list))
                     else value
                 )
                 for key, value in row.items()
@@ -472,11 +654,16 @@ def write_report(
         "",
         f"Tolerance: abs(CINN - eager) <= {atol} + {rtol} * abs(eager).",
         "",
-        "Speedup = eager / CINN median warm time. Only accuracy-passed rows qualify.",
+        "Speedup = eager / CINN median warm time for the declared scope. "
+        "Sampling-only parity does not assess loss or scientific metrics. "
+        "Scientific sampling stages are timed separately from Trainer loss.",
         "",
-        "| Case | Mode | Status | Loss check | Metric check | Eager loss | CINN loss |"
-        " Eager ms/batch | CINN ms/batch | Speedup |",
-        "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+        "| Case | Mode | Comparison | Status | Loss check | Metric check |"
+        " Output check |"
+        " Scientific metric | Eager loss | CINN loss | Eager ms/batch | CINN ms/batch |"
+        " Speedup | Metric-stage speedup |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |"
+        " ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     if selected:
         coverage = summary["coverage"]
@@ -494,14 +681,18 @@ def write_report(
             for k in (
                 "case",
                 "mode",
+                "comparison_kind",
                 "status",
                 "loss_accuracy",
                 "metric_accuracy",
+                "output_accuracy",
+                "scientific_metric_status",
                 "eager_loss",
                 "cinn_loss",
                 "eager_ms_per_step",
                 "cinn_ms_per_step",
                 "speedup",
+                "sample_metric_speedup",
             )
         ]
         lines.append(
