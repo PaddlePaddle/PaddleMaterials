@@ -14,9 +14,12 @@
 
 """Check the relocatable training and inference profile without importing Paddle."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
+
+from omegaconf import OmegaConf
 
 from benchmark.cinn import prepare_registry
 
@@ -24,12 +27,16 @@ from benchmark.cinn import prepare_registry
 class RegistryProfileTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.work = Path(tempfile.gettempdir(), "benchmark with spaces").resolve()
+        cls.work = Path(tempfile.gettempdir(), "inputs #1: run").resolve()
         manifest = prepare_registry.build_manifest(cls.work)
         cls.cases = {case["name"]: case for case in manifest["cases"]}
 
     def options(self, name):
-        return dict(item.split("=", 1) for item in self.cases[name]["overrides"])
+        result = {}
+        for item in self.cases[name]["overrides"]:
+            key, value = item.split("=", 1)
+            result[key] = json.loads(value) if value.startswith('"') else value
+        return result
 
     def test_live_registry_uses_repository_relative_workflows(self):
         self.assertEqual(len(self.cases), 79)
@@ -48,6 +55,10 @@ class RegistryProfileTests(unittest.TestCase):
             Path(mp[label + "path"]),
             self.work / "inputs/mp2024_formation_energy_per_atom/mp2024_train.txt",
         )
+        parsed = OmegaConf.from_dotlist(
+            self.cases["megnet_mp2024_train_130k_e_form"]["overrides"]
+        )
+        self.assertEqual(OmegaConf.select(parsed, label + "path"), mp[label + "path"])
         nmr = self.options("diffnmr_msdnmr_nless15")
         self.assertEqual(
             Path(nmr[label + "statistics_cache_path"]),
@@ -106,6 +117,24 @@ class RegistryProfileTests(unittest.TestCase):
                 ],
                 "2",
             )
+
+    def test_model_selection_only_checks_requested_inputs(self):
+        model = "megnet_mp2024_train_130k_e_form"
+        ml2ddb = "mattergen_ml2ddb"
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            inputs = work / "inputs/mp2024_formation_energy_per_atom"
+            inputs.mkdir(parents=True)
+            for split in ("train", "val"):
+                (inputs / f"mp2024_{split}.txt").touch()
+            manifest = prepare_registry.write_manifest(
+                work, models=[model, ml2ddb, model]
+            )
+            cases = json.loads(manifest.read_text())["cases"]
+            self.assertEqual([case["name"] for case in cases], [ml2ddb, model])
+            with self.assertRaisesRegex(ValueError, "unknown_example"):
+                prepare_registry.write_manifest(work, models=["unknown_example"])
+            self.assertEqual(json.loads(manifest.read_text())["cases"], cases)
 
     def test_unprepared_data_identifies_missing_paths_before_writing(self):
         with tempfile.TemporaryDirectory() as directory:

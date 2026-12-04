@@ -138,11 +138,19 @@ def workflow_options(model, config, work):
     return options
 
 
-def build_manifest(work_dir, *, root=ROOT):
-    """Plan all registered cases without downloading data or importing Paddle."""
+def build_manifest(work_dir, *, root=ROOT, models=None):
+    """Plan registered workflows without downloading data or importing Paddle."""
     work = Path(work_dir).expanduser().resolve()
     root = Path(root).resolve()
     cases = enumerate_registered_cases(root=root)
+    if models:
+        selected = set(models)
+        unknown = selected.difference(case["name"] for case in cases)
+        if unknown:
+            raise ValueError(
+                "Unknown CINN registered models: " + ", ".join(sorted(unknown))
+            )
+        cases = [case for case in cases if case["name"] in selected]
     for case in cases:
         model = case["name"]
         if case.get("inference_scope") == "sampling_only":
@@ -168,7 +176,7 @@ def build_manifest(work_dir, *, root=ROOT):
         case["config"] = path.relative_to(root).as_posix()
         options = workflow_options(model, config, work)
         case["overrides"] = [
-            f"{key}={value if isinstance(value, Path) else json.dumps(value)}"
+            f"{key}={json.dumps(value, default=str, ensure_ascii=False)}"
             for key, value in options.items()
         ]
     return {
@@ -181,9 +189,9 @@ def build_manifest(work_dir, *, root=ROOT):
     }
 
 
-def write_manifest(work_dir, *, check_inputs=True):
+def write_manifest(work_dir, *, models=None, check_inputs=True):
     work = Path(work_dir).expanduser().resolve()
-    manifest = build_manifest(work)
+    manifest = build_manifest(work, models=models)
     if check_inputs:
         missing = set()
         for case in manifest["cases"]:
@@ -193,8 +201,9 @@ def write_manifest(work_dir, *, check_inputs=True):
                     (".path", ".statistics_cache_path", ".gt_file_path")
                 ):
                     continue
-                if not Path(value).exists():
-                    missing.add(value)
+                path = Path(json.loads(value))
+                if not path.exists():
+                    missing.add(str(path))
         if missing:
             raise FileNotFoundError(
                 "Missing prepared benchmark inputs:\n" + "\n".join(sorted(missing))
@@ -209,12 +218,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument(
+        "--models", nargs="+", help="Prepare only these registered weights"
+    )
+    parser.add_argument(
         "--plan-only",
         action="store_true",
         help="Write the manifest before downloading inputs",
     )
     args = parser.parse_args()
-    print(write_manifest(args.work_dir, check_inputs=not args.plan_only))
+    print(
+        write_manifest(
+            args.work_dir, models=args.models, check_inputs=not args.plan_only
+        )
+    )
 
 
 if __name__ == "__main__":

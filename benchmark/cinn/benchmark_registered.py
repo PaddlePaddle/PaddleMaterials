@@ -136,13 +136,15 @@ def build_workflow(
     if model_name == "diffnmr_msdnmr_nless15":
         if diffnmr_train_csv is not None:
             train_path = diffnmr_train_csv.resolve(strict=True)
-            overrides.append(f"Dataset.train.dataset.__init_params__.path={train_path}")
+            overrides.append(
+                f"Dataset.train.dataset.__init_params__.path={json.dumps(str(train_path))}"
+            )
         sampler = MolecularSampler(
             model_name=model_name,
             weights_name=cinn_common.default_weights_name(model_name),
             config_overrides=[
                 *overrides,
-                f"Sampler.data.dataset.__init_params__.path={DIFFNMR_DATA}",
+                f"Sampler.data.dataset.__init_params__.path={json.dumps(str(DIFFNMR_DATA))}",
                 "Sampler.visual_num=0",
                 "Sampler.chains_to_save=0",
             ],
