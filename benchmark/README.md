@@ -1,7 +1,20 @@
 # PaddleMaterials 性能测试
 
-本目录提供可复现的性能测试脚本。当前包含 CINN 注册权重性能测试，覆盖具备
-CINN 路径的 79 个权重。InfGCN 仅支持 eager，不在测试范围内。
+本目录的两个 CINN 批测入口使用同一份生产注册表和支持策略，默认覆盖全部
+79 个 CINN 注册权重。InfGCN 仅支持 eager，不在 CINN 清单中。
+
+| 入口 | 工作流 | 输出用途 |
+| --- | --- | --- |
+| `cinn/run_registry_matrix.py` | 已有 Predictor/Sampler 的预测或采样 | 注册权重推理/采样耗时与 eager/CINN 对比 |
+| `cinn/run_accuracy_matrix.py` | 生产 Trainer 的训练与带标签评估 | 训练 loss、推理 loss/metric、数值误差与耗时对比 |
+
+默认精度入口安排 76 个训练与 79 个推理测试对，共 155 对。3 个 ML2DDB 权重仅
+比较已有 Sampler 的推理数值输出与耗时，并单独标记二维科学 metric 是否具备参考数据。
+缺少必要配置、真实标签数据或 metric 的项目仍保留在覆盖清单中，标明
+`unconfigured`，不算通过。原有预测/采样与带标签评估的计时范围不同，分别汇总。
+完整配置、状态定义与精度口径见 [CINN 精度与性能批测](cinn/README.md)。
+结构生成的真实 `Sample.metrics` 与带标签 loss 分别计时、逐轮比较；不把采样指标
+替换为虚构的 Trainer 属性指标。两个入口可用 `--cache-root` 隔离每个 case 的解压目录。
 
 ## 目录
 
@@ -9,90 +22,70 @@ CINN 路径的 79 个权重。InfGCN 仅支持 eager，不在测试范围内。
 benchmark/
 ├── README.md
 └── cinn/
+    ├── prepare_inputs.py
+    ├── prepare_registry.py
+    ├── common.py
     ├── benchmark_registered.py
-    ├── compare_backends.py
     ├── run_registry_matrix.py
+    ├── compare_backends.py
+    ├── benchmark_config.py
+    ├── run_accuracy_matrix.py
+    ├── accuracy_report.py
+    ├── cases.json
+    ├── README.md
     └── fixtures/
 ```
 
-- `benchmark_registered.py`：在独立进程中测试单个权重，记录首次调用和 warm
-  耗时。
-- `run_registry_matrix.py`：一条命令依次调度 eager 和 CINN 测试；也可只测
-  单个后端或指定权重。
-- `compare_backends.py`：合并两种后端的结果，计算加速比和模型系列汇总。
-- `fixtures/`：SphereNet MD17 使用的小型固定输入。
+`common.py` 集中维护 CINN 注册表筛选、配置映射、默认权重和 AST/SOT 策略。
+CHGNet、MatterSim、SphereNet MD17 使用 AST 默认路径。两个入口都从对应注册包
+加载实际模型结构和预训练权重，不以另一份代表配置的随机模型替代注册权重。
+`cases.json` 的 10 系列代表配置仅供精度入口显式选择
+`--preset representative`，不是默认全量清单。
 
 ## 环境准备
 
-测试需要 NVIDIA GPU，以及同时启用 CUDA 和 CINN 的 PaddlePaddle。先安装项目：
+实际运行需要 NVIDIA GPU、启用 CUDA 和 CINN 的 PaddlePaddle、与当前 Python
+匹配的 MatterSim 扩展，以及注册包和数据的可写缓存。新环境按下节链接安装。
+
+## 全量批测
+
+新机器的安装、官方带标签数据准备、注册清单生成，以及原性能与精度批测命令见
+[CINN 全量批测使用说明](cinn/README.md#在新机器复现全量批测)。生成的清单用于
+精度入口的 `--manifest`，原性能入口复用相同来源的 DiffNMR 全训练集统计。
+
+精度入口按注册权重分组，同一包的训练/评估和 eager/CINN 在同一 GPU 上顺序执行，
+不同权重可以并行。比较不同运行时，应保持 GPU、并发数、输入和系统负载一致。
+注册模式默认将 Dataset 缓存隔离到各案例、模式的输出目录；显式覆盖缓存路径时，
+应确保并行任务不会写入同一目录。
+模型内部的动态图构建计入耗时；预热后的计时也可能包含新执行路径的编译，应保留
+并检查各轮原始值。
+
+先查看清单或选择一个权重进行小规模检查：
 
 ```bash
-python -m pip install -r requirements.txt
-python setup.py build_ext --inplace
-python -m pip install -e .
-```
+python benchmark/cinn/run_accuracy_matrix.py --list-models
+python benchmark/cinn/run_accuracy_matrix.py --dry-run
 
-确认运行环境：
-
-```bash
-python -c "import paddle; print(paddle.__version__, paddle.is_compiled_with_cuda(), paddle.base.is_compiled_with_cinn())"
-```
-
-后两项应输出 `True True`。首次运行会自动下载注册权重，因此还需要网络连接和
-足够的磁盘空间。
-
-## 快速开始
-
-默认覆盖全部 79 个 CINN 权重，分别执行 eager 和 CINN，每个后端 warm 运行 3
-次，最后自动生成对比结果：
-
-```bash
 python benchmark/cinn/run_registry_matrix.py \
-  --gpus 0 \
-  --output_dir output/cinn_benchmark
+  --models chgnet_mptrj --gpus 0 --repeats 1 \
+  --output_dir output/cinn_performance_smoke
+
+python benchmark/cinn/run_accuracy_matrix.py \
+  --models chgnet_mptrj --gpus 0 --steps 2 --repeats 2 --warmup 1 \
+  --output-dir output/cinn_accuracy_smoke
 ```
 
-首次执行会逐个下载尚未缓存的模型包。运行中断后可复用已成功的结果：
+精度入口的 `--models` 与 `--cases` 等价，默认选择时使用完整注册名。
+`--list-models`、`--dry-run` 不下载模型包或启动 GPU；精度入口的列表/计划检查
+使用标准库读取生产注册表，无需安装 Paddle。两个入口均支持 `--resume`，但结果
+复用条件不同；精度入口的要求见 [详细说明](cinn/README.md)。
 
-```bash
-python benchmark/cinn/run_registry_matrix.py \
-  --gpus 0 \
-  --output_dir output/cinn_benchmark \
-  --resume
-```
+## 输出与保存
 
-建议先用一个权重做环境冒烟测试：
-
-```bash
-python benchmark/cinn/run_registry_matrix.py \
-  --output_dir output/cinn_benchmark_smoke \
-  --gpus 0 \
-  --repeats 1 \
-  --models chgnet_mptrj
-```
-
-`--list-models` 可查看当前由 `MODEL_REGISTRY` 解析出的完整权重清单；
-`--dry-run` 可在不下载权重、不启动 GPU 任务的情况下确认本次选择。单独测试一个
-后端时使用 `--backend eager` 或 `--backend cinn`。
-
-## 全量测试
-
-需要更稳定的正式数据时，建议每个后端 warm 执行 10 次：
-
-```bash
-python benchmark/cinn/run_registry_matrix.py \
-  --output_dir output/cinn_benchmark \
-  --gpus 0 \
-  --repeats 10
-```
-
-单 GPU 会串行运行。多 GPU 可通过逗号分隔，例如 `--gpus 0,1,2,3`；每张 GPU
-同一时间只运行一个权重。比较两次测试时应使用相同的 GPU、并发数和系统负载。
-
-## 输出
+原有预测/采样性能入口写出：
 
 ```text
-output/cinn_benchmark/
+output/cinn_registered_performance/
 ├── eager/<model>.json
 ├── cinn/<model>.json
 ├── logs/eager/<model>.log
@@ -103,17 +96,13 @@ output/cinn_benchmark/
 └── comparison.csv
 ```
 
-单权重结果包含：
+精度入口按注册权重和模式分目录保存请求、后端结果与日志，并生成
+`selection.json`、`comparison.json`、`comparison.csv`、`comparison.md`。
+注册覆盖统计包含所有选中项及缺失、未配置和失败原因。
 
-- `first_seconds`：首次调用耗时；CINN 模式下包含编译；
-- `warm_seconds`：后续各次调用耗时；
-- `warm_median_seconds`：warm 耗时中位数；
-- `runtime_keys`：本次调用生成的运行时缓存键。
+`first_seconds` 记录首次完整调用或轮次，CINN 下包含首次编译；`warm_seconds`
+保存正式耗时样本，加速比定义为 eager/CINN 的 warm 中位数之比。不同入口的
+工作流不同，首次耗时、warm 耗时和采样范围应结合各自说明解释。
 
-`comparison.json` 包含逐权重结果和模型系列汇总，`comparison.csv` 便于直接用
-表格工具分析。加速比定义为
-`eager warm / CINN warm`，大于 1 表示 CINN 更快。
-
-测试输入由 `benchmark_registered.py` 固定。结果用于比较同一权重的 eager 和
-CINN，不用于不同模型之间的横向性能比较。输出目录位于 `output/`，不会提交到
-Git。
+用户数据、模型缓存和所有实测结果（JSON、log、CSV、报告）仅保存在本地输出目录，
+不提交到 Git。这里的文档仅说明如何运行与解释接口，不保存某次测试成绩。

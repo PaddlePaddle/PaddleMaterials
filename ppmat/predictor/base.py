@@ -228,7 +228,7 @@ class BasePredictor:
                     "predict total energy for ASE integration."
                 )
             elif model_config["__class_name__"] == "M3GNet":
-                pass
+                model_config["__init_params__"]["stress_key"] = "stress"
             else:
                 raise NotImplementedError(
                     f"The model '{model_config.get('__class_name__')}' "

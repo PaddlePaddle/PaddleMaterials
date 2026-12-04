@@ -16,6 +16,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+from omegaconf import OmegaConf
+
 from ppmat.models import MODEL_REGISTRY
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,6 +54,33 @@ def test_valid_result_requires_matching_success_record(tmp_path):
     assert runner.valid_result(result_path, "chgnet_mptrj", "cinn")
     assert not runner.valid_result(result_path, "chgnet_mptrj", "eager")
     assert not runner.valid_result(result_path, "mattersim_1M", "cinn")
+
+
+def test_diffnmr_uses_full_training_split_and_keeps_sample_spectrum(
+    tmp_path, monkeypatch
+):
+    worker = load_script("benchmark_registered")
+    train = tmp_path / "full # train: split.csv"
+    train.touch()
+    requested = {}
+
+    class Sampler:
+        def __init__(self, **config):
+            requested.update(config)
+            self._sample_loader = ["example batch"]
+
+        def sample(self, batch):
+            return batch
+
+    monkeypatch.setattr(worker, "MolecularSampler", Sampler)
+    _, run, scope = worker.build_workflow("diffnmr_msdnmr_nless15", "eager", train)
+    overrides = OmegaConf.from_dotlist(requested["config_overrides"])
+    assert overrides.Dataset.train.dataset.__init_params__.path == str(train)
+    assert overrides.Sampler.data.dataset.__init_params__.path == str(
+        worker.DIFFNMR_DATA
+    )
+    assert run() == "example batch"
+    assert scope == "full_reverse_diffusion"
 
 
 def test_compare_selected_models_ignores_stale_results(tmp_path):

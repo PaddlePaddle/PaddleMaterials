@@ -127,3 +127,9 @@ Refer to the [install doc](../../Install.md) to install PaddleMaterials.
 
 
 **Notice:** The ML2DDB dataset, along with the property prediction model built upon it and the corresponding workflow scripts, will be released soon.
+
+The released packages support the sampling commands above. ML2DDB S.U.N.
+evaluation additionally requires its original two-dimensional reference data
+and evaluation protocol described above. The three-dimensional Alex-MP MP2020
+reference used by `SUMMetric` defines a different evaluation task; it is not
+configured as a default for these models.

@@ -33,6 +33,7 @@ from ppmat.datasets.build_structure import BuildStructure
 from ppmat.datasets.custom_data_type import ConcatData
 from ppmat.datasets.custom_data_type import ConcatNumpyWarper
 from ppmat.models import build_graph_converter
+from ppmat.models.chgnet.chgnet_graph_converter import atom_graph_adjacency
 from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils.io import read_json
@@ -424,6 +425,13 @@ class MPTrjDataset(Dataset):
             graph = self.graphs[mp_id][graph_id]
             if isinstance(graph, str):
                 graph = self.load_from_cache(graph)
+            if (
+                graph is not None
+                and self.build_graph_cfg["__class_name__"] == "CHGNetGraphConverter"
+            ):
+                graph.edge_feat["atom_graph"] = atom_graph_adjacency(
+                    graph.edge_feat["atom_graph"], graph.num_edges
+                )
             data["graph"] = graph
         else:
             structure = self.structures[mp_id][graph_id]
