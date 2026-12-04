@@ -248,12 +248,8 @@ def main():
     source.add_argument("--manifest", type=Path)
     source.add_argument("--preset", choices=("representative",))
     parser.add_argument("--cases", "--models", dest="cases", nargs="+")
-    parser.add_argument(
-        "--modes", nargs="+", choices=("train", "infer"), default=["train", "infer"]
-    )
-    parser.add_argument(
-        "--output-dir", type=Path, default=ROOT / "output/cinn_accuracy"
-    )
+    parser.add_argument("--modes", nargs="+", choices=("train", "infer"), default=None)
+    parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--gpus", default="0")
     parser.add_argument(
         "--mlip-train-capture",
@@ -266,14 +262,19 @@ def main():
     parser.add_argument(
         "--steps",
         type=int,
-        default=10,
+        default=None,
         help="Maximum real batches per pass (no cycling)",
     )
-    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument(
+        "--full-train-epoch",
+        action="store_true",
+        help="Run a single cold, streaming epoch over each manifest training split",
+    )
+    parser.add_argument("--repeats", type=int, default=None)
     parser.add_argument(
         "--warmup",
         type=int,
-        default=1,
+        default=None,
         help="Additional warm passes after the first pass",
     )
     parser.add_argument("--seed", type=int, default=2026)
@@ -291,7 +292,24 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--list-models", action="store_true")
     args = parser.parse_args()
-    if min(args.steps, args.repeats) < 1 or args.warmup < 0:
+    if args.full_train_epoch:
+        if not args.manifest or args.modes not in (None, ["train"]):
+            parser.error("--full-train-epoch requires --manifest and train mode")
+        if any(v is not None for v in (args.steps, args.repeats, args.warmup)):
+            parser.error(
+                "--steps/--repeats/--warmup apply only to the fixed-batch benchmark"
+            )
+        args.modes, args.steps, args.repeats, args.warmup = ["train"], None, 1, 0
+    else:
+        args.modes = args.modes or ["train", "infer"]
+        args.steps = 10 if args.steps is None else args.steps
+        args.repeats = 3 if args.repeats is None else args.repeats
+        args.warmup = 1 if args.warmup is None else args.warmup
+    if (
+        (args.steps is not None and args.steps < 1)
+        or args.repeats < 1
+        or args.warmup < 0
+    ):
         parser.error("steps/repeats must be positive and warmup nonnegative")
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         parser.error("timeout must be finite and positive")
@@ -333,6 +351,15 @@ def main():
                 eval_split=args.eval_split,
                 source_identity=identity,
             )
+            if args.full_train_epoch:
+                if (
+                    type(case.get("train_samples")) is not int
+                    or case["train_samples"] < 1
+                ):
+                    parser.error(
+                        f"{case['name']}: expected positive train_samples in manifest"
+                    )
+                job["full_train_epoch"] = True
             if args.cache_root is not None:
                 job["cache_root"] = str(args.cache_root.expanduser().resolve())
             # Select the same capture policy for both backend requests before
@@ -373,7 +400,16 @@ def main():
             )
         )
         return
-    output = args.output_dir.resolve()
+    default_name = "cinn_full_train_epoch" if args.full_train_epoch else "cinn_accuracy"
+    output = (args.output_dir or ROOT / "output" / default_name).resolve()
+    selection = output / "selection.json"
+    if selection.is_file() and any(
+        bool(job.get("full_train_epoch")) != args.full_train_epoch
+        for job in json.loads(selection.read_text(encoding="utf-8"))
+    ):
+        parser.error(
+            "Use separate output directories for full-epoch and fixed-batch runs"
+        )
     output.mkdir(parents=True, exist_ok=True)
     (output / "selection.json").write_text(json.dumps(jobs, indent=2), encoding="utf-8")
     gpu_queue = queue.Queue()

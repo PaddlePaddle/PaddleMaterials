@@ -82,12 +82,45 @@ def validate_record(record: dict) -> None:
         raise ValueError("No measured batches")
     if not isinstance(record["repeats"], int) or record["repeats"] < 1:
         raise ValueError("No measured repeats")
-    times = record.get("warm_seconds", [])
-    if len(times) != record["repeats"] or any(
-        not isinstance(t, (int, float)) or not math.isfinite(t) or t <= 0
-        for t in [record.get("first_seconds", 0), *times]
-    ):
-        raise ValueError("Invalid or incomplete timing samples")
+    if record.get("full_train_epoch"):
+        if (
+            record.get("comparison_kind") != "full_train_epoch"
+            or record["mode"] != "train"
+            or record["repeats"] != 1
+            or record["warmup"] != 0
+        ):
+            raise ValueError("Expected a single complete training epoch")
+        for key in ("train_samples", "optimizer_steps"):
+            if type(record.get(key)) is not int or record[key] < 1:
+                raise ValueError(f"Missing full-epoch {key}")
+        seconds = record.get("epoch_seconds", 0)
+        if not math.isfinite(seconds) or seconds <= 0:
+            raise ValueError("Missing full-epoch timing")
+        if not record["optimizer_steps"] <= record["steps"] <= record["train_samples"]:
+            raise ValueError("Invalid full-epoch update/batch/sample counts")
+        if record.get("samples_seen") != record["train_samples"] or not record.get(
+            "sample_order_hash"
+        ):
+            raise ValueError("Incomplete training sample coverage")
+        history = record.get("batch_loss", {})
+        aggregate = record.get("loss", {})
+        if aggregate.keys() != history.keys() or any(
+            len(values) != 1 or not math.isfinite(values[0])
+            for values in aggregate.values()
+        ):
+            raise ValueError("Incomplete or nonfinite Trainer epoch loss")
+        if "loss" not in history or any(
+            len(values) != record["steps"] or not all(math.isfinite(v) for v in values)
+            for values in history.values()
+        ):
+            raise ValueError("Incomplete or nonfinite full-epoch batch losses")
+    else:
+        times = record.get("warm_seconds", [])
+        if len(times) != record["repeats"] or any(
+            not isinstance(t, (int, float)) or not math.isfinite(t) or t <= 0
+            for t in [record.get("first_seconds", 0), *times]
+        ):
+            raise ValueError("Invalid or incomplete timing samples")
     if record["backend"] == "cinn":
         mode = "train" if record["mode"] == "train" else "eval"
         if not any(
@@ -217,6 +250,26 @@ def compare_values(
     return {"passed": passed, "details": details}
 
 
+def compare_batch_losses(left, right, atol, rtol):
+    """Summarize each loss trajectory; the workers retain the raw batch values."""
+    if left.keys() != right.keys():
+        raise ValueError("Incomparable full-epoch batch loss fields")
+    trajectory = {}
+    for key in left:
+        violations = 0
+        max_diff = -1
+        for index, (a, b) in enumerate(zip(left[key], right[key]), 1):
+            diff = abs(a - b)
+            violations += diff > atol + rtol * abs(a)
+            if diff > max_diff:
+                max_diff = diff
+                worst_batch = index
+        trajectory[key] = dict(
+            max_abs_diff=max_diff, worst_batch=worst_batch, violations=violations
+        )
+    return trajectory
+
+
 def compare_pair(
     eager: dict | None, cinn: dict | None, atol: float, rtol: float
 ) -> dict:
@@ -232,11 +285,24 @@ def compare_pair(
         "sot_forward_jit_kernels": (cinn or {}).get("sot_forward_jit_kernels"),
         "comparison_kind": source.get(
             "comparison_kind",
-            "sample_output_parity"
-            if source.get("inference_scope") == "sampling_only"
-            else "loss_metric",
+            "full_train_epoch"
+            if source.get("full_train_epoch")
+            else (
+                "sample_output_parity"
+                if source.get("inference_scope") == "sampling_only"
+                else "loss_metric"
+            ),
         ),
     }
+    if source.get("full_train_epoch"):
+        row["train_samples"] = source.get("train_samples")
+        for name, record in (("eager", eager or {}), ("cinn", cinn or {})):
+            for key in (
+                "epoch_seconds",
+                "batches_yielded",
+                "completed_optimizer_steps",
+            ):
+                row[f"{name}_{key}"] = record.get(key)
     if source.get("inference_scope") == "sampling_only":
         row.update(
             inference_scope="sampling_only",
@@ -373,8 +439,40 @@ def compare_pair(
         )
         loss["passed"] = loss["passed"] and "loss" in eager.get("loss", {})
         valid = loss["passed"] and (metric["passed"] or not required)
-        eager_time = statistics.median(eager["warm_seconds"])
-        cinn_time = statistics.median(cinn["warm_seconds"])
+        if kind == "full_train_epoch":
+            if (eager["train_samples"], eager["optimizer_steps"]) != (
+                cinn["train_samples"],
+                cinn["optimizer_steps"],
+            ):
+                raise ValueError(
+                    "Incomparable training sample or optimizer step counts"
+                )
+            if eager["sample_order_hash"] != cinn["sample_order_hash"]:
+                raise ValueError("Incomparable full-epoch sample order")
+            trajectory = compare_batch_losses(
+                eager["batch_loss"], cinn["batch_loss"], atol, rtol
+            )
+            loss["passed"] = loss["passed"] and not any(
+                item["violations"] for item in trajectory.values()
+            )
+            valid = loss["passed"]
+            eager_time, cinn_time = eager["epoch_seconds"], cinn["epoch_seconds"]
+            row.update(
+                train_samples=eager["train_samples"],
+                samples_seen=eager["samples_seen"],
+                batches=eager["steps"],
+                optimizer_steps=eager["optimizer_steps"],
+                batch_loss_summary=trajectory,
+                eager_epoch_seconds=eager_time,
+                cinn_epoch_seconds=cinn_time,
+            )
+        else:
+            eager_time = statistics.median(eager["warm_seconds"])
+            cinn_time = statistics.median(cinn["warm_seconds"])
+            row.update(
+                eager_first_seconds=eager["first_seconds"],
+                cinn_first_seconds=cinn["first_seconds"],
+            )
 
         def finite_median(values):
             if values and all(
@@ -413,9 +511,12 @@ def compare_pair(
             ),
             eager_ms_per_step=eager_time * 1000 / eager["steps"],
             cinn_ms_per_step=cinn_time * 1000 / cinn["steps"],
-            eager_first_seconds=eager["first_seconds"],
-            cinn_first_seconds=cinn["first_seconds"],
         )
+        if kind == "full_train_epoch":
+            row["loss_max_abs_diff"] = max(
+                row["loss_max_abs_diff"],
+                *(item["max_abs_diff"] for item in trajectory.values()),
+            )
         if eager.get("metric_source") == "Sample.metrics":
             row.update(
                 metric_source="Sample.metrics",
@@ -633,6 +734,17 @@ def write_report(
         "scientific_metric_status",
         "sample_size",
         "sample_num_inference_steps",
+        "train_samples",
+        "samples_seen",
+        "batches",
+        "optimizer_steps",
+        "eager_epoch_seconds",
+        "cinn_epoch_seconds",
+        "batch_loss_summary",
+        "eager_batches_yielded",
+        "cinn_batches_yielded",
+        "eager_completed_optimizer_steps",
+        "cinn_completed_optimizer_steps",
         "metric_source",
         "sample_metric_class",
         "metric_scope",
@@ -670,7 +782,8 @@ def write_report(
         "",
         f"Tolerance: abs(CINN - eager) <= {atol} + {rtol} * abs(eager).",
         "",
-        "Speedup = eager / CINN median warm time for the declared scope. "
+        "Speedup = eager / CINN elapsed time for a single full training epoch "
+        "or the median warm time for fixed-batch workloads. "
         "Sampling-only parity does not assess loss or scientific metrics. "
         "Scientific sampling stages are timed separately from Trainer loss.",
         "",

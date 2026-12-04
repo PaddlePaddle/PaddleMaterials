@@ -30,6 +30,7 @@ from ppmat.models.common.runtime import register_runtime_backend
 from ppmat.models.common.runtime import runtime_boundary
 from ppmat.predictor import BasePredictor
 from ppmat.trainer.base_trainer import BaseTrainer
+from ppmat.trainer.trainer_state import TrainerState
 from ppmat.utils.execution import configure_execution_backend
 
 RUNTIME_BOUNDARY_NAMES = {
@@ -188,6 +189,40 @@ def test_split_runtime_boundaries_use_standard_private_names(model_name, method_
     # functools.wraps on @runtime_boundary exposes the eager implementation.
     assert callable(method)
     assert hasattr(method, "__wrapped__")
+
+
+def test_complete_training_epoch_streams_the_tail_and_verifies_indices(
+    tmp_path, monkeypatch
+):
+    scripts = Path(__file__).resolve().parents[1] / "benchmark" / "cinn"
+    monkeypatch.syspath_prepend(str(scripts))
+    from benchmark_config import train_full_epoch
+
+    samples = [
+        {"x": paddle.to_tensor([i / 10]), "y": paddle.to_tensor([i / 5])}
+        for i in range(7)
+    ]
+    loader = paddle.io.DataLoader(samples, batch_size=3, shuffle=False)
+    sampler = loader.batch_sampler
+    model = _HookedModel()
+    config = dict(_trainer_config(tmp_path), gradient_accumulation_steps=2)
+    trainer = BaseTrainer(
+        config,
+        model,
+        train_dataloader=loader,
+        optimizer=paddle.optimizer.Adam(parameters=model.parameters()),
+    )
+    trainer.state = TrainerState(epoch=1)
+    result = train_full_epoch(trainer, loader, 7, lambda: None, {})
+    assert (result["samples_seen"], result["steps"], result["optimizer_steps"]) == (
+        7,
+        3,
+        2,
+    )
+    assert len(result["batch_loss"]["loss"]) == 3
+    assert loader.batch_sampler is sampler
+    with pytest.raises(ValueError, match="Expected 8 train samples"):
+        train_full_epoch(trainer, loader, 8, lambda: None, {})
 
 
 def test_execution_backend_protocol_is_generic_for_trainer_and_predictor(tmp_path):

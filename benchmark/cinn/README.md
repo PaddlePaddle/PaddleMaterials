@@ -301,6 +301,29 @@ python benchmark/cinn/run_accuracy_matrix.py \
 这些检查验证固定输入上的数值一致性，不代表完整训练收敛或完整测试集精度。
 首次调用、后续编译和系统负载可能影响延迟，应结合全部样本评估结果。
 
+## 在完整原始训练集上运行一个 epoch
+
+在训练清单的每个 case 中，用 `overrides` 将 `Dataset` 指向对应的原始训练文件，
+用正整数 `train_samples` 指定按该配置筛选和划分后应有的训练样本数。
+`prepare_registry.py` 默认生成的固定样本清单适用于短批次对照。整轮命令为：
+
+```bash
+python benchmark/cinn/run_accuracy_matrix.py --full-train-epoch \
+  --manifest /data/full_train_cases.json --gpus 0,1 \
+  --mlip-train-capture sot --timeout 86400 --output-dir output/cinn_full_train_epoch
+```
+
+每个后端从相同注册权重、种子和新建优化器出发，流式调用生产
+`BaseTrainer.train_epoch` 一次。保留原配置的 batch 大小、梯度累积和学习率调度，
+设置 `drop_last=false` 以覆盖最后一个不满的 batch。报告校验训练集长度、batch 数、
+优化器更新数、每个训练索引恰好出现一次、索引的顺序和全部 batch 内容 SHA-256。
+
+`eager_epoch_seconds` 和 `cinn_epoch_seconds` 是各后端这一轮的同步墙钟秒数，
+包含数据加载、输入哈希、逐批 loss 采集、反向传播、参数更新和首次编译。
+数据集构建和 checkpoint 加载发生在计时前。每个 loss 分项的各个 batch 与 Trainer
+整轮聚合值都按同一绝对和相对容差比较。每个后端 JSON 的 `batch_loss` 保存完整轨迹，
+`comparison.csv` 给出整轮 loss、超限 batch 数、最大差所在的 batch（从 1 开始）和有效加速比。
+
 ## 输出与本地保存
 
 ```text

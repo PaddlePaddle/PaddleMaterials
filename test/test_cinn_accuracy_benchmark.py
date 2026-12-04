@@ -68,6 +68,40 @@ class AccuracyReportTests(unittest.TestCase):
     def setUp(self):
         self.report = load_script("accuracy_report")
 
+    def test_full_epoch_reports_cold_time_and_catches_diverging_batches(self):
+        eager, cinn = (record(backend, "train") for backend in ("eager", "cinn"))
+        for item, seconds in ((eager, 4.0), (cinn, 2.0)):
+            item.update(
+                full_train_epoch=True,
+                comparison_kind="full_train_epoch",
+                samples_seen=3,
+                train_samples=3,
+                sample_order_hash="a" * 64,
+                optimizer_steps=2,
+                warmup=0,
+                repeats=1,
+                epoch_seconds=seconds,
+                batch_loss={"loss": [0.2, 0.4]},
+                loss={"loss": [0.3]},
+            )
+            del item["warm_seconds"], item["first_seconds"]
+        row = self.report.compare_pair(eager, cinn, 1e-5, 1e-4)
+        self.assertEqual(
+            (row["status"], row["speedup"], row["samples_seen"]), ("passed", 2.0, 3)
+        )
+        cinn["batch_loss"]["loss"] = [0.25, 0.35]
+        row = self.report.compare_pair(eager, cinn, 1e-5, 1e-4)
+        self.assertEqual(row["status"], "accuracy_failed")
+        self.assertEqual(row["batch_loss_summary"]["loss"]["violations"], 2)
+        self.assertNotIn("speedup", row)
+        cinn["sample_order_hash"] = "b" * 64
+        self.assertEqual(
+            self.report.compare_pair(eager, cinn, 0, 0)["status"], "invalid"
+        )
+        cinn["samples_seen"] = 2
+        with self.assertRaisesRegex(ValueError, "Incomplete training sample coverage"):
+            self.report.validate_record(cinn)
+
     def test_mlip_sot_training_requires_evidence_of_a_jit_forward(self):
         cinn = record("cinn", "train")
         cinn.update(registered_model="chgnet_mptrj", capture_method="sot")
@@ -238,6 +272,23 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(plan[0]["case"], "megnet")
         self.assertEqual(plan[0]["mode"], "train")
         self.assertEqual(plan[0]["backends"], ["eager", "cinn"])
+
+    def test_full_epoch_rejects_fixed_subset_and_batch_limit(self):
+        command = [
+            sys.executable,
+            str(SCRIPTS / "run_accuracy_matrix.py"),
+            "--manifest",
+            str(SCRIPTS / "cases.json"),
+            "--full-train-epoch",
+            "--dry-run",
+        ]
+        for args, error in (([], "train_samples"), (["--steps", "1"], "fixed-batch")):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    command + args, capture_output=True, text=True, check=False
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(error, result.stderr)
 
     def test_resume_rejects_old_settings_and_incomplete_results(self):
         with tempfile.TemporaryDirectory() as directory:

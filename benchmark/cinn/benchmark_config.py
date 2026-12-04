@@ -915,6 +915,113 @@ def build_sampling_only(config, directory, request, output, provenance):
     return result
 
 
+def train_full_epoch(
+    trainer, loader, expected_samples, synchronize, provenance, model_config=None
+):
+    """Stream one production training epoch, keeping only scalar loss history."""
+    sampler = loader.batch_sampler
+    if len(loader.dataset) != expected_samples:
+        raise BenchmarkUnconfigured(
+            f"Expected {expected_samples} train samples, loaded {len(loader.dataset)}"
+        )
+    if type(sampler).__name__ not in {"BatchSampler", "DistributedBatchSampler"}:
+        raise ValueError("Full epochs require a standard single-device batch sampler")
+    expected_batches = math.ceil(expected_samples / sampler.batch_size)
+    if (
+        getattr(sampler, "nranks", 1) != 1
+        or sampler.drop_last
+        or len(loader) != expected_batches
+    ):
+        raise ValueError("Full-epoch sampler must include every training sample")
+    digest = hashlib.sha256()
+    losses = {}
+    batches = 0
+
+    seen = bytearray(expected_samples)
+    index_digest = hashlib.sha256()
+
+    class CheckedSampler:
+        batch_size = sampler.batch_size
+
+        def __len__(self):
+            return len(sampler)
+
+        def __iter__(self):
+            for indices in sampler:
+                for index in indices:
+                    if not 0 <= index < expected_samples or seen[index]:
+                        raise ValueError(f"Invalid or repeated training index: {index}")
+                    seen[index] = 1
+                index_digest.update(
+                    bytes.fromhex(fingerprint([int(i) for i in indices]))
+                )
+                yield indices
+
+    class EpochLoader:
+        dataset = loader.dataset
+        batch_sampler = sampler
+
+        def __len__(self):
+            return len(loader)
+
+        def __iter__(self):
+            nonlocal batches
+            for batch in loader:
+                if model_config is not None:
+                    validate_labelled_batches(model_config, [batch])
+                digest.update(bytes.fromhex(fingerprint(batch)))
+                batches += 1
+                yield batch
+
+    def record_loss(layer, inputs, result):
+        values = result["loss_dict"]
+        if "loss" not in values or (losses and values.keys() != losses.keys()):
+            raise ValueError("Missing or inconsistent full-epoch loss fields")
+        for key, value in values.items():
+            scalar = float(value.detach())
+            if not math.isfinite(scalar):
+                raise ValueError(f"Nonfinite {key} at training batch {batches}")
+            losses.setdefault(key, []).append(scalar)
+
+    handle = trainer.model.register_forward_post_hook(record_loss)
+    loader.batch_sampler = CheckedSampler()
+    try:
+        synchronize()
+        start = time.perf_counter()
+        _, meters, _ = trainer.train_epoch(EpochLoader())
+        synchronize()
+        elapsed = time.perf_counter() - start
+    finally:
+        handle.remove()
+        loader.batch_sampler = sampler
+        provenance.update(
+            batches_yielded=batches, completed_optimizer_steps=trainer.state.global_step
+        )
+    updates = math.ceil(expected_batches / trainer.gradient_accumulation_steps)
+    samples_seen = sum(seen)
+    if (
+        samples_seen != expected_samples
+        or batches != expected_batches
+        or len(losses.get("loss", ())) != batches
+        or trainer.state.global_step != updates
+    ):
+        raise ValueError("Incomplete training epoch or optimizer update count")
+    return {
+        "epoch_seconds": elapsed,
+        "batch_hash": digest.hexdigest(),
+        "steps": batches,
+        "train_samples": expected_samples,
+        "samples_seen": samples_seen,
+        "sample_order_hash": index_digest.hexdigest(),
+        "epoch_timing_scope": "cold_epoch_with_input_hashing_and_loss_collection",
+        "optimizer_steps": updates,
+        "scope": "full_train_epoch",
+        "comparison_kind": "full_train_epoch",
+        "batch_loss": losses,
+        "loss": {key: [float(meter.avg)] for key, meter in meters.items()},
+    }
+
+
 def build_workflow(request, output, provenance=None):
     import paddle
 
@@ -934,6 +1041,17 @@ def build_workflow(request, output, provenance=None):
     stage_progress(output, provenance, "configuration")
     config, package_directory = load_benchmark_config(request, provenance)
     isolate_registered_dataset_caches(config, request, output)
+    full_epoch = request.get("full_train_epoch", False)
+    if full_epoch:
+        if request["mode"] != "train":
+            raise ValueError("A complete training epoch requires train mode")
+        dataset_cfg = config["Dataset"]
+        sampler_cfg = (
+            dataset_cfg["train_sampler"]
+            if dataset_cfg.get("split_dataset_ratio")
+            else dataset_cfg["train"]["sampler"]
+        )
+        sampler_cfg["__init_params__"]["drop_last"] = False
     normalized_config = copy.deepcopy(config)
     if normalized_config.get("Execution"):
         normalized_config["Execution"].pop("backend", None)
@@ -1012,20 +1130,25 @@ def build_workflow(request, output, provenance=None):
         if config.get("CLIP")
         else None
     )
-    batches = []
-    try:
-        for batch in loader:
-            batches.append(batch)
-            if len(batches) == request["steps"]:
-                break
-    except FileNotFoundError as error:
-        raise BenchmarkUnconfigured(f"Labelled dataset unavailable: {error}") from error
-    if not batches:
-        raise ValueError("Selected dataloader produced no batches")
-    if package_directory is not None:
-        validate_labelled_batches(config["Model"], batches)
-    batch_hash = fingerprint(batches)
-    cached_loader = CachedLoader(batches, loader)
+    if full_epoch:
+        workflow_loader = loader
+    else:
+        batches = []
+        try:
+            for batch in loader:
+                batches.append(batch)
+                if len(batches) == request["steps"]:
+                    break
+        except FileNotFoundError as error:
+            raise BenchmarkUnconfigured(
+                f"Labelled dataset unavailable: {error}"
+            ) from error
+        if not batches:
+            raise ValueError("Selected dataloader produced no batches")
+        if package_directory is not None:
+            validate_labelled_batches(config["Model"], batches)
+        batch_hash = fingerprint(batches)
+        workflow_loader = CachedLoader(batches, loader)
     # Data construction must not change the model initialization or dropout RNG.
     set_random_seed(request["seed"])
     stage_progress(output, provenance, "model_loading")
@@ -1085,8 +1208,8 @@ def build_workflow(request, output, provenance=None):
     trainer = BaseTrainer(
         trainer_cfg,
         model,
-        train_dataloader=cached_loader if train_mode else None,
-        val_dataloader=cached_loader if not train_mode else None,
+        train_dataloader=workflow_loader if train_mode else None,
+        val_dataloader=workflow_loader if not train_mode else None,
         optimizer=optimizer,
         lr_scheduler=scheduler,
         compute_metric_func_dict=metrics if uses_metric_functions else None,
@@ -1103,8 +1226,11 @@ def build_workflow(request, output, provenance=None):
         trainer.attach_metrics(
             config["Metric"], model=model, dataset_infos=dataset_infos, clip=clip
         )
-    initial_state = {key: value.clone() for key, value in model.state_dict().items()}
-    state_hash = fingerprint(initial_state)
+    state_hash = fingerprint(model.state_dict())
+    if not full_epoch:
+        initial_state = {
+            key: value.clone() for key, value in model.state_dict().items()
+        }
     sample_metric = None
     if sample_metrics:
         stage_progress(output, provenance, "sampling_data_and_reference")
@@ -1139,9 +1265,9 @@ def build_workflow(request, output, provenance=None):
         handle = model.register_forward_post_hook(capture_loss)
         try:
             if train_mode:
-                _, loss, metric = trainer.train_epoch(cached_loader)
+                _, loss, metric = trainer.train_epoch(workflow_loader)
             else:
-                _, loss, metric = trainer.eval_epoch(cached_loader)
+                _, loss, metric = trainer.eval_epoch(workflow_loader)
         finally:
             handle.remove()
         loss_values = {key: meter.avg for key, meter in loss.items()}
@@ -1160,16 +1286,34 @@ def build_workflow(request, output, provenance=None):
         and requires_full_graph(request.get("registered_model") or "")
     )
     with verify_mlip_sot_training(provenance, verify_sot):
-        result = measure_passes(
-            run,
-            paddle.device.synchronize,
-            reset,
-            warmup=request["warmup"],
-            repeats=request["repeats"],
-            require_metric=not train_mode,
-            sample_metric=sample_metric,
-            stage_callback=lambda stage: stage_progress(output, provenance, stage),
-        )
+        if full_epoch:
+            stage_progress(output, provenance, "full_train_epoch")
+            set_random_seed(request["seed"])
+            result = train_full_epoch(
+                trainer,
+                loader,
+                request["train_samples"],
+                paddle.device.synchronize,
+                provenance,
+                model_cfg,
+            )
+        else:
+            result = measure_passes(
+                run,
+                paddle.device.synchronize,
+                reset,
+                warmup=request["warmup"],
+                repeats=request["repeats"],
+                require_metric=not train_mode,
+                sample_metric=sample_metric,
+                stage_callback=lambda stage: stage_progress(output, provenance, stage),
+            )
+            result.update(
+                batch_hash=batch_hash,
+                steps=len(batches),
+                scope="cached_batch_trainer_loop",
+                warm_median_seconds=statistics.median(result["warm_seconds"]),
+            )
         keys = [
             ":".join(map(str, key))
             for key in sorted(getattr(model, "_runtime_cache", {}))
@@ -1184,19 +1328,15 @@ def build_workflow(request, output, provenance=None):
     result.update(
         **provenance,
         initial_state_hash=state_hash,
-        batch_hash=batch_hash,
-        steps=len(batches),
         device=paddle.get_device(),
         cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
         paddle_version=paddle.__version__,
         gpu_name=paddle.device.cuda.get_device_name(),
-        scope="cached_batch_trainer_loop",
         metric_scope="structure_sampling_and_scientific_evaluation"
         if sample_metrics
         else "trainer_metric",
         loss_timing_excludes_sample_metric=sample_metrics,
         eval_split=split,
-        warm_median_seconds=statistics.median(result["warm_seconds"]),
     )
     return result
 
@@ -1259,7 +1399,12 @@ def main():
         )
     result.update(provenance)
     args.output.write_text(json.dumps(result, indent=2), encoding="utf-8")
-    print(json.dumps(result, indent=2))
+    print(
+        json.dumps(
+            {key: value for key, value in result.items() if key != "batch_loss"},
+            indent=2,
+        )
+    )
     raise SystemExit(0 if result["status"] == "passed" else 1)
 
 
