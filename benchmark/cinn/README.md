@@ -333,6 +333,9 @@ MatterSim 1M 和 5M 的公开训练配置各使用 10 帧高精度水数据进�
 数据集构建和 checkpoint 加载发生在计时前。每个 loss 分项的各个 batch 与 Trainer
 整轮聚合值都按同一绝对和相对容差比较。梯度累积大于 1 时，Trainer 的聚合仅在更新
 优化器的 microbatch 上累积；逐批轨迹包含每个 microbatch。每个后端 JSON 的 `batch_loss` 保存完整轨迹，
+CHGNet 和 MatterSim M3GNet 的某一属性在整批没有标签时，生产模型省略该分项。worker 检查
+原始标签，把该次分项记为 `null`。`batch_loss_summary` 按原始批号给出有效对比数、
+双方缺测数和单方缺测数；单方缺测判为精度失败。总 loss 每批都必须有有限数值。
 `comparison.csv` 给出整轮 loss、超限 batch 数、最大差所在的 batch（从 1 开始）和有效加速比。
 
 ## 输出与本地保存

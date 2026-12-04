@@ -109,16 +109,34 @@ def validate_record(record: dict) -> None:
             raise ValueError("Incomplete training sample coverage")
         history = record.get("batch_loss", {})
         aggregate = record.get("loss", {})
-        if aggregate.keys() != history.keys() or any(
+        optional = set(record.get("label_masked_loss_keys", ()))
+        if "loss" in optional or not {"loss", *optional} <= history.keys():
+            raise ValueError("Missing required full-epoch batch loss fields")
+        for key, values in history.items():
+            if len(values) != record["steps"] or any(
+                (key not in optional if value is None else not math.isfinite(value))
+                for value in values
+            ):
+                raise ValueError("Incomplete or nonfinite full-epoch batch losses")
+        # BaseTrainer updates its epoch loss meters on optimizer-update batches.
+        # A property may have labels exclusively on other accumulation batches.
+        accumulation = record.get("gradient_accumulation_steps", 1)
+        if type(accumulation) is not int or accumulation < 1:
+            raise ValueError("Invalid gradient accumulation count")
+        expected = {
+            key
+            for key, values in history.items()
+            if key not in optional
+            or any(
+                value is not None and (i % accumulation == 0 or i == record["steps"])
+                for i, value in enumerate(values, 1)
+            )
+        }
+        if aggregate.keys() != expected or any(
             len(values) != 1 or not math.isfinite(values[0])
             for values in aggregate.values()
         ):
             raise ValueError("Incomplete or nonfinite Trainer epoch loss")
-        if "loss" not in history or any(
-            len(values) != record["steps"] or not all(math.isfinite(v) for v in values)
-            for values in history.values()
-        ):
-            raise ValueError("Incomplete or nonfinite full-epoch batch losses")
     else:
         times = record.get("warm_seconds", [])
         if len(times) != record["repeats"] or any(
@@ -259,16 +277,31 @@ def compare_batch_losses(left, right, atol, rtol):
         raise ValueError("Incomparable full-epoch batch loss fields")
     trajectory = {}
     for key in left:
-        violations = 0
-        max_diff = -1
+        violations = missing_both = missing_eager = missing_cinn = compared = 0
+        max_diff = worst_batch = None
         for index, (a, b) in enumerate(zip(left[key], right[key]), 1):
+            if a is None or b is None:
+                if a is b:
+                    missing_both += 1
+                elif a is None:
+                    missing_eager += 1
+                else:
+                    missing_cinn += 1
+                continue
+            compared += 1
             diff = abs(a - b)
             violations += diff > atol + rtol * abs(a)
-            if diff > max_diff:
+            if max_diff is None or diff > max_diff:
                 max_diff = diff
                 worst_batch = index
         trajectory[key] = dict(
-            max_abs_diff=max_diff, worst_batch=worst_batch, violations=violations
+            max_abs_diff=max_diff,
+            worst_batch=worst_batch,
+            violations=violations,
+            compared_batches=compared,
+            missing_both=missing_both,
+            missing_eager=missing_eager,
+            missing_cinn=missing_cinn,
         )
     return trajectory
 
@@ -464,7 +497,8 @@ def compare_pair(
                 eager["batch_loss"], cinn["batch_loss"], atol, rtol
             )
             loss["passed"] = loss["passed"] and not any(
-                item["violations"] for item in trajectory.values()
+                item["violations"] or item["missing_eager"] or item["missing_cinn"]
+                for item in trajectory.values()
             )
             valid = loss["passed"]
             eager_time, cinn_time = eager["epoch_seconds"], cinn["epoch_seconds"]
@@ -528,7 +562,11 @@ def compare_pair(
         if kind == "full_train_epoch":
             row["loss_max_abs_diff"] = max(
                 row["loss_max_abs_diff"],
-                *(item["max_abs_diff"] for item in trajectory.values()),
+                *(
+                    item["max_abs_diff"]
+                    for item in trajectory.values()
+                    if item["max_abs_diff"] is not None
+                ),
             )
         if eager.get("metric_source") == "Sample.metrics":
             row.update(

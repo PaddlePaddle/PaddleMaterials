@@ -225,6 +225,57 @@ def test_complete_training_epoch_streams_the_tail_and_verifies_indices(
         train_full_epoch(trainer, loader, 8, lambda: None, {})
 
 
+def test_full_epoch_accepts_only_verified_unlabelled_mlip_losses(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[1] / "benchmark" / "cinn")
+    )
+    from benchmark_config import train_full_epoch
+
+    class MaskedModel(_HookedModel):
+        def forward(self, batch):
+            result = super().forward(batch)
+            if not self.omit_labelled and not bool(batch["magmom"].isnan().all()):
+                result["loss_dict"]["magmom"] = result["loss_dict"]["loss"]
+            return result
+
+    labels = [float("nan"), 0.25, float("nan")]
+    dataset = [
+        {
+            "x": paddle.to_tensor([1.0]),
+            "y": paddle.to_tensor([2.0]),
+            "magmom": paddle.to_tensor([label]),
+        }
+        for label in labels
+    ]
+    loader = paddle.io.DataLoader(dataset, batch_size=1, shuffle=False)
+    model = MaskedModel()
+    trainer = BaseTrainer(
+        _trainer_config(tmp_path),
+        model,
+        train_dataloader=loader,
+        optimizer=paddle.optimizer.Adam(parameters=model.parameters()),
+    )
+    config = {
+        "__class_name__": "CHGNet",
+        "__init_params__": {"property_names": ["magmom"]},
+    }
+    trainer.state = TrainerState(epoch=1)
+    model.omit_labelled = False
+    result = train_full_epoch(trainer, loader, 3, lambda: None, {}, config)
+    history = result["batch_loss"]["magmom"]
+    assert (
+        history[0] is None
+        and history[1] == result["loss"]["magmom"][0]
+        and history[2] is None
+    )
+    trainer.state = TrainerState(epoch=1)
+    model.omit_labelled = True
+    with pytest.raises(
+        ValueError, match="Missing magmom loss for labelled training batch 2"
+    ):
+        train_full_epoch(trainer, loader, 3, lambda: None, {}, config)
+
+
 def test_execution_backend_protocol_is_generic_for_trainer_and_predictor(tmp_path):
     model = _HookedModel()
     optimizer = paddle.optimizer.Adam(learning_rate=1e-3, parameters=model.parameters())

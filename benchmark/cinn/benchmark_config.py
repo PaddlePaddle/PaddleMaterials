@@ -945,6 +945,16 @@ def train_full_epoch(
     losses = {}
     batches = 0
 
+    model_config = model_config or {}
+    model_class = model_config.get("__class_name__", "").rsplit(".", 1)[-1]
+    optional = (
+        set(required_label_names(model_config))
+        if model_class in {"CHGNet", "M3GNet"}
+        else set()
+    )
+    if optional:
+        provenance["label_masked_loss_keys"] = sorted(optional)
+
     seen = bytearray(expected_samples)
     index_digest = hashlib.sha256()
 
@@ -983,8 +993,19 @@ def train_full_epoch(
 
     def record_loss(layer, inputs, result):
         values = result["loss_dict"]
-        if "loss" not in values or (losses and values.keys() != losses.keys()):
+        if "loss" not in values or (
+            losses and values.keys() - optional != losses.keys() - optional
+        ):
             raise ValueError("Missing or inconsistent full-epoch loss fields")
+        # Only CHGNet/M3GNet omit a configured property whose entire label
+        # tensor is NaN (or empty). Preserve its position in the trajectory.
+        for key in optional - values.keys():
+            label = inputs[0][key]
+            if label.numel() and not bool(label.isnan().all()):
+                raise ValueError(
+                    f"Missing {key} loss for labelled training batch {batches}"
+                )
+            losses.setdefault(key, []).append(None)
         for key, value in values.items():
             scalar = float(value.detach())
             if not math.isfinite(scalar):

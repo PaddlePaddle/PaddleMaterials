@@ -109,6 +109,51 @@ class AccuracyReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete training sample coverage"):
             self.report.validate_record(cinn)
 
+    def test_optional_label_masks_and_optimizer_batch_aggregates(self):
+        eager, cinn = (record(backend, "train") for backend in ("eager", "cinn"))
+        for item in (eager, cinn):
+            item.update(
+                full_train_epoch=True,
+                comparison_kind="full_train_epoch",
+                steps=5,
+                repeats=1,
+                warmup=0,
+                train_samples=5,
+                samples_seen=5,
+                optimizer_steps=3,
+                gradient_accumulation_steps=2,
+                sample_order_hash="a" * 64,
+                epoch_seconds=1.0,
+                label_masked_loss_keys=["magmom", "stress"],
+                loss={"loss": [1.0]},
+                batch_loss={
+                    "loss": [1.0] * 5,
+                    "magmom": [None, None, 2.0, None, None],
+                    "stress": [None] * 5,
+                },
+            )
+        row = self.report.compare_pair(eager, cinn, 0, 0)
+        self.assertEqual(row["status"], "passed")
+        magmom = row["batch_loss_summary"]["magmom"]
+        self.assertEqual(
+            (magmom["compared_batches"], magmom["missing_both"], magmom["worst_batch"]),
+            (1, 4, 3),
+        )
+        self.assertIsNone(row["batch_loss_summary"]["stress"]["max_abs_diff"])
+        cinn["batch_loss"]["magmom"] = [None, 2.0, None, None, None]
+        cinn["loss"]["magmom"] = [2.0]
+        row = self.report.compare_pair(eager, cinn, 0, 0)
+        self.assertEqual(row["status"], "accuracy_failed")
+        stats = row["batch_loss_summary"]["magmom"]
+        self.assertEqual(
+            (stats["compared_batches"], stats["missing_eager"], stats["missing_cinn"]),
+            (0, 1, 1),
+        )
+        self.assertNotIn("speedup", row)
+        eager["batch_loss"]["loss"][0] = None
+        with self.assertRaisesRegex(ValueError, "Incomplete or nonfinite"):
+            self.report.validate_record(eager)
+
     def test_mlip_sot_training_requires_evidence_of_a_jit_forward(self):
         cinn = record("cinn", "train")
         cinn.update(registered_model="chgnet_mptrj", capture_method="sot")
