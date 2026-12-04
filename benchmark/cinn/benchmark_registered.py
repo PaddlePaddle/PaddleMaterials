@@ -81,7 +81,9 @@ def build_graph(predictor, input_format: str, input_path: Path):
 FULL_GRAPH_PREFIXES = cinn_common.FULL_GRAPH_PREFIXES
 
 
-def build_workflow(model_name: str, backend: str):
+def build_workflow(
+    model_name: str, backend: str, diffnmr_train_csv: Path | None = None
+):
     overrides = cinn_common.execution_overrides(model_name, backend)
     if model_name.startswith(("spherenet_qm9_", "dimenetpp_qm9_")):
         predictor = PropertyPredictor(
@@ -132,6 +134,9 @@ def build_workflow(model_name: str, backend: str):
         return predictor, lambda: predictor.from_image(image), "model_predict"
 
     if model_name == "diffnmr_msdnmr_nless15":
+        if diffnmr_train_csv is not None:
+            train_path = diffnmr_train_csv.resolve(strict=True)
+            overrides.append(f"Dataset.train.dataset.__init_params__.path={train_path}")
         sampler = MolecularSampler(
             model_name=model_name,
             weights_name=cinn_common.default_weights_name(model_name),
@@ -220,6 +225,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", required=True)
     parser.add_argument("--repeats", type=int, default=10)
     parser.add_argument("--cache-root", type=Path)
+    parser.add_argument("--diffnmr-train-csv", type=Path)
     args = parser.parse_args()
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -254,7 +260,9 @@ def main() -> None:
             )
         np.random.seed(2026)
         paddle.seed(2026)
-        workflow, call, scope = build_workflow(args.model_name, args.backend)
+        workflow, call, scope = build_workflow(
+            args.model_name, args.backend, args.diffnmr_train_csv
+        )
 
         def seeded_call():
             np.random.seed(2026)

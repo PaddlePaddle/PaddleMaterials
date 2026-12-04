@@ -77,6 +77,7 @@ def run_one(
     repeats: int,
     resume: bool = False,
     cache_root: str | None = None,
+    diffnmr_train_csv: Path | None = None,
 ) -> dict:
     """Run one registered weight and return its launcher result."""
 
@@ -117,6 +118,8 @@ def run_one(
     ]
     if cache_root is not None:
         command.extend(["--cache-root", cache_root])
+    if model_name == "diffnmr_msdnmr_nless15" and diffnmr_train_csv is not None:
+        command.extend(["--diffnmr-train-csv", str(diffnmr_train_csv)])
     timeout = model_timeout(model_name)
 
     env = os.environ.copy()
@@ -168,6 +171,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output_dir", default="output/cinn_benchmark")
     parser.add_argument("--gpus", default="0")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument(
+        "--diffnmr-train-csv",
+        type=Path,
+        help="Full MSD-NMR training split for sampler statistics",
+    )
     parser.add_argument("--cache-root", help="Private per-case package extraction root")
     parser.add_argument(
         "--models",
@@ -203,6 +211,7 @@ def run_backend(
     repeats: int,
     resume: bool,
     cache_root: str | None = None,
+    diffnmr_train_csv: Path | None = None,
 ) -> dict:
     """Run one backend over *models* and write its launcher summary."""
 
@@ -222,6 +231,7 @@ def run_backend(
                 repeats,
                 resume,
                 cache_root,
+                diffnmr_train_csv,
             ): model
             for model in models
         }
@@ -288,6 +298,9 @@ def main() -> None:
             args.repeats,
             args.resume,
             args.cache_root,
+            args.diffnmr_train_csv.resolve(strict=True)
+            if args.diffnmr_train_csv
+            else None,
         )
         for backend in backends
     ]
