@@ -447,7 +447,11 @@ class MACE(nn.Layer):
         if stress is not None:
             stress = stress * EV_A3_TO_GPA
 
-        energy_per_atom = total_energy / paddle.clip(num_atoms, min=1.0)
+        # Keep the per-graph shape [num_graphs, 1] used by the dataset labels and
+        # by the other interatomic potentials, so metrics can compare directly.
+        energy_per_atom = (
+            total_energy / paddle.clip(num_atoms, min=1.0)
+        ).reshape([num_graphs, 1])
 
         pred_dict = {}
         if "energy_per_atom" in self.property_names:
