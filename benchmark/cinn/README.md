@@ -317,7 +317,8 @@ python benchmark/cinn/run_accuracy_matrix.py --full-train-epoch \
 用 `--models <注册名...>` 可以按权重准备和执行；用 `--output <路径>` 可以指定清单位置。
 若已缓存对应的完整源归档，在准备命令中加入 `--archive-dir /path/to/archives --offline`。
 数据准备器核验归档 SHA-256，将未准备权重和原因记在 `unprepared` 中；全部选定权重准备齐全后启动该清单。清单中的 `train_samples` 是该权重训练划分应有的样本数。
-MP2024 和 JARVIS 按生产图构造和过滤后的 Dataset 长度计数。SphereNet 的 8 个 MD17
+MP2024 和 JARVIS 按生产图构造和过滤后的 Dataset 长度计数。JARVIS 的训练划分使用
+生产 `Trainer.seed`，worker 另存实际划分索引的 SHA-256。SphereNet 的 8 个 MD17
 权重各使用对应分子的 1,000 个训练帧，按仓库规定的 RandomState(42) 初始化划分。
 MatterSim 1M 和 5M 的公开训练配置各使用 10 帧高精度水数据进行微调，其原始预训练集
 不在这两项工作流的覆盖范围内。

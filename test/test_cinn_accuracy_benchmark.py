@@ -89,6 +89,13 @@ class AccuracyReportTests(unittest.TestCase):
         self.assertEqual(
             (row["status"], row["speedup"], row["samples_seen"]), ("passed", 2.0, 3)
         )
+        eager["train_split_indices_hash"] = "c" * 64
+        cinn["train_split_indices_hash"] = "d" * 64
+        invalid = self.report.compare_pair(eager, cinn, 0, 0)
+        self.assertIn(
+            "Incomparable full-epoch train_split_indices_hash", invalid["error"]
+        )
+        cinn["train_split_indices_hash"] = eager["train_split_indices_hash"]
         cinn["batch_loss"]["loss"] = [0.25, 0.35]
         row = self.report.compare_pair(eager, cinn, 1e-5, 1e-4)
         self.assertEqual(row["status"], "accuracy_failed")

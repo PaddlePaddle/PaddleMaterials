@@ -1100,6 +1100,12 @@ def build_workflow(request, output, provenance=None):
     dataset_cfg = config["Dataset"]
     split = "train" if train_mode else request["eval_split"]
     is_diffnmr = config["Model"]["__class_name__"] == "DiffNMR"
+    dynamic_split = full_epoch and dataset_cfg.get("split_dataset_ratio") is not None
+    if dynamic_split:
+        # Match the production entry point's split even when the benchmark RNG
+        # seed for model initialization and the optimizer trajectory is different.
+        provenance["dataset_split_seed"] = trainer_cfg.get("seed", 42)
+        set_random_seed(provenance["dataset_split_seed"])
     loaders = build_benchmark_loaders(
         dataset_cfg,
         split,
@@ -1112,6 +1118,8 @@ def build_workflow(request, output, provenance=None):
     loader = loaders.get(split)
     if loader is None or len(loader) == 0:
         raise BenchmarkUnconfigured(f"No batches in Dataset.{split}")
+    if dynamic_split:
+        provenance["train_split_indices_hash"] = fingerprint(loader.dataset.indices)
     if is_diffnmr and loaders.get("train") is None:
         raise BenchmarkUnconfigured("DiffNMR requires Dataset.train statistics")
     transform = dataset_cfg.get("transform")

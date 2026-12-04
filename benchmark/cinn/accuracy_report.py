@@ -450,7 +450,12 @@ def compare_pair(
                 raise ValueError(
                     "Incomparable training sample or optimizer step counts"
                 )
-            for key in ("batch_size", "gradient_accumulation_steps"):
+            for key in (
+                "batch_size",
+                "gradient_accumulation_steps",
+                "dataset_split_seed",
+                "train_split_indices_hash",
+            ):
                 if eager.get(key) != cinn.get(key):
                     raise ValueError(f"Incomparable full-epoch {key}")
             if eager["sample_order_hash"] != cinn["sample_order_hash"]:
