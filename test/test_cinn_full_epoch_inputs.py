@@ -14,6 +14,7 @@
 
 """Coverage and original-data regressions for full training epochs."""
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -29,6 +30,96 @@ from benchmark.cinn import prepare_epoch
 
 
 class EpochInputsTests(unittest.TestCase):
+    @unittest.skipUnless(
+        importlib.util.find_spec("ijson") and importlib.util.find_spec("paddle"),
+        "requires benchmark stream and Paddle dependencies",
+    )
+    def test_mptrj_native_parity_reuse_resume_and_corrupt_cache(self):
+        from unittest.mock import patch
+
+        from pymatgen.core import Lattice
+        from pymatgen.core import Structure
+
+        from benchmark.cinn import mptrj_cache as cache
+        from benchmark.cinn.benchmark_config import fingerprint
+        from ppmat.datasets.mptrj_dataset import MPTrjDataset
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            source = work / "train.json"
+            rows = {"mp-1": {}, "mp-2": {}}
+            for i in range(3):
+                structure = Structure(
+                    Lattice.cubic(4 + i / 10),
+                    ["Si", "Si"],
+                    [[0, 0, 0], [0.25, 0.25, 0.25]],
+                )
+                rows["mp-1" if i < 2 else "mp-2"][str(i)] = {
+                    "structure": structure.as_dict(),
+                    "energy_per_atom": -1 - i,
+                }
+            source.write_text(json.dumps(rows))
+            params = dict(
+                path=str(source),
+                cache_path=str(work / "native"),
+                build_structure_cfg={"format": "dict", "num_cpus": 1},
+                build_graph_cfg={
+                    "__class_name__": "CHGNetGraphConverter",
+                    "__init_params__": {"num_cpus": 1},
+                },
+                property_names=["energy_per_atom"],
+                filter_unvalid=False,
+            )
+            original = MPTrjDataset(**params)
+            params["cache_path"] = str(work / "streamed")
+            source_sha = cache.file_hash(source)
+
+            def prepare(**kwargs):
+                return cache.prepare_cache(
+                    params, 3, source_sha, workers=1, block_size=1, **kwargs
+                )
+
+            actual_writer = cache.write_json
+
+            def interrupt_receipt(path, data):
+                if path.name == "000001.json":
+                    raise RuntimeError("interrupted")
+                actual_writer(path, data)
+
+            with patch.object(
+                cache, "write_json", interrupt_receipt
+            ), self.assertRaisesRegex(RuntimeError, "interrupted"):
+                prepare()
+            self.assertFalse((work / "streamed").exists())
+            first = work / "streamed.building" / "graphs" / "mp-1_0.pkl"
+            first_time = first.stat().st_mtime_ns
+            prepare()
+            self.assertEqual(
+                (work / "streamed" / "graphs" / first.name).stat().st_mtime_ns,
+                first_time,
+            )
+            streamed = MPTrjDataset(**params)
+            self.assertEqual(original.keys, streamed.keys)
+            for i in range(3):
+                self.assertEqual(
+                    fingerprint(original[i]["graph"]), fingerprint(streamed[i]["graph"])
+                )
+                self.assertEqual(
+                    original[i]["energy_per_atom"], streamed[i]["energy_per_atom"]
+                )
+            params["cache_path"] = str(work / "reused")
+            prepare(reuse=work / "native")
+            reused = MPTrjDataset(**params)
+            for i in range(3):
+                self.assertEqual(
+                    fingerprint(original[i]["graph"]), fingerprint(reused[i]["graph"])
+                )
+            graph = work / "reused" / "graphs" / first.name
+            blob = graph.read_bytes()
+            graph.write_bytes(blob[:-1] + bytes([blob[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "Incomplete MPtrj cache block"):
+                prepare(reuse=work / "native")
+
     def test_checked_in_workflows_have_complete_training_sources(self):
         specs = prepare_epoch.source_specs()
         registered = prepare_epoch.enumerate_registered_cases()

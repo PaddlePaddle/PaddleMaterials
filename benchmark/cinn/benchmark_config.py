@@ -1121,6 +1121,23 @@ def build_workflow(request, output, provenance=None):
     dataset_cfg = config["Dataset"]
     split = "train" if train_mode else request["eval_split"]
     is_diffnmr = config["Model"]["__class_name__"] == "DiffNMR"
+    if full_epoch and request.get("mptrj_cache_sha256"):
+        params = dataset_cfg["train"]["dataset"]["__init_params__"]
+        receipt_file = Path(params["cache_path"]) / "complete.json"
+        if not receipt_file.is_file():
+            raise BenchmarkUnconfigured(
+                f"Incomplete MPtrj training cache: {receipt_file}"
+            )
+        receipt = json.loads(receipt_file.read_text())
+        if (
+            receipt.get("source_sha256") != request["mptrj_cache_sha256"]
+            or receipt.get("frames") != request["train_samples"]
+            or receipt.get("structure") != params["build_structure_cfg"]
+            or receipt.get("graph") != params["build_graph_cfg"]
+        ):
+            raise BenchmarkUnconfigured(
+                "MPtrj training cache does not match the manifest"
+            )
     dynamic_split = full_epoch and dataset_cfg.get("split_dataset_ratio") is not None
     if dynamic_split:
         # Match the production entry point's split even when the benchmark RNG

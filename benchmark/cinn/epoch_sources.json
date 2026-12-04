@@ -63,7 +63,8 @@
   },
   "mptrj": {
     "member": "MPtrj_2022.9_full/train.json",
-    "train_samples": 1263476
+    "train_samples": 1263476,
+    "train_sha256": "ddf68728f8da9ad20e4639c0ead31dca28a92fb6f847950d754fb862aa1f7c02"
   },
   "msd_nmr": {
     "member": "msd_nmr/msd_nmr_nless15/train.csv",

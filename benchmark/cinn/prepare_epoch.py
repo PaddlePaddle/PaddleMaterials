@@ -147,7 +147,16 @@ def input_path(key, spec, params, root):
     return root / Path(spec["member"]).name
 
 
-def prepared_case(case, work, archives, specs, offline):
+def prepared_case(
+    case,
+    work,
+    archives,
+    specs,
+    offline,
+    *,
+    mptrj_workers=None,
+    reuse_mptrj_structures=None,
+):
     # The package supplies model parameters. Paths and split definitions come
     # from this weight's checked-in training workflow.
     cfg = OmegaConf.to_container(OmegaConf.load(case["config"]), resolve=True)[
@@ -182,6 +191,21 @@ def prepared_case(case, work, archives, specs, offline):
         overrides=[f"{k}={json.dumps(v)}" for k, v in options.items()],
     )
     count = spec["train_samples"]
+    if key == "mptrj":
+        if __package__:
+            from .mptrj_cache import prepare_cache
+        else:
+            from mptrj_cache import prepare_cache
+        full, _ = load_benchmark_config(dict(case, mode="train"))
+        prepare_cache(
+            full["Dataset"]["train"]["dataset"]["__init_params__"],
+            count,
+            spec["train_sha256"],
+            workers=mptrj_workers,
+            reuse=reuse_mptrj_structures,
+        )
+        case["mptrj_cache_sha256"] = spec["train_sha256"]
+
     if isinstance(count, dict):
         targets = params.get("property_names") or []
         signature = targets if isinstance(targets, str) else "+".join(targets)
@@ -222,6 +246,16 @@ def main():
     parser.add_argument(
         "--output", type=Path, help="Defaults to WORK_DIR/full_epoch_cases.json"
     )
+    parser.add_argument(
+        "--mptrj-workers",
+        type=int,
+        help="CPU processes for the CHGNet training cache (default: up to 8)",
+    )
+    parser.add_argument(
+        "--reuse-mptrj-structures",
+        type=Path,
+        help="Reuse native structures/ and build_structure_cfg.pkl from this cache",
+    )
     args = parser.parse_args()
     work = args.work_dir.expanduser().resolve()
     archives = (args.archive_dir or work / "archives").expanduser().resolve()
@@ -243,7 +277,15 @@ def main():
     for case in cases:
         try:
             manifest["cases"].append(
-                prepared_case(case, work, archives, specs, args.offline)
+                prepared_case(
+                    case,
+                    work,
+                    archives,
+                    specs,
+                    args.offline,
+                    mptrj_workers=args.mptrj_workers,
+                    reuse_mptrj_structures=args.reuse_mptrj_structures,
+                )
             )
         except Exception as error:
             manifest["unprepared"][case["name"]] = f"{type(error).__name__}: {error}"

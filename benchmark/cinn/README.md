@@ -307,6 +307,7 @@ python benchmark/cinn/run_accuracy_matrix.py \
 默认覆盖 76 个可训练权重；3 个 ML2DDB 权重仅参加推理。以下命令沿用前文的 Linux GPU 环境：
 
 ```bash
+python -m pip install ijson==3.3.0
 python benchmark/cinn/prepare_epoch.py --work-dir "$CINN_WORK/epoch"
 python benchmark/cinn/run_accuracy_matrix.py --full-train-epoch \
   --manifest "$CINN_WORK/epoch/full_epoch_cases.json" --gpus 0,1 \
@@ -322,6 +323,14 @@ MP2024 和 JARVIS 按生产图构造和过滤后的 Dataset 长度计数。JARVI
 权重各使用对应分子的 1,000 个训练帧，按仓库规定的 RandomState(42) 初始化划分。
 MatterSim 1M 和 5M 的公开训练配置各使用 10 帧高精度水数据进行微调，其原始预训练集
 不在这两项工作流的覆盖范围内。
+
+CHGNet 的 MPtrj 源训练 JSON 约 23 GB。准备器逐个材料读取原始帧，用持久 CPU 进程池调用生产
+`BuildStructure` 和 `CHGNetGraphConverter`，每 1,024 帧写入一个含结构及图文件 SHA-256 的完成记录。
+`--mptrj-workers N` 可调整进程数。若同一训练集已有可信的原生结构缓存，可指定
+`--reuse-mptrj-structures /path/to/native_cache`（目录中包含 `structures/` 和
+`build_structure_cfg.pkl`），准备器核对配置及分散抽取的原始结构，按原键读取其余结构。
+同一任务中断后重新运行原命令会校验并沿用已完成的块；新的训练清单在完整生产缓存发布后列出该权重。
+数据加载和训练继续使用 `MPTrjDataset`，需要为 1,263,476 个结构和相应图预留磁盘及 inode。
 
 每个后端从相同注册权重、种子和新建优化器出发，流式调用生产
 `BaseTrainer.train_epoch` 一次。保留原配置的 batch 大小、梯度累积和学习率调度，
