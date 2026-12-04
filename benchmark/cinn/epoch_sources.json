@@ -1,0 +1,81 @@
+{
+  "alex_mp20": {
+    "member": "alex_mp_20/train.csv",
+    "train_samples": {
+      "": 607683,
+      "chemical_system": 607683,
+      "chemical_system+energy_above_hull": 607683,
+      "dft_band_gap": 38950,
+      "dft_mag_density": 597339,
+      "dft_mag_density+hhi_score": 597339,
+      "ml_bulk_modulus": 607683,
+      "space_group": 607683
+    }
+  },
+  "high_level_water": {
+    "checksum": "76d859f5d8ddb80e5c11a2cba13328a6c8d6e2dd6797b412b9624bd3277eebad",
+    "filename": "high_level_water.zip",
+    "member": "high_level_water/high_level_water.xyz",
+    "train_samples": 10,
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/high_level_water/high_level_water.zip"
+  },
+  "jarvis_alex_pbe_2d_all": {
+    "train_samples": "from_loader"
+  },
+  "jarvis_dft_2d": {
+    "checksum": "eb38d5d16c15e8b9afeef964a47dd6434d2770fc601c21eab35b354ac2b06914",
+    "filename": "d2-12-12-2022.json.zip",
+    "train_samples": "from_loader",
+    "url": "https://api.figshare.com/v2/file/download/38521268"
+  },
+  "jarvis_dft_3d": {
+    "train_samples": "from_loader"
+  },
+  "md17": {
+    "train_samples": 1000
+  },
+  "mp20": {
+    "member": "mp_20/train.csv",
+    "train_samples": 27136
+  },
+  "mp2018": {
+    "member": "mp2018_train_60k/mp.2018.6.1_train.json",
+    "train_samples": {
+      "G": 5068,
+      "K": 5068,
+      "band_gap": 60000,
+      "formation_energy_per_atom": 60000
+    }
+  },
+  "mp2024": {
+    "member": "mp2024_train_130k/mp2024_train.txt",
+    "train_samples": "from_loader"
+  },
+  "mp20cs": {
+    "member": "mp_20_mattergen/train.csv",
+    "train_samples": {
+      "": 27136,
+      "chemical_system": 27136,
+      "dft_band_gap": 27136,
+      "dft_bulk_modulus": 3418,
+      "dft_mag_density": 26117
+    }
+  },
+  "mptrj": {
+    "member": "MPtrj_2022.9_full/train.json",
+    "train_samples": 1263476
+  },
+  "msd_nmr": {
+    "member": "msd_nmr/msd_nmr_nless15/train.csv",
+    "train_samples": 109358
+  },
+  "qm9": {
+    "train_samples": 110000
+  },
+  "sfin_bf": {
+    "train_samples": 1000
+  },
+  "sfin_haadf": {
+    "train_samples": 1000
+  }
+}
