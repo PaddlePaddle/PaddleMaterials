@@ -12,7 +12,7 @@ The Materials Project Trajectory dataset, MPtrj 2022.9, contains 1,580,395
 structures from 145,923 compounds calculated at the GGA/GGA+U level. The public
 dataset is available [here](https://figshare.com/articles/dataset/Materials_Project_Trjectory_MPtrj_Dataset/23713842).
 
-## Models
+## Model
 
 Atomic numbers are embedded as node features. Pair distances and angles are
 encoded with radial basis functions and spherical harmonics. Interaction blocks
@@ -22,8 +22,9 @@ energy gradients with respect to positions and strain.
 
 ## Results
 
-The table reports mean absolute errors for the released Paddle checkpoint.
-Energy is in meV/atom, force in eV/Å, and stress in GPa.
+The table reports validation and test mean absolute errors for the Paddle
+checkpoint. Energy is in meV/atom, force in eV/Å, and stress in GPa.
+Configuration, checkpoint and reproduction links are provided in the table.
 
 | split | frames | Energy MAE | Force MAE | Stress MAE | Configuration | Checkpoint | Reproduction log |
 | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
