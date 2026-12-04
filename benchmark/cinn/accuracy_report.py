@@ -23,6 +23,11 @@ import math
 import statistics
 from pathlib import Path
 
+if __package__:
+    from .common import requires_full_graph
+else:
+    from common import requires_full_graph
+
 SCHEMA_VERSION = 1
 IDENTITY_FIELDS = (
     "case",
@@ -128,8 +133,6 @@ def validate_record(record: dict) -> None:
         ):
             raise ValueError("No compiled CINN runtime for the measured mode")
         if record.get("capture_method") == "sot" and record["mode"] == "train":
-            from common import requires_full_graph
-
             if requires_full_graph(record.get("registered_model") or "") and any(
                 type(record.get(key)) is not int or record[key] < 1
                 for key in ("sot_train_graphs", "sot_forward_jit_kernels")
@@ -447,6 +450,9 @@ def compare_pair(
                 raise ValueError(
                     "Incomparable training sample or optimizer step counts"
                 )
+            for key in ("batch_size", "gradient_accumulation_steps"):
+                if eager.get(key) != cinn.get(key):
+                    raise ValueError(f"Incomparable full-epoch {key}")
             if eager["sample_order_hash"] != cinn["sample_order_hash"]:
                 raise ValueError("Incomparable full-epoch sample order")
             trajectory = compare_batch_losses(
@@ -460,6 +466,8 @@ def compare_pair(
             row.update(
                 train_samples=eager["train_samples"],
                 samples_seen=eager["samples_seen"],
+                batch_size=eager.get("batch_size"),
+                gradient_accumulation_steps=eager.get("gradient_accumulation_steps"),
                 batches=eager["steps"],
                 optimizer_steps=eager["optimizer_steps"],
                 batch_loss_summary=trajectory,
@@ -736,6 +744,8 @@ def write_report(
         "sample_num_inference_steps",
         "train_samples",
         "samples_seen",
+        "batch_size",
+        "gradient_accumulation_steps",
         "batches",
         "optimizer_steps",
         "eager_epoch_seconds",

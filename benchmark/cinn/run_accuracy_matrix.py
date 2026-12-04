@@ -44,7 +44,16 @@ MANIFEST = Path(__file__).with_name("cases.json")
 
 
 def load_cases(path: Path) -> list[dict]:
-    cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    cases = manifest["cases"]
+    if "requested_models" in manifest:
+        missing = set(manifest["requested_models"]) - {
+            case.get("name") for case in cases
+        }
+        if missing:
+            raise ValueError(
+                "Incomplete training manifest; missing: " + ", ".join(sorted(missing))
+            )
     if not isinstance(cases, list) or not cases:
         raise ValueError("Manifest cases must be a nonempty list")
     names = set()
@@ -202,6 +211,9 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
             )
         ):
             return
+        for key in ("registered_model", "full_train_epoch", "train_samples"):
+            if key in request:
+                record[key] = request[key]
         record.update(
             case=request["case"],
             mode=request["mode"],

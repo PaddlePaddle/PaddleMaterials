@@ -36,8 +36,14 @@ from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from accuracy_report import SCHEMA_VERSION
-from common import requires_full_graph
+if __package__:
+    from . import common
+    from .accuracy_report import SCHEMA_VERSION
+    from .package_cache import configure_package_cache
+else:
+    import common
+    from accuracy_report import SCHEMA_VERSION
+    from package_cache import configure_package_cache
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -164,11 +170,9 @@ def load_benchmark_config(request, provenance=None, *, package_resolver=None):
 
     # Resolve the same compiler defaults for eager/CINN so configuration hashes
     # differ only when the actual workload differs, not by backend selection.
-    from common import execution_overrides
-
     overrides = [
         item
-        for item in execution_overrides(model_name, "cinn", overrides)
+        for item in common.execution_overrides(model_name, "cinn", overrides)
         if item.split("=", 1)[0] != "Execution.backend"
     ]
     config = OmegaConf.to_container(
@@ -920,6 +924,10 @@ def train_full_epoch(
 ):
     """Stream one production training epoch, keeping only scalar loss history."""
     sampler = loader.batch_sampler
+    provenance.update(
+        batch_size=sampler.batch_size,
+        gradient_accumulation_steps=trainer.gradient_accumulation_steps,
+    )
     if len(loader.dataset) != expected_samples:
         raise BenchmarkUnconfigured(
             f"Expected {expected_samples} train samples, loaded {len(loader.dataset)}"
@@ -1161,11 +1169,9 @@ def build_workflow(request, output, provenance=None):
     model_cfg["__init_params__"]["execution_backend"] = "eager"
     model = build_model(model_cfg, vocab=vocab, dataset_infos=dataset_infos, clip=clip)
     if package_directory is not None:
-        from common import default_weights_name
-
         weights_name = request.get("weights_name")
         if weights_name is None:
-            weights_name = default_weights_name(request["registered_model"])
+            weights_name = common.default_weights_name(request["registered_model"])
         provenance.update(
             load_registered_checkpoint(model, package_directory, weights_name)
         )
@@ -1218,7 +1224,7 @@ def build_workflow(request, output, provenance=None):
     capture = "eager"
     if request["backend"] == "cinn":
         options = execution.get("__init_params__") or {}
-        if requires_full_graph(request.get("registered_model") or ""):
+        if common.requires_full_graph(request.get("registered_model") or ""):
             options = model.get_runtime_options("cinn")
         capture = "ast" if options.get("full_graph", False) else "sot"
     provenance["capture_method"] = capture
@@ -1283,7 +1289,7 @@ def build_workflow(request, output, provenance=None):
     verify_sot = (
         train_mode
         and capture == "sot"
-        and requires_full_graph(request.get("registered_model") or "")
+        and common.requires_full_graph(request.get("registered_model") or "")
     )
     with verify_mlip_sot_training(provenance, verify_sot):
         if full_epoch:
@@ -1370,15 +1376,12 @@ def main():
 
         paddle.set_device("gpu:0")
         if request.get("cache_root") and request.get("registered_model"):
-            from common import load_model_registry
-            from package_cache import configure_package_cache
-
             from ppmat.utils import download
 
             provenance["package_cache"] = configure_package_cache(
                 request["cache_root"],
                 request["registered_model"],
-                load_model_registry(ROOT),
+                common.load_model_registry(ROOT),
                 download,
             )
         if (

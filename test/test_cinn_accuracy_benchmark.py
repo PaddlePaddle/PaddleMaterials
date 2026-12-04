@@ -290,6 +290,20 @@ class LauncherTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(error, result.stderr)
 
+    def test_partial_preparation_cannot_shrink_epoch_coverage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "full_epoch_cases.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "requested_models": ["first", "second"],
+                        "cases": [{"name": "first"}],
+                    }
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "missing: second"):
+                self.runner.load_cases(path)
+
     def test_resume_rejects_old_settings_and_incomplete_results(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "result.json"

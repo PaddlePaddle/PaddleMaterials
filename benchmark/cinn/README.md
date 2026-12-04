@@ -303,15 +303,24 @@ python benchmark/cinn/run_accuracy_matrix.py \
 
 ## 在完整原始训练集上运行一个 epoch
 
-在训练清单的每个 case 中，用 `overrides` 将 `Dataset` 指向对应的原始训练文件，
-用正整数 `train_samples` 指定按该配置筛选和划分后应有的训练样本数。
-`prepare_registry.py` 默认生成的固定样本清单适用于短批次对照。整轮命令为：
+用 `prepare_epoch.py` 根据注册权重对应的训练配置准备完整训练划分并生成本机清单。
+默认覆盖 76 个可训练权重；3 个 ML2DDB 权重仅参加推理。以下命令沿用前文的 Linux GPU 环境：
 
 ```bash
+python benchmark/cinn/prepare_epoch.py --work-dir "$CINN_WORK/epoch"
 python benchmark/cinn/run_accuracy_matrix.py --full-train-epoch \
-  --manifest /data/full_train_cases.json --gpus 0,1 \
-  --mlip-train-capture sot --timeout 86400 --output-dir output/cinn_full_train_epoch
+  --manifest "$CINN_WORK/epoch/full_epoch_cases.json" --gpus 0,1 \
+  --mlip-train-capture sot --timeout 86400 --cache-root "$CINN_WORK/packages/epoch" \
+  --output-dir "$CINN_WORK/full_train_epoch"
 ```
+
+用 `--models <注册名...>` 可以按权重准备和执行；用 `--output <路径>` 可以指定清单位置。
+若已缓存对应的完整源归档，在准备命令中加入 `--archive-dir /path/to/archives --offline`。
+数据准备器核验归档 SHA-256，将未准备权重和原因记在 `unprepared` 中；全部选定权重准备齐全后启动该清单。清单中的 `train_samples` 是该权重训练划分应有的样本数。
+MP2024 和 JARVIS 按生产图构造和过滤后的 Dataset 长度计数。SphereNet 的 8 个 MD17
+权重各使用对应分子的 1,000 个训练帧，按仓库规定的 RandomState(42) 初始化划分。
+MatterSim 1M 和 5M 的公开训练配置各使用 10 帧高精度水数据进行微调，其原始预训练集
+不在这两项工作流的覆盖范围内。
 
 每个后端从相同注册权重、种子和新建优化器出发，流式调用生产
 `BaseTrainer.train_epoch` 一次。保留原配置的 batch 大小、梯度累积和学习率调度，
@@ -321,7 +330,8 @@ python benchmark/cinn/run_accuracy_matrix.py --full-train-epoch \
 `eager_epoch_seconds` 和 `cinn_epoch_seconds` 是各后端这一轮的同步墙钟秒数，
 包含数据加载、输入哈希、逐批 loss 采集、反向传播、参数更新和首次编译。
 数据集构建和 checkpoint 加载发生在计时前。每个 loss 分项的各个 batch 与 Trainer
-整轮聚合值都按同一绝对和相对容差比较。每个后端 JSON 的 `batch_loss` 保存完整轨迹，
+整轮聚合值都按同一绝对和相对容差比较。梯度累积大于 1 时，Trainer 的聚合仅在更新
+优化器的 microbatch 上累积；逐批轨迹包含每个 microbatch。每个后端 JSON 的 `batch_loss` 保存完整轨迹，
 `comparison.csv` 给出整轮 loss、超限 batch 数、最大差所在的 batch（从 1 开始）和有效加速比。
 
 ## 输出与本地保存
