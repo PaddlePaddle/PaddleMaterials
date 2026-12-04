@@ -24,9 +24,9 @@ energy gradients with respect to positions and strain.
 
 The table reports validation and test mean absolute errors for the Paddle
 checkpoint. Energy is in meV/atom, force in eV/Å, and stress in GPa.
-Configuration, checkpoint and reproduction links are provided in the table.
+Configuration, checkpoint and reproduction details are linked in the table.
 
-| split | frames | Energy MAE | Force MAE | Stress MAE | Configuration | Checkpoint | Reproduction log |
+| split | frames | Energy MAE | Force MAE | Stress MAE | Configuration | Checkpoint | Reproduction details |
 | --- | ---: | ---: | ---: | ---: | --- | --- | --- |
 | validation | 754 | 16.9411 | 0.061174 | 0.42211 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) | [PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260) |
 | test | 326 | 14.0511 | 0.062653 | 0.46027 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) | [PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260) |
