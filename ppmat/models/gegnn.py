@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import paddle
+from rdkit.Chem import HybridizationType
 
 from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.utils.scatter import scatter_mean
@@ -60,8 +61,7 @@ class NNConv(paddle.nn.Layer):
             default_initializer=paddle.nn.initializer.Constant(0.0),
         )
 
-    def forward(self, graph, node_feats, edge_feats):
-        edges = graph.edges
+    def forward(self, edges, num_nodes, node_feats, edge_feats):
         src = edges[:, 0]
         dst = edges[:, 1]
 
@@ -71,7 +71,7 @@ class NNConv(paddle.nn.Layer):
         h_src = paddle.index_select(node_feats, src, axis=0).unsqueeze(1)
         msg = paddle.matmul(h_src, edge_weight).squeeze(1)
 
-        aggregated = scatter_sum(msg, dst, dim=0, dim_size=graph.num_nodes)
+        aggregated = scatter_sum(msg, dst, dim=0, dim_size=num_nodes)
         return aggregated + self.bias
 
 
@@ -123,9 +123,11 @@ class MPNNconv(paddle.nn.Layer):
         )
         self.gru = HigherOrderGRUCell(node_out_feats, node_out_feats)
 
-    def forward(self, g, node_feats, edge_feats):
+    def forward(self, edges, num_nodes, node_feats, edge_feats):
         node_feats = self.project_node_feats(node_feats)
-        messages = paddle.nn.functional.relu(self.gnn_layer(g, node_feats, edge_feats))
+        messages = paddle.nn.functional.relu(
+            self.gnn_layer(edges, num_nodes, node_feats, edge_feats)
+        )
         return self.gru(messages, node_feats)
 
 
@@ -179,11 +181,47 @@ class GEGNNBinary(paddle.nn.Layer):
             )
         return super().set_state_dict(state_dict, *args, **kwargs)
 
+    @staticmethod
+    def _atom_features(symbol_features, properties):
+        properties = paddle.to_tensor(properties, dtype="int64")
+        degree, valence, charge, radicals, hybrid, aromatic, hydrogens = paddle.unbind(
+            properties, axis=1
+        )
+        hybrid_types = paddle.to_tensor(
+            [
+                int(HybridizationType.SP),
+                int(HybridizationType.SP2),
+                int(HybridizationType.SP3),
+                int(HybridizationType.SP3D),
+                int(HybridizationType.SP3D2),
+            ],
+            dtype="int64",
+        )
+
+        def one_hot(values, size):
+            # Values outside the reference vocabulary have all-zero encoding.
+            indices = paddle.where((values >= 0) & (values < size), values, size)
+            return paddle.nn.functional.one_hot(indices, size + 1)[:, :size]
+
+        return paddle.concat(
+            [
+                symbol_features,
+                one_hot(degree, 11).cast("float32"),
+                one_hot(valence, 7).cast("float32"),
+                charge.reshape([-1, 1]).cast("float32"),
+                radicals.reshape([-1, 1]).cast("float32"),
+                (hybrid.unsqueeze(1) == hybrid_types).cast("float32"),
+                aromatic.reshape([-1, 1]).cast("float32"),
+                one_hot(hydrogens, 5).cast("float32"),
+            ],
+            axis=1,
+        )
+
     def _component_features(self, data, batch_size):
         g1 = data["g1"].tensor()
         g2 = data["g2"].tensor()
-        h1 = g1.node_feat["h"]
-        h2 = g2.node_feat["h"]
+        h1 = self._atom_features(g1.node_feat["feat"], data["atom_properties1"])
+        h2 = self._atom_features(g2.node_feat["feat"], data["atom_properties2"])
         h1 = paddle.nn.functional.relu(self.conv1(g1, h1))
         h1 = paddle.nn.functional.relu(self.conv2(g1, h1))
         h2 = paddle.nn.functional.relu(self.conv1(g2, h2))
@@ -191,9 +229,13 @@ class GEGNNBinary(paddle.nn.Layer):
         hg1 = scatter_mean(h1, g1.graph_node_id, dim=0, dim_size=batch_size)
         hg2 = scatter_mean(h2, g2.graph_node_id, dim=0, dim_size=batch_size)
 
-        inter_hb = paddle.to_tensor(data["inter_hb"], dtype="float32")
-        intra_hb1 = paddle.to_tensor(data["intra_hb1"], dtype="float32")
-        intra_hb2 = paddle.to_tensor(data["intra_hb2"], dtype="float32")
+        hba1 = paddle.to_tensor(data["hba1"], dtype="float32")
+        hbd1 = paddle.to_tensor(data["hbd1"], dtype="float32")
+        hba2 = paddle.to_tensor(data["hba2"], dtype="float32")
+        hbd2 = paddle.to_tensor(data["hbd2"], dtype="float32")
+        inter_hb = paddle.minimum(hba1, hbd2) + paddle.minimum(hbd1, hba2)
+        intra_hb1 = paddle.minimum(hba1, hbd1)
+        intra_hb2 = paddle.minimum(hba2, hbd2)
         if self.edge_in_feats == 1:
             edge_features = paddle.stack(
                 [inter_hb, inter_hb, intra_hb1, intra_hb2], axis=1
@@ -208,9 +250,11 @@ class GEGNNBinary(paddle.nn.Layer):
                 ],
                 axis=1,
             ).reshape([-1, 3])
-        interaction_graph = data["empty_solvsys"].tensor()
+        pair_edges = paddle.to_tensor([[0, 1], [1, 0], [0, 0], [1, 1]], dtype="int64")
+        offsets = (2 * paddle.arange(batch_size, dtype="int64")).reshape([-1, 1, 1])
+        edges = (pair_edges + offsets).reshape([-1, 2])
         node_features = paddle.stack([hg1, hg2], axis=1).reshape([2 * batch_size, -1])
-        output = self.global_conv1(interaction_graph, node_features, edge_features)
+        output = self.global_conv1(edges, 2 * batch_size, node_features, edge_features)
         output = output.reshape([batch_size, 2, -1])
         return paddle.concat([output[:, 0], output[:, 1]], axis=0)
 

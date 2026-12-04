@@ -34,17 +34,19 @@ def batch():
         return pgl.Graph(
             num_nodes=2,
             edges=np.array([[0, 1], [1, 0], [0, 0], [1, 1]]),
-            node_feat={"h": np.eye(2, 74, dtype="float32")},
+            node_feat={"feat": np.eye(2, 43, dtype="float32")},
         )
 
     return {
         "g1": pgl.Graph.batch([graph(), graph()]).tensor(),
         "g2": pgl.Graph.batch([graph(), graph()]).tensor(),
-        "empty_solvsys": pgl.Graph.batch([graph(), graph()]).tensor(),
+        "atom_properties1": paddle.zeros([4, 7], dtype="int64"),
+        "atom_properties2": paddle.zeros([4, 7], dtype="int64"),
         "x1": paddle.to_tensor([[0.0], [1.0]]),
-        "inter_hb": paddle.ones([2, 1]),
-        "intra_hb1": paddle.zeros([2, 1]),
-        "intra_hb2": paddle.ones([2, 1]),
+        "hba1": paddle.ones([2, 1]),
+        "hbd1": paddle.zeros([2, 1]),
+        "hba2": paddle.ones([2, 1]),
+        "hbd2": paddle.ones([2, 1]),
     }
 
 
@@ -59,9 +61,9 @@ class TestGEGNNTensorPredictor(unittest.TestCase):
             inputs["g1_edges"].numpy(), data["g1"].edges.numpy()
         )
         np.testing.assert_array_equal(
-            inputs["g2_node_features"].numpy(), data["g2"].node_feat["h"].numpy()
+            inputs["g2_node_features"].numpy(), data["g2"].node_feat["feat"].numpy()
         )
-        self.assertEqual(inputs["empty_solvsys_node_features"].shape, [4, 1])
+        self.assertEqual(inputs["atom_properties1"].shape, [4, 7])
 
     def test_prediction_matches_both_checkpoint_architectures(self):
         data = batch()
@@ -97,7 +99,7 @@ class TestGEGNNTensorPredictor(unittest.TestCase):
                 inputs["g1_node_features"] = paddle.roll(
                     inputs["g1_node_features"], 1, axis=1
                 )
-                inputs["inter_hb"] = inputs["inter_hb"] + 1
+                inputs["hbd1"] = inputs["hbd1"] + 1
             np.testing.assert_allclose(
                 compiled(inputs).numpy(), eager(inputs).numpy(), rtol=0, atol=1e-4
             )

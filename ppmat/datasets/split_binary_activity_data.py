@@ -38,7 +38,7 @@ import numpy as np
 import pandas as pd
 from sklearn.model_selection import StratifiedKFold
 
-from ppmat.datasets.gegnn_dataset import BinaryActivityDataset
+from ppmat.datasets.binarymixture_dataset import BinaryMixtureDataset
 from ppmat.utils import download
 
 
@@ -78,12 +78,12 @@ def prepare_splits(
     """Write train/validation CSVs and a source/split manifest."""
     input_path, output_dir = Path(input_path), Path(output_dir)
     if not input_path.exists():
-        if input_path.name not in BinaryActivityDataset.md5:
+        if input_path.name not in BinaryMixtureDataset.md5:
             raise FileNotFoundError(input_path)
         download.get_path_from_url(
-            BinaryActivityDataset.url + input_path.name,
+            BinaryMixtureDataset.url + input_path.name,
             str(input_path.parent),
-            md5sum=BinaryActivityDataset.md5[input_path.name],
+            md5sum=BinaryMixtureDataset.md5[input_path.name],
             decompress=False,
         )
     data = pd.read_csv(input_path, low_memory=False)

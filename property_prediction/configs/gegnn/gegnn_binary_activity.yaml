@@ -74,10 +74,11 @@ Optimizer:
 Dataset:
   train:
     dataset:
-      __class_name__: BinaryActivityDataset
+      __class_name__: BinaryMixtureDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/train.csv
         solvent_list_path: ./data/binary_activity/solvent_list.csv
+        property_names: [solv1_gamma, solv2_gamma]
         vocab: ${Vocabulary}
         build_molecule_cfg:
           format: smiles
@@ -93,10 +94,11 @@ Dataset:
         batch_size: 256
   val:
     dataset:
-      __class_name__: BinaryActivityDataset
+      __class_name__: BinaryMixtureDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/val.csv
         solvent_list_path: ./data/binary_activity/solvent_list.csv
+        property_names: [solv1_gamma, solv2_gamma]
         vocab: ${Vocabulary}
         build_molecule_cfg:
           format: smiles

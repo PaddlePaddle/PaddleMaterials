@@ -13,7 +13,6 @@
 # limitations under the License.
 
 import numpy as np
-import pgl
 from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
@@ -42,64 +41,26 @@ class BuildSolvent:
         if graph is None:
             raise ValueError(f"Failed to build molecular graph: {molecule_data}")
         atoms = Chem.RemoveHs(molecule) if self.graph_converter.remove_h else molecule
-        vocab = self.graph_converter.vocab
-
-        def one_hot(role, value):
-            config = vocab[role]
-            feature = np.zeros(config["num_embeddings"], dtype=np.float32)
-            index = config["token_to_id"].get(value)
-            if index is not None:
-                feature[index] = 1.0
-            return feature.tolist()
-
-        descriptors = [
-            one_hot("degree", atom.GetDegree())
-            + one_hot("implicit_valence", atom.GetImplicitValence())
-            + [atom.GetFormalCharge(), atom.GetNumRadicalElectrons()]
-            + one_hot("hybridization", str(atom.GetHybridization()))
-            + [atom.GetIsAromatic()]
-            + one_hot("total_num_hs", atom.GetTotalNumHs())
-            for atom in atoms.GetAtoms()
-        ]
-        graph.node_feat["h"] = np.concatenate(
-            (graph.node_feat.pop("feat"), np.asarray(descriptors, dtype=np.float32)),
-            axis=1,
+        atom_properties = np.asarray(
+            [
+                (
+                    atom.GetDegree(),
+                    atom.GetImplicitValence(),
+                    atom.GetFormalCharge(),
+                    atom.GetNumRadicalElectrons(),
+                    int(atom.GetHybridization()),
+                    int(atom.GetIsAromatic()),
+                    atom.GetTotalNumHs(),
+                )
+                for atom in atoms.GetAtoms()
+            ],
+            dtype=np.int64,
         )
         hba = rdMolDescriptors.CalcNumHBA(molecule)
         hbd = rdMolDescriptors.CalcNumHBD(molecule)
-        return {"graph": graph, "hba": hba, "hbd": hbd, "intra_hb": min(hba, hbd)}
-
-
-class BuildBinaryMixture:
-    """Encode two built solvents, composition and optional log-activity labels."""
-
-    def __call__(self, solvent1, solvent2, x1, gamma=None):
-        x1 = float(x1)
-        if not np.isfinite(x1) or not 0.0 <= x1 <= 1.0:
-            raise ValueError("Mole fraction x1 must be finite and in [0, 1].")
-
-        def column(value):
-            return np.asarray([value], dtype="float32")
-
-        sample = {
-            "g1": solvent1["graph"],
-            "g2": solvent2["graph"],
-            "x1": column(x1),
-            "intra_hb1": column(solvent1["intra_hb"]),
-            "intra_hb2": column(solvent2["intra_hb"]),
-            "inter_hb": column(
-                min(solvent1["hba"], solvent2["hbd"])
-                + min(solvent1["hbd"], solvent2["hba"])
-            ),
-            "empty_solvsys": self.generate_solvsys(),
+        return {
+            "graph": graph,
+            "atom_properties": atom_properties,
+            "hba": hba,
+            "hbd": hbd,
         }
-        if gamma is not None:
-            sample["gamma"] = np.asarray(gamma, dtype="float32")
-        return sample
-
-    @staticmethod
-    def generate_solvsys():
-        return pgl.Graph(
-            num_nodes=2,
-            edges=np.asarray([[0, 1], [1, 0], [0, 0], [1, 1]], dtype=np.int64),
-        )

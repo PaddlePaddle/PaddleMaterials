@@ -35,7 +35,7 @@ class _TensorGraphView:
     def __init__(self, edges, node_features, graph_node_id):
         self.edges = edges
         self.num_nodes = int(node_features.shape[0])
-        self.node_feat = {"h": node_features}
+        self.node_feat = {"feat": node_features}
         self.graph_node_id = graph_node_id
 
     def tensor(self):
@@ -59,24 +59,38 @@ class GEGNNTensorPredictor(paddle.nn.Layer):
     def pack(data):
         """Pack an existing collated binary-mixture batch without rebuilding it."""
         flat = {
-            key: paddle.to_tensor(data[key], dtype="float32")
-            for key in ("x1", "inter_hb", "intra_hb1", "intra_hb2")
+            key: paddle.to_tensor(data[key])
+            for key in (
+                "x1",
+                "hba1",
+                "hbd1",
+                "hba2",
+                "hbd2",
+                "atom_properties1",
+                "atom_properties2",
+            )
         }
-        for key in ("g1", "g2", "empty_solvsys"):
+        for key in ("g1", "g2"):
             graph = data[key].tensor()
             flat[key + "_edges"] = graph.edges
             flat[key + "_graph_node_id"] = graph.graph_node_id
-            if key != "empty_solvsys":
-                flat[key + "_node_features"] = graph.node_feat["h"]
-            else:
-                flat[key + "_node_features"] = paddle.zeros(
-                    [int(graph.num_nodes), 1], dtype="float32"
-                )
+            flat[key + "_node_features"] = graph.node_feat["feat"]
         return flat
 
     def forward(self, flat):
-        data = {key: flat[key] for key in ("x1", "inter_hb", "intra_hb1", "intra_hb2")}
-        for key in ("g1", "g2", "empty_solvsys"):
+        data = {
+            key: flat[key]
+            for key in (
+                "x1",
+                "hba1",
+                "hbd1",
+                "hba2",
+                "hbd2",
+                "atom_properties1",
+                "atom_properties2",
+            )
+        }
+        for key in ("g1", "g2"):
             data[key] = _TensorGraphView(
                 flat[key + "_edges"],
                 flat[key + "_node_features"],

@@ -20,8 +20,8 @@ from collections.abc import Sequence
 import pandas as pd
 from tqdm import tqdm
 
+from ppmat.datasets.binarymixture_dataset import build_mixture
 from ppmat.datasets.build_molecule import BuildMolecule
-from ppmat.datasets.build_solvent import BuildBinaryMixture
 from ppmat.datasets.build_solvent import BuildSolvent
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.predictor.base import BasePredictor
@@ -93,7 +93,7 @@ class PropertyPredictor(BasePredictor):
 
     def from_mixture(self, data1, data2, x1):
         """Predict one mixture from prebuilt solvent data."""
-        return self._run_model(BuildBinaryMixture()(data1, data2, x1))
+        return self._run_model(build_mixture(data1, data2, x1))
 
     def from_mixture_csv(self, csv_path, save_path=None):
         """Predict log activity coefficients for SMILES pairs in a CSV."""

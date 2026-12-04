@@ -24,7 +24,7 @@ import paddle
 import torch
 from omegaconf import OmegaConf
 
-from ppmat.datasets.build_solvent import BuildBinaryMixture
+from ppmat.datasets.binarymixture_dataset import build_mixture
 from ppmat.datasets.build_solvent import BuildSolvent
 from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.models import build_graph_converter
@@ -63,23 +63,34 @@ builder = BuildSolvent(
     )
 )
 pairs = [("CCO", "O", 0.25, [0.1, -0.05]), ("CC(=O)C", "c1ccncc1", 0.75, [0.2, 0.15])]
-samples = [BuildBinaryMixture()(builder(a), builder(b), x, y) for a, b, x, y in pairs]
+samples = [build_mixture(builder(a), builder(b), x) for a, b, x, _ in pairs]
+for sample, (_, _, _, gamma) in zip(samples, pairs):
+    sample["gamma"] = np.asarray(gamma, dtype=np.float32)
 pd_data = DefaultCollator()(samples)
 
 
-def torch_graph(g):
+def torch_graph(g, properties):
     edge = np.asarray(g.edges)
     graph = dgl.graph((edge[:, 0], edge[:, 1]), num_nodes=g.num_nodes)
-    graph.ndata["h"] = torch.tensor(g.node_feat["h"])
+    graph.ndata["h"] = torch.tensor(
+        GEGNNBinary._atom_features(
+            paddle.to_tensor(g.node_feat["feat"]), properties
+        ).numpy()
+    )
     return graph
 
 
 th_data = {
-    "g1": dgl.batch([torch_graph(x["g1"]) for x in samples]),
-    "g2": dgl.batch([torch_graph(x["g2"]) for x in samples]),
+    "g1": dgl.batch([torch_graph(x["g1"], x["atom_properties1"]) for x in samples]),
+    "g2": dgl.batch([torch_graph(x["g2"], x["atom_properties2"]) for x in samples]),
 }
-for key in ["inter_hb", "intra_hb1", "intra_hb2"]:
-    th_data[key] = torch.tensor(np.concatenate([x[key] for x in samples]))
+hba1, hbd1, hba2, hbd2 = (
+    torch.tensor(np.concatenate([sample[key] for sample in samples]))
+    for key in ("hba1", "hbd1", "hba2", "hbd2")
+)
+th_data["inter_hb"] = torch.minimum(hba1, hbd2) + torch.minimum(hbd1, hba2)
+th_data["intra_hb1"] = torch.minimum(hba1, hbd1)
+th_data["intra_hb2"] = torch.minimum(hba2, hbd2)
 th_data["solv1_x"] = torch.tensor([x for a, b, x, y in pairs], dtype=torch.float32)
 interaction = dgl.graph(
     ([0, 1, 2, 3, 0, 1, 2, 3], [2, 3, 0, 1, 0, 1, 2, 3]), num_nodes=4

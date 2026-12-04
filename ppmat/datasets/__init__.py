@@ -30,13 +30,13 @@ from paddle.io import DataLoader
 from paddle.io import DistributedBatchSampler  # noqa
 
 from ppmat.datasets import collate_fn
+from ppmat.datasets.binarymixture_dataset import BinaryMixtureDataset
 from ppmat.datasets.density_dataset import DensityDataset
 from ppmat.datasets.density_dataset import MD17DensityDataset
 from ppmat.datasets.density_dataset import MPCubicDensityDataset
 from ppmat.datasets.density_dataset import OMol25MC5kDensityDataset
 from ppmat.datasets.density_dataset import OMol25MC5kTrimmedDensityDataset
 from ppmat.datasets.density_dataset import QM9DensityDataset
-from ppmat.datasets.gegnn_dataset import BinaryActivityDataset
 from ppmat.datasets.high_level_water_dataset import HighLevelWaterDataset
 from ppmat.datasets.jarvis_dataset import JarvisDataset
 from ppmat.datasets.matbench_dataset import MatbenchDataset
@@ -79,7 +79,7 @@ __all__ = [
     "MD17DensityDataset",
     "SFINDataset",
     "OMol25Dataset",
-    "BinaryActivityDataset",
+    "BinaryMixtureDataset",
     "MD17Dataset",
 ]
 
