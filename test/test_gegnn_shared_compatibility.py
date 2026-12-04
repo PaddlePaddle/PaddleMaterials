@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-import copy
 import json
 import tempfile
 import unittest
@@ -28,7 +27,7 @@ from ppmat.vocab import build_vocab
 
 
 def raw_vocab():
-    return {
+    vocab = {
         "atom": {"type": "categorical", "tokens": ["C", "O"], "num_embeddings": 2},
         "bond": {
             "type": "categorical",
@@ -36,15 +35,24 @@ def raw_vocab():
             "num_embeddings": 5,
         },
     }
+    for config in vocab.values():
+        config["token_to_id"] = {token: i for i, token in enumerate(config["tokens"])}
+    return vocab
 
 
 class TestSharedGEGNNCompatibility(unittest.TestCase):
-    def test_registered_and_inline_vocabulary_match_without_mutation(self):
+    def test_registered_vocabulary_uses_shared_loader(self):
         raw = raw_vocab()
-        original = copy.deepcopy(raw)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "vocab.json"
-            path.write_text(json.dumps(raw))
+            path.write_text(
+                json.dumps(
+                    {
+                        role: {k: v for k, v in cfg.items() if k != "token_to_id"}
+                        for role, cfg in raw.items()
+                    }
+                )
+            )
             _build_vocab_from_name.cache_clear()
             try:
                 with patch(
@@ -52,16 +60,13 @@ class TestSharedGEGNNCompatibility(unittest.TestCase):
                     return_value=str(path),
                 ):
                     registered = build_vocab("infgcn_md17")
-                inline = build_vocab(raw)
-                self.assertEqual(registered, inline)
-                self.assertEqual(build_vocab(inline), inline)
-                self.assertEqual(raw, original)
+                self.assertEqual(registered["atom"]["token_to_id"], {"C": 0, "O": 1})
                 self.assertIsNone(build_vocab(None))
             finally:
                 _build_vocab_from_name.cache_clear()
 
     def test_default_atom_only_features_and_optional_key(self):
-        vocab = build_vocab(raw_vocab())
+        vocab = raw_vocab()
         molecule = Chem.MolFromSmiles("CO")
         default = MolecularGraphConverter(vocab=vocab, num_cpus=1)(molecule)
         renamed = MolecularGraphConverter(
@@ -79,5 +84,5 @@ class TestSharedGEGNNCompatibility(unittest.TestCase):
         )
 
     def test_unknown_atom_keeps_existing_rejection_behavior(self):
-        converter = MolecularGraphConverter(vocab=build_vocab(raw_vocab()), num_cpus=1)
+        converter = MolecularGraphConverter(vocab=raw_vocab(), num_cpus=1)
         self.assertIsNone(converter(Chem.MolFromSmiles("N")))

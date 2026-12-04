@@ -15,7 +15,6 @@
 import os
 import os.path as osp
 from collections import defaultdict
-from collections.abc import Mapping
 from collections.abc import Sequence
 
 import pandas as pd
@@ -93,20 +92,11 @@ class PropertyPredictor(BasePredictor):
         return self._run_model(data)
 
     def from_mixture(self, data1, data2, x1):
-        """Predict one mixture or a batch from prebuilt solvent data."""
-        build_mixture = BuildBinaryMixture()
-        if isinstance(data1, Mapping):
-            return self._run_model(build_mixture(data1, data2, x1))
-        samples = [
-            build_mixture(first, second, composition)
-            for first, second, composition in zip(data1, data2, x1, strict=True)
-        ]
-        return self._run_model(samples)
+        """Predict one mixture from prebuilt solvent data."""
+        return self._run_model(BuildBinaryMixture()(data1, data2, x1))
 
-    def from_mixture_csv(self, csv_path, save_path=None, batch_size=32):
+    def from_mixture_csv(self, csv_path, save_path=None):
         """Predict log activity coefficients for SMILES pairs in a CSV."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be positive.")
         records = pd.read_csv(csv_path)
         required = {"smiles1", "smiles2", "x1"}
         missing = required.difference(records.columns)
@@ -120,19 +110,16 @@ class PropertyPredictor(BasePredictor):
         )
         solvents = {}
         predictions = []
-        for start in tqdm(range(0, len(records), batch_size), desc="Predict"):
-            first_components, second_components, compositions = [], [], []
-            for row in records.iloc[start : start + batch_size].itertuples(index=False):
-                for smiles in (row.smiles1, row.smiles2):
-                    if smiles not in solvents:
-                        solvents[smiles] = build_solvent(smiles)
-                first_components.append(solvents[row.smiles1])
-                second_components.append(solvents[row.smiles2])
-                compositions.append(row.x1)
+        for row in tqdm(
+            records.itertuples(index=False), total=len(records), desc="Predict"
+        ):
+            for smiles in (row.smiles1, row.smiles2):
+                if smiles not in solvents:
+                    solvents[smiles] = build_solvent(smiles)
             result = self.from_mixture(
-                first_components, second_components, compositions
+                solvents[row.smiles1], solvents[row.smiles2], row.x1
             )
-            predictions.extend(row[self.model.property_name] for row in result)
+            predictions.append(result[self.model.property_name])
         predictions = pd.DataFrame(predictions, columns=["ln_gamma1", "ln_gamma2"])
         results = records.copy()
         results[predictions.columns] = predictions

@@ -471,11 +471,8 @@ class TestMixtureCSVPrediction(unittest.TestCase):
         with patch.object(
             self.predictor, "from_mixture", wraps=self.predictor.from_mixture
         ) as predict_mixture:
-            results = self.predictor.from_mixture_csv(
-                self.csv_path, output_path, batch_size=2
-            )
-        predict_mixture.assert_called_once()
-        self.assertEqual(len(predict_mixture.call_args.args[0]), 2)
+            results = self.predictor.from_mixture_csv(self.csv_path, output_path)
+        self.assertEqual(predict_mixture.call_count, len(records))
         self.assertEqual(
             list(results.columns), list(records.columns) + ["ln_gamma1", "ln_gamma2"]
         )
@@ -495,25 +492,6 @@ class TestMixtureCSVPrediction(unittest.TestCase):
             results[["ln_gamma1", "ln_gamma2"]],
             rtol=1e-6,
         )
-
-    def test_csv_prediction_is_invariant_to_batch_size(self):
-        pd.DataFrame(
-            {
-                "smiles1": ["CCO", "CCN", "O"],
-                "smiles2": ["O", "CC(=O)C", "c1ccncc1"],
-                "x1": [0.5, 0.2, 0.8],
-            }
-        ).to_csv(self.csv_path, index=False)
-        single = self.predictor.from_mixture_csv(self.csv_path, batch_size=1)
-        batch = self.predictor.from_mixture_csv(self.csv_path, batch_size=2)
-        np.testing.assert_allclose(
-            single[["ln_gamma1", "ln_gamma2"]],
-            batch[["ln_gamma1", "ln_gamma2"]],
-            rtol=0,
-            atol=1e-6,
-        )
-        with self.assertRaisesRegex(ValueError, "batch_size"):
-            self.predictor.from_mixture_csv(self.csv_path, batch_size=0)
 
     def test_csv_rejects_missing_columns_and_values(self):
         pd.DataFrame({"smiles1": ["O"]}).to_csv(self.csv_path, index=False)

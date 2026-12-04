@@ -16,11 +16,11 @@ from __future__ import annotations
 
 import functools
 import json
-from collections.abc import Mapping
 
 from ppmat.utils import download
 
 VOCAB_REGISTRY = {
+    "gegnn_binary_activity": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/gegnn_binary_activity_vocab.json",
     "infgcn_md17": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_md17.json",
     "infgcn_qm9": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_qm9.json",
     "infgcn_mp": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_mp.json",
@@ -29,6 +29,7 @@ VOCAB_REGISTRY = {
 }
 
 VOCAB_MD5_REGISTRY = {
+    "gegnn_binary_activity": "e1ce9d374b655342b3d5add125f14004",
     "infgcn_md17": "1bcbc1e4e67c3da8e59ff8eeb49380eb",
     "infgcn_qm9": "ec80669b0653c6c03d9019481d8a53e0",
     "infgcn_mp": "43be5eaad8204401be0264ca513d78f2",
@@ -38,14 +39,12 @@ VOCAB_MD5_REGISTRY = {
 
 
 def build_vocab(
-    name: str | Mapping | None,
+    name: str | None,
 ) -> dict | None:
-    """Build a registered or inline vocabulary package."""
+    """Build a registered vocabulary package."""
 
     if name is None:
         return None
-    if isinstance(name, Mapping):
-        return _parse_vocab(name)
     return _build_vocab_from_name(name)
 
 
@@ -58,16 +57,9 @@ def _build_vocab_from_name(name: str) -> dict:
     with open(path, encoding="utf-8") as file_obj:
         vocabularies = json.load(file_obj)
 
-    return _parse_vocab(vocabularies)
-
-
-def _parse_vocab(vocabularies: Mapping) -> dict:
     result = {}
     for role, vocab_cfg in vocabularies.items():
         vocab_cfg = dict(vocab_cfg)
-        if "token_to_id" in vocab_cfg:
-            result[role] = vocab_cfg
-            continue
         tokens = vocab_cfg["tokens"]
         if vocab_cfg["type"] == "element":
             symbols = [token["value"] for token in tokens]

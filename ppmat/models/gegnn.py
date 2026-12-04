@@ -262,9 +262,10 @@ class GEGNNBinary(paddle.nn.Layer):
     def predict(self, samples):
         is_list = isinstance(samples, list)
         samples = samples if is_list else [samples]
-        if not samples:
-            return []
-        result = self(DefaultCollator()(samples), return_loss=False)
-        output = result["pred_dict"][self.property_name]
-        results = [{self.property_name: row} for row in output.numpy()]
+        results = []
+        collate = DefaultCollator()
+        for sample in samples:
+            result = self(collate([sample]), return_loss=False)
+            output = result["pred_dict"][self.property_name].numpy()[0]
+            results.append({self.property_name: output})
         return results if is_list else results[0]

@@ -14,7 +14,6 @@
 
 import copy
 import inspect
-from pathlib import Path
 from typing import Any
 from typing import Callable
 from typing import Dict
@@ -90,7 +89,6 @@ __all__ = [
 #         ├── best.pdparams
 #         └── latest.pdparams
 MODEL_REGISTRY = {
-    "gegnn_binary_activity": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip",
     "comformer_mp2018_train_60k_e_form": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/property_prediction/comformer/comformer_mp2018_train_60k_e_form.zip",
     "comformer_mp2018_train_60k_band_gap": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/comformer/comformer_mp2018_train_60k_band_gap.zip",
     "comformer_mp2018_train_60k_G": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/property_prediction/comformer/comformer_mp2018_train_60k_G.zip",
@@ -267,12 +265,6 @@ def build_model_from_name(
     config_path = get_model_config_path(model_name, path)
 
     config = OmegaConf.load(config_path)
-    if model_name == "gegnn_binary_activity" and "Vocabulary" not in config:
-        # The original BCE archive predates the shared molecular graph converter.
-        edge_in_feats = config.Model.__init_params__.edge_in_feats
-        recipe = Path(__file__).resolve().parents[2] / "property_prediction/configs"
-        config = OmegaConf.load(recipe / "gegnn/gegnn_binary_activity.yaml")
-        config.Model.__init_params__.edge_in_feats = edge_in_feats
     config = OmegaConf.to_container(config, resolve=True)
 
     model_config = config.get("Model", None)
