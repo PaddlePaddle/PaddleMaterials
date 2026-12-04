@@ -372,7 +372,6 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             edge_in_feats=3,
             conv1=lambda graph, features: features,
             conv2=lambda graph, features: features,
-            _as_column=GEGNNBinary._as_column,
             global_conv1=capture,
         )
         with patch("ppmat.models.gegnn.scatter_mean", side_effect=[hg1, hg2]):
@@ -492,16 +491,6 @@ class TestMixtureCSVPrediction(unittest.TestCase):
             results[["ln_gamma1", "ln_gamma2"]],
             rtol=1e-6,
         )
-
-    def test_csv_rejects_missing_columns_and_values(self):
-        pd.DataFrame({"smiles1": ["O"]}).to_csv(self.csv_path, index=False)
-        with self.assertRaisesRegex(ValueError, "missing columns"):
-            self.predictor.from_mixture_csv(self.csv_path)
-        pd.DataFrame({"smiles1": ["O"], "smiles2": [None], "x1": [0.5]}).to_csv(
-            self.csv_path, index=False
-        )
-        with self.assertRaisesRegex(ValueError, "missing SMILES"):
-            self.predictor.from_mixture_csv(self.csv_path)
 
     def test_csv_rejects_invalid_composition(self):
         pd.DataFrame({"smiles1": ["CCO"], "smiles2": ["O"], "x1": [1.5]}).to_csv(

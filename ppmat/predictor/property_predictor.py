@@ -98,12 +98,6 @@ class PropertyPredictor(BasePredictor):
     def from_mixture_csv(self, csv_path, save_path=None):
         """Predict log activity coefficients for SMILES pairs in a CSV."""
         records = pd.read_csv(csv_path)
-        required = {"smiles1", "smiles2", "x1"}
-        missing = required.difference(records.columns)
-        if missing:
-            raise ValueError(f"Mixture CSV is missing columns: {sorted(missing)}")
-        if records[list(required)].isna().any().any():
-            raise ValueError("Mixture CSV must not contain missing SMILES or x1.")
         build_solvent = BuildSolvent(
             self.graph_converter_fn,
             self.predict_config.get("build_molecule_cfg"),

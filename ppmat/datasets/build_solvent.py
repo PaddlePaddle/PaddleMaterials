@@ -14,6 +14,7 @@
 
 import numpy as np
 import pgl
+from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
 from ppmat.datasets.build_molecule import BuildMolecule
@@ -40,6 +41,30 @@ class BuildSolvent:
         graph = self.graph_converter(molecule)
         if graph is None:
             raise ValueError(f"Failed to build molecular graph: {molecule_data}")
+        atoms = Chem.RemoveHs(molecule) if self.graph_converter.remove_h else molecule
+        vocab = self.graph_converter.vocab
+
+        def one_hot(role, value):
+            config = vocab[role]
+            feature = np.zeros(config["num_embeddings"], dtype=np.float32)
+            index = config["token_to_id"].get(value)
+            if index is not None:
+                feature[index] = 1.0
+            return feature.tolist()
+
+        descriptors = [
+            one_hot("degree", atom.GetDegree())
+            + one_hot("implicit_valence", atom.GetImplicitValence())
+            + [atom.GetFormalCharge(), atom.GetNumRadicalElectrons()]
+            + one_hot("hybridization", str(atom.GetHybridization()))
+            + [atom.GetIsAromatic()]
+            + one_hot("total_num_hs", atom.GetTotalNumHs())
+            for atom in atoms.GetAtoms()
+        ]
+        graph.node_feat["h"] = np.concatenate(
+            (graph.node_feat.pop("feat"), np.asarray(descriptors, dtype=np.float32)),
+            axis=1,
+        )
         hba = rdMolDescriptors.CalcNumHBA(molecule)
         hbd = rdMolDescriptors.CalcNumHBD(molecule)
         return {"graph": graph, "hba": hba, "hbd": hbd, "intra_hb": min(hba, hbd)}

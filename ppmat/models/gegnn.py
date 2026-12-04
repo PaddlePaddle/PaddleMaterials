@@ -133,13 +133,6 @@ class GEGNNBinary(paddle.nn.Layer):
     """GE-GNN for binary activity coefficients."""
 
     @staticmethod
-    def _as_column(value):
-        # DefaultCollator supplies NumPy columns; the benchmark supplies tensors.
-        if not isinstance(value, paddle.Tensor):
-            value = paddle.to_tensor(value, dtype="float32")
-        return value.cast("float32").reshape([-1, 1])
-
-    @staticmethod
     def activity_coefficients(excess_gibbs_energy, x1, derivative):
         """Convert ``G^E`` and its composition derivative to ``ln(gamma)``."""
         gamma1 = excess_gibbs_energy + (1.0 - x1) * derivative
@@ -176,6 +169,7 @@ class GEGNNBinary(paddle.nn.Layer):
         self.property_name = property_name
 
     def set_state_dict(self, state_dict, *args, **kwargs):
+        # Paddle skips incompatible tensors and otherwise continues loading.
         key = "global_conv1.gnn_layer.edge_network.0.weight"
         if key in state_dict and state_dict[key].shape[0] != self.edge_in_feats:
             raise ValueError(
@@ -197,9 +191,9 @@ class GEGNNBinary(paddle.nn.Layer):
         hg1 = scatter_mean(h1, g1.graph_node_id, dim=0, dim_size=batch_size)
         hg2 = scatter_mean(h2, g2.graph_node_id, dim=0, dim_size=batch_size)
 
-        inter_hb = self._as_column(data["inter_hb"])
-        intra_hb1 = self._as_column(data["intra_hb1"])
-        intra_hb2 = self._as_column(data["intra_hb2"])
+        inter_hb = paddle.to_tensor(data["inter_hb"], dtype="float32")
+        intra_hb1 = paddle.to_tensor(data["intra_hb1"], dtype="float32")
+        intra_hb2 = paddle.to_tensor(data["intra_hb2"], dtype="float32")
         if self.edge_in_feats == 1:
             edge_features = paddle.stack(
                 [inter_hb, inter_hb, intra_hb1, intra_hb2], axis=1
@@ -232,7 +226,7 @@ class GEGNNBinary(paddle.nn.Layer):
         return self.classify3(output)
 
     def _forward(self, data, create_graph=False):
-        x1 = self._as_column(data["x1"])
+        x1 = paddle.to_tensor(data["x1"], dtype="float32")
         # The collator tensors normally stop gradients. This input must remain
         # differentiable because ``ln(gamma)`` is defined by dG^E/dx1.
         x1.stop_gradient = False

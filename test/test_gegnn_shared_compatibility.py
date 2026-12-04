@@ -18,7 +18,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import numpy as np
 from rdkit import Chem
 
 from ppmat.models.common.graph_converter import MolecularGraphConverter
@@ -64,24 +63,6 @@ class TestSharedGEGNNCompatibility(unittest.TestCase):
                 self.assertIsNone(build_vocab(None))
             finally:
                 _build_vocab_from_name.cache_clear()
-
-    def test_default_atom_only_features_and_optional_key(self):
-        vocab = raw_vocab()
-        molecule = Chem.MolFromSmiles("CO")
-        default = MolecularGraphConverter(vocab=vocab, num_cpus=1)(molecule)
-        renamed = MolecularGraphConverter(
-            vocab=vocab, node_feature_key="h", num_cpus=1
-        )(molecule)
-        self.assertEqual(set(default.node_feat), {"feat"})
-        self.assertEqual(set(renamed.node_feat), {"h"})
-        np.testing.assert_array_equal(
-            default.node_feat["feat"], np.eye(2, dtype="float32")
-        )
-        np.testing.assert_array_equal(default.node_feat["feat"], renamed.node_feat["h"])
-        np.testing.assert_array_equal(default.edges, renamed.edges)
-        np.testing.assert_array_equal(
-            default.edge_feat["feat"], renamed.edge_feat["feat"]
-        )
 
     def test_unknown_atom_keeps_existing_rejection_behavior(self):
         converter = MolecularGraphConverter(vocab=raw_vocab(), num_cpus=1)

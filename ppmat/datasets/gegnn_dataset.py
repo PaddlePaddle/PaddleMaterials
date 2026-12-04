@@ -115,7 +115,6 @@ class BinaryActivityDataset(Dataset):
                     "remove_h": False,
                     "add_self_loops": True,
                     "edge_mode": "bidirectional",
-                    "node_feature_key": "h",
                 },
             }
         )

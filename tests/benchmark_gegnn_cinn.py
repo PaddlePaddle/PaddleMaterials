@@ -27,7 +27,6 @@ from omegaconf import OmegaConf
 
 from ppmat.datasets import build_dataloader
 from ppmat.models import build_model
-from ppmat.models.gegnn import GEGNNBinary
 
 
 class _TensorGraphView:
@@ -60,7 +59,7 @@ class GEGNNTensorPredictor(paddle.nn.Layer):
     def pack(data):
         """Pack an existing collated binary-mixture batch without rebuilding it."""
         flat = {
-            key: GEGNNBinary._as_column(data[key])
+            key: paddle.to_tensor(data[key], dtype="float32")
             for key in ("x1", "inter_hb", "intra_hb1", "intra_hb2")
         }
         for key in ("g1", "g2", "empty_solvsys"):
