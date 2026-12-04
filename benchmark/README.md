@@ -22,6 +22,8 @@
 benchmark/
 ├── README.md
 └── cinn/
+    ├── prepare_inputs.py
+    ├── prepare_registry.py
     ├── common.py
     ├── benchmark_registered.py
     ├── run_registry_matrix.py
@@ -42,33 +44,14 @@ CHGNet、MatterSim、SphereNet MD17 使用 AST 默认路径。两个入口都从
 
 ## 环境准备
 
-实际运行需要 NVIDIA GPU，以及同时启用 CUDA 和 CINN 的 PaddlePaddle：
-
-```bash
-python -m pip install -r requirements.txt
-python setup.py build_ext --inplace
-python -m pip install -e .
-python -c "import paddle; print(paddle.__version__, paddle.is_compiled_with_cuda(), paddle.base.is_compiled_with_cinn())"
-```
-
-后两项应为 `True True`。首次执行会下载并缓存未缓存的注册模型包，需要网络和
-足够磁盘空间。精度入口还需准备对应数据集及真实标签，使用清单或配置覆盖设置路径。
+实际运行需要 NVIDIA GPU、启用 CUDA 和 CINN 的 PaddlePaddle、与当前 Python
+匹配的 MatterSim 扩展，以及注册包和数据的可写缓存。新环境按下节链接安装。
 
 ## 全量批测
 
-以下命令分别运行两种工作流；性能比较时不要同时启动它们争用资源：
-
-```bash
-# 全部注册权重：原有预测/采样性能
-python benchmark/cinn/run_registry_matrix.py \
-  --gpus 1,2,3,5,6 --repeats 3 \
-  --output_dir output/cinn_registered_performance
-
-# 同一注册清单：训练 loss 和带标签推理 loss/metric
-python benchmark/cinn/run_accuracy_matrix.py \
-  --gpus 1,2,3,5,6 --steps 3 --repeats 3 --warmup 1 \
-  --output-dir output/cinn_accuracy
-```
+新机器的安装、官方带标签数据准备、注册清单生成，以及原性能与精度批测命令见
+[CINN 全量批测使用说明](cinn/README.md#在新机器复现全量批测)。生成的清单用于
+精度入口的 `--manifest`，原性能入口复用相同来源的 DiffNMR 全训练集统计。
 
 精度入口按注册权重分组，同一包的训练/评估和 eager/CINN 在同一 GPU 上顺序执行，
 不同权重可以并行。比较不同运行时，应保持 GPU、并发数、输入和系统负载一致。

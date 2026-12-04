@@ -53,53 +53,104 @@ CHGNet、MatterSim 和 SphereNet MD17 的 CINN 默认使用 AST
 未设置 `full_graph` 时使用 SOT。显式 `--override Execution.__init_params__.full_graph=...` 可覆盖默认选择；
 同一编译配置会应用到两种后端的共同工作流，执行后端仍由调度器统一指定。
 
-## 环境与数据
+## 在新机器复现全量批测
 
-需要 NVIDIA GPU、支持 CUDA/CINN 的 PaddlePaddle、项目依赖和编译扩展；
-安装方法见 [上级说明](../README.md)。运行前检查：
+在 Linux NVIDIA GPU 机器上检出本 PR 的完整源码。从 GitHub 检出评审中的版本可用
+以下命令。要复测同一版本，保存并在后续运行中检出打印的 commit SHA。
 
 ```bash
-python -c "import paddle; print(paddle.__version__, paddle.is_compiled_with_cuda(), paddle.base.is_compiled_with_cinn())"
+git clone https://github.com/PaddlePaddle/PaddleMaterials.git
+cd PaddleMaterials
+git fetch origin refs/pull/337/head
+git checkout --detach FETCH_HEAD
+git rev-parse HEAD
 ```
 
-后两项应为 `True True`。首次使用注册权重时会下载并缓存模型包，需要网络和
-足够磁盘空间。按照对应配置准备真实标签数据；可通过清单或 `--override` 修改路径。
-数据读取、Dataset 初始图构建、模型与 checkpoint 加载均在正式计时前完成。
-模型调用内部的动态图构建仍在计时范围内。
-以下命令在仓库根目录执行。
+以下环境命令对应 Linux x86_64、Python 3.10、CUDA 12.6 和 PaddlePaddle 3.3.1。使用可见的
+NVIDIA GPU、兼容的驱动以及 C/C++ 编译器。可编辑安装会编译当前 Python 和 NumPy
+对应的 MatterSim 扩展。模型包、词表、数据源和科学评估参考库的首次获取需要网络。
 
-仅列出或规划任务不需要安装 Paddle，也不下载模型包、不启动 GPU 进程：
+```bash
+python3.10 -m venv .venv
+source .venv/bin/activate
+python -m pip install paddlepaddle-gpu==3.3.1 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+python -m pip install -e .
+python -c "import paddle; from ppmat.models.mattersim import threebody_indices; assert paddle.is_compiled_with_cuda() and paddle.base.is_compiled_with_cinn(); paddle.set_device('gpu:0'); print(paddle.__version__, paddle.device.cuda.get_device_name())"
+```
+
+在仓库根目录选一个持久的可写目录。以下示例用一张卡，`--gpus` 可设置为机器上
+可用的卡号列表。先准备带标签的输入，再按当前机器的路径生成清单。两条批测命令
+依次执行，各自保存正式计时、输入配置和逐模型日志。
+
+```bash
+export CINN_WORK="$PWD/output/cinn-reproduce"
+export PADDLEMATERIALS_ASSET_HOME="$CINN_WORK/assets"
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=1
+
+python benchmark/cinn/prepare_inputs.py --work-dir "$CINN_WORK"
+python benchmark/cinn/prepare_registry.py --work-dir "$CINN_WORK"
+
+python benchmark/cinn/run_registry_matrix.py \
+  --gpus 0 --repeats 3 --cache-root "$CINN_WORK/packages/performance" \
+  --diffnmr-train-csv "$CINN_WORK/inputs/diffnmr_full/train.csv" \
+  --output_dir "$CINN_WORK/performance"
+
+python benchmark/cinn/run_accuracy_matrix.py \
+  --manifest "$CINN_WORK/registered_accuracy_cases.json" --gpus 0 \
+  --steps 1 --repeats 3 --warmup 1 --seed 2026 --atol 1e-5 --rtol 1e-4 \
+  --timeout 14400 --cache-root "$CINN_WORK/packages/accuracy" \
+  --output-dir "$CINN_WORK/accuracy"
+```
+
+数据准备器从 `input_sources.json` 列出的 14 组公开归档提取固定记录，检查对应校验和。
+首次下载训练与验证输入的源归档合计约 6.11 GB；模型包、展开的数据以及 SUM
+参考库另占空间。
+如果 GPU 机器只能访问部分上游站点，可先在能访问的机器准备同版本的原始归档，
+按清单中的文件名放入目录，再执行
+`prepare_inputs.py --work-dir "$CINN_WORK" --archive-dir /path/to/archives --offline`。
+也可在联网机器准备好 `inputs/` 和 `datasets/` 后把这两个目录放到目标机器的
+`$CINN_WORK` 下，重新执行 `prepare_registry.py` 以写入目标机的实际路径。
+模型包、词表和 SUM 参考库使用各自的下载缓存。
+
+每个权重的 eager 与 CINN 复用固定的带标签 batch。CHGNet 和 MatterSim 使用固定的 MPtrj 材料/帧 ID，
+其中训练和验证的两个基准子集来自公开验证文件中的不同帧。它们用于核对后端的单步
+loss 和执行时间。三维生成单次科学评估使用
+8 个结构、1000 个采样步；ML2DDB 单次推理使用 1 个结构、2 步。DiffNMR 性能
+入口仍用仓库示例谱图做完整反向扩散，`--diffnmr-train-csv` 为采样器提供计算原始
+统计量所需的完整训练集。SUM 评估器自动按 `mattergen_mp2020` 获取并校验参考库。
+精度入口写出 `selection.json`，性能入口写出两个后端各自的 launcher summary。
+两个入口均保存 `comparison.csv` 和逐后端 JSON/log。跨机器比较耗时时，一并保留
+运行命令、`git rev-parse HEAD` 和 `nvidia-smi -L` 的输出。
+
+若要复现原性能入口的三轮独立进程测量，选定一张空闲 GPU，通过
+`nvidia-smi topo -m` 查看该卡的 CPU affinity，将 launcher 绑定到对应 CPU 核。
+沿用同一份权重与输入，把 `--repeats` 设为 10。每个 pass 按相同的权重顺序，用
+`--models <注册名> --backend both` 逐个运行，使同一权重的 eager、CINN 相邻；
+独立做三个 pass，每个 pass 和权重使用新的 `--output_dir`。每个后端先取进程内
+10 次正式耗时的中位数，再取三个进程
+中位数的中位数，最后计算 eager/CINN 比值。上面的默认命令采用单次启动、3 次
+正式计时；比较两次运行时应选用相同的重复数、进程数和 CPU 绑定设置。
+
+## 全量测试与选择模型
+
+仅列出清单或查看默认计划时，以下两条命令使用标准库，不下载权重或启动 GPU。
 
 ```bash
 python benchmark/cinn/run_accuracy_matrix.py --list-models
 python benchmark/cinn/run_accuracy_matrix.py --dry-run
 ```
 
-## 全量测试与选择模型
-
-先用一个注册权重完成小规模检查：
+只复现一个 MEGNet 权重时，可以单独准备 MP2024 并校验这个权重的训练和验证输入。
 
 ```bash
-python benchmark/cinn/run_accuracy_matrix.py \
-  --models megnet_mp2018_train_60k_e_form --gpus 0 \
-  --steps 2 --repeats 2 --warmup 1 \
-  --output-dir output/cinn_smoke
+SMOKE="$CINN_WORK/smoke"
+python benchmark/cinn/prepare_inputs.py --work-dir "$SMOKE" --dataset mp2024
+python benchmark/cinn/prepare_registry.py --work-dir "$SMOKE" --models megnet_mp2024_train_130k_e_form
+python benchmark/cinn/run_accuracy_matrix.py --manifest "$SMOKE/registered_accuracy_cases.json" \
+  --gpus 0 --steps 1 --repeats 3 --warmup 1 --seed 2026 --atol 1e-5 --rtol 1e-4 \
+  --cache-root "$SMOKE/packages" --output-dir "$SMOKE/accuracy"
 ```
 
-对同一注册清单运行精度批测与原有预测/采样性能批测：
-
-```bash
-python benchmark/cinn/run_accuracy_matrix.py \
-  --gpus 1,2,3,5,6 --steps 3 --repeats 3 --warmup 1 \
-  --atol 1e-5 --rtol 1e-4 \
-  --output-dir output/cinn_accuracy
-
-python benchmark/cinn/run_registry_matrix.py \
-  --gpus 1,2,3,5,6 --repeats 3 \
-  --output_dir output/cinn_registered_performance
-```
-
-不要同时执行两条命令来比较独立性能，以免争用 GPU 或并发解压同一模型包。
 精度入口按注册权重分组：同一个包的训练、评估及 eager/CINN 在同一张 GPU 上
 顺序运行；不同注册权重可在不同 GPU 上并行。这也避免生产加载函数重复解压时，
 同一包的多个进程同时读写 checkpoint。
@@ -114,19 +165,24 @@ python benchmark/cinn/run_registry_matrix.py \
 ```bash
 # 只测训练或带标签推理
 python benchmark/cinn/run_accuracy_matrix.py \
+  --manifest "$CINN_WORK/registered_accuracy_cases.json" \
   --models chgnet_mptrj mattersim_1M --modes train
 python benchmark/cinn/run_accuracy_matrix.py \
-  --models chgnet_mptrj mattersim_1M --modes infer --eval-split test
+  --manifest "$CINN_WORK/registered_accuracy_cases.json" \
+  --models chgnet_mptrj mattersim_1M --modes infer --eval-split val
 
 # 共同覆盖两种后端的数据配置，可重复传入
 python benchmark/cinn/run_accuracy_matrix.py \
+  --manifest "$CINN_WORK/registered_accuracy_cases.json" \
   --models megnet_mp2018_train_60k_e_form \
   --override 'Dataset.train.sampler.__init_params__.batch_size=32' \
   --override 'Dataset.val.sampler.__init_params__.batch_size=32'
 
 # 恢复相同配置、参数、源码和 GPU 的成功记录
 python benchmark/cinn/run_accuracy_matrix.py \
-  --output-dir output/cinn_accuracy --resume
+  --manifest "$CINN_WORK/registered_accuracy_cases.json" \
+  --steps 1 --repeats 3 --warmup 1 --timeout 14400 --gpus 0 \
+  --cache-root "$CINN_WORK/packages/accuracy" --output-dir "$CINN_WORK/accuracy" --resume
 ```
 
 默认 `seed=2026`。`--steps` 是每轮最多缓存的真实 batch 数，数据不足时使用

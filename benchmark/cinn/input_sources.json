@@ -1,0 +1,933 @@
+{
+  "alex_mp20": {
+    "checksum": "1bbc11fb9a37cc7af5a99715851d4fee6471bc9cc4b5f1ce7c0776ee1792f759",
+    "directory": "alex_mp_20",
+    "filename": "alex_mp_20.zip",
+    "format": "csv",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/alex_mp20_structures/train.csv",
+          "inputs/alex_mp20_chemical_system/train.csv",
+          "inputs/alex_mp20_chemical_system_energy_above_hull/train.csv",
+          "inputs/alex_mp20_dft_mag_density/train.csv",
+          "inputs/alex_mp20_dft_mag_density_hhi_score/train.csv",
+          "inputs/alex_mp20_ml_bulk_modulus/train.csv",
+          "inputs/alex_mp20_space_group/train.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "cb2395bff8cd429097ed050987cf2a51b4851b212d54bc7761f19413b5efbfe1"
+      },
+      {
+        "paths": [
+          "inputs/alex_mp20_structures/val.csv",
+          "inputs/alex_mp20_chemical_system/val.csv",
+          "inputs/alex_mp20_chemical_system_energy_above_hull/val.csv",
+          "inputs/alex_mp20_ml_bulk_modulus/val.csv",
+          "inputs/alex_mp20_space_group/val.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "d1518a7fa2e0a78c8d0e7e4a0c38b3059259f51d94f6df53b02ce548e6f667f0"
+      },
+      {
+        "paths": [
+          "inputs/alex_mp20_dft_band_gap/train.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          7,
+          8,
+          11,
+          12,
+          15
+        ],
+        "sha256": "23c01803d7d2f2af2d267d69a8c9a6b66a312b29db62a36d56d41ebd83b20060"
+      },
+      {
+        "paths": [
+          "inputs/alex_mp20_dft_band_gap/val.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          4,
+          14,
+          15,
+          16,
+          19
+        ],
+        "sha256": "df8c22eb4e0aae6033b9037ca623297f307ebcd3d93675b19579a9c62fdf9354"
+      },
+      {
+        "paths": [
+          "inputs/alex_mp20_dft_mag_density/val.csv",
+          "inputs/alex_mp20_dft_mag_density_hhi_score/val.csv"
+        ],
+        "rows": [
+          1,
+          2,
+          3,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "sha256": "7c7bb03f9846da6602266be42dbbd46efb6a24f397e896320e757982c3487258"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/alex_mp_20/alex_mp_20.zip"
+  },
+  "jarvis_alex_pbe_2d_all": {
+    "checksum": "89ee61523907a1312179e7afb18fd64060413534e787f78ef871dbfb8d624e6d",
+    "filename": "alexandria_pbe_2d_2024.10.1_jarvis_tools.json.zip",
+    "format": "jarvis",
+    "outputs": [
+      {
+        "member": "alexandria_pbe_2d_2024.10.1_jarvis_tools.json",
+        "members_sha256": "f9ad749f67f57546a468e8f3019d7093618682dcb06733e8886fa50baac1be56",
+        "paths": [
+          "inputs/jarvis_comformer_jarvis_alex_pbe_2d_all_e_form/alexandria_pbe_2d_2024.10.1_jarvis_tools.json.zip"
+        ],
+        "sha256": "8c4f71a9f25dad095c31b492463bda21d8d545fa4c27ff5e2b43c10ea385785b"
+      },
+      {
+        "member": "alexandria_pbe_2d_2024.10.1_jarvis_tools.json",
+        "members_sha256": "f9ad749f67f57546a468e8f3019d7093618682dcb06733e8886fa50baac1be56",
+        "paths": [
+          "inputs/jarvis_megnet_jarvis_alex_pbe_2d_all_e_form/alexandria_pbe_2d_2024.10.1_jarvis_tools.json.zip"
+        ],
+        "sha256": "1ba8610a05e3881e567d3101ffb2fe386b83d61f06aad9cda8b671eb3cf1dc12"
+      }
+    ],
+    "url": "https://api.figshare.com/v2/file/download/49622988"
+  },
+  "jarvis_dft_2d": {
+    "checksum": "cbdb74234b4d60de2a6ea5c25cea601511a28282a5a79e96b80826bfd837f6b6",
+    "filename": "jdft_2d-4-26-2020.zip",
+    "format": "jarvis",
+    "outputs": [
+      {
+        "member": "jdft_2d-4-26-2020.json",
+        "members_sha256": "0a220bc886e34f0b154f0393afc17630616a07d4e69ec04575e01055c676c4fb",
+        "paths": [
+          "inputs/jarvis_comformer_jarvis_dft_2d_e_form/jdft_2d-4-26-2020.json.zip"
+        ],
+        "sha256": "ab6f058b46b251f81f9ba072b8b3d5704aaa01170dfc24d11614a886e691a491"
+      },
+      {
+        "member": "jdft_2d-4-26-2020.json",
+        "members_sha256": "0a220bc886e34f0b154f0393afc17630616a07d4e69ec04575e01055c676c4fb",
+        "paths": [
+          "inputs/jarvis_megnet_jarvis_dft_2d_e_form/jdft_2d-4-26-2020.json.zip"
+        ],
+        "sha256": "8c1c547c27be12c50d538a669cd7f8ce1d78c0ec6c8294974af1b29d991ac1a3"
+      },
+      {
+        "paths": [
+          "inputs/jarvis_megnet_jarvis_dft_2d_e_form/d2-12-12-2022.json.zip",
+          "inputs/jarvis_comformer_jarvis_dft_2d_e_form/d2-12-12-2022.json.zip"
+        ],
+        "sha256": "cbdb74234b4d60de2a6ea5c25cea601511a28282a5a79e96b80826bfd837f6b6"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/jarvis/jdft_2d-4-26-2020.zip"
+  },
+  "jarvis_dft_3d": {
+    "checksum": "d4c64660e9e1fa45c82bd8868a96ec10162195eed69636445972c05550d8d0d6",
+    "filename": "jdft_3d-12-12-2022.json.zip",
+    "format": "jarvis",
+    "outputs": [
+      {
+        "member": "jdft_3d-12-12-2022.json",
+        "members_sha256": "4be1b96b453c81ad47fa42d195493e0c37268bb6146c53f1d0fd90ca52fa5f1d",
+        "paths": [
+          "inputs/jarvis_comformer_jarvis_dft_3d_e_form/jdft_3d-12-12-2022.json.zip"
+        ],
+        "sha256": "cbe466df0a990dc9a632301843aed52615755ffc80715145a58b6cbeb2a73969"
+      },
+      {
+        "member": "jdft_3d-12-12-2022.json",
+        "members_sha256": "4be1b96b453c81ad47fa42d195493e0c37268bb6146c53f1d0fd90ca52fa5f1d",
+        "paths": [
+          "inputs/jarvis_megnet_jarvis_dft_3d_e_form/jdft_3d-12-12-2022.json.zip"
+        ],
+        "sha256": "b46b738f9f3653f7c1f7f84998dd31c2bacb6ed58ef289382625a282c494bf59"
+      }
+    ],
+    "url": "https://api.figshare.com/v2/file/download/38521619"
+  },
+  "md17": {
+    "checksum": "6b83e28f5f90d37931575637dc6e0c3b8e405895b7cbfed17e76b8c6a776a18a",
+    "filename": "md17.tar.gz",
+    "format": "md17",
+    "outputs": [
+      {
+        "members_sha256": "02bc3822665eb359010fed6b6005e76cd1cfa42b96212cea91829920940b3a4b",
+        "paths": [
+          "inputs/md17/aspirin/train.npz"
+        ],
+        "rows": [
+          118875,
+          90157,
+          204296,
+          190016,
+          69777,
+          107884,
+          200170,
+          167537
+        ],
+        "sha256": "5f19c121f5ad3d10991a44d31147ec02e69a9ad37cf2be9d39d277fb2dd88fc4"
+      },
+      {
+        "members_sha256": "73709bcc1c923bb9ada64c2e486090c9ff38490a066496544e084071164ae842",
+        "paths": [
+          "inputs/md17/aspirin/val.npz"
+        ],
+        "rows": [
+          5044,
+          28967,
+          207050,
+          11716,
+          45317,
+          10592,
+          41610,
+          98386
+        ],
+        "sha256": "81ef46486c8a99292f83cb9694ec2b88fdf53d73ef5e61b8fdd80658919a769d"
+      },
+      {
+        "members_sha256": "b3bd2e7993f8692a1e2e591eec33f01571c334ed0ccc5eda312226a8dc46c192",
+        "paths": [
+          "inputs/md17/benzene_old/train.npz"
+        ],
+        "rows": [
+          401788,
+          107689,
+          361419,
+          519343,
+          124316,
+          264800,
+          132002,
+          306238
+        ],
+        "sha256": "00393f219542a03b1d1fdfb41f7fdbead75fcc2b29ce32f7ac634365979e6984"
+      },
+      {
+        "members_sha256": "4e9a0f201714102ec73a55ae603d27f6350edd1aa851b6f35decea580d93db49",
+        "paths": [
+          "inputs/md17/benzene_old/val.npz"
+        ],
+        "rows": [
+          32285,
+          181647,
+          239583,
+          599524,
+          229009,
+          610744,
+          66611,
+          218833
+        ],
+        "sha256": "5f373ee5b58715b3e109fed0964e02512f3626a406e003deb839b6085d241e3f"
+      },
+      {
+        "members_sha256": "73b65582d9a11ee698a181344608bac03afc4c46d24f6a185c2733e340e55ecc",
+        "paths": [
+          "inputs/md17/ethanol/train.npz"
+        ],
+        "rows": [
+          198217,
+          459405,
+          114641,
+          476919,
+          253845,
+          387883,
+          26927,
+          492213
+        ],
+        "sha256": "d832edaa171cefd122d784e86fb367213fe9d16ede39f95a4820cc80d4e757c9"
+      },
+      {
+        "members_sha256": "aa62f236cdcdee3833d8c6640a38aec3caedd8aaf805ead6d2c5a140550afa2a",
+        "paths": [
+          "inputs/md17/ethanol/val.npz"
+        ],
+        "rows": [
+          34712,
+          144178,
+          489510,
+          194978,
+          361086,
+          438514,
+          349197,
+          30235
+        ],
+        "sha256": "503b9e71dbf3b24fb8343325c56de98feafaa2f0a1e891e3be610ff7fd776f62"
+      },
+      {
+        "members_sha256": "c33381b4b8e7cf9f93e1931b87d559d790d735bc4ecbe4caa79d3254e7639168",
+        "paths": [
+          "inputs/md17/malonaldehyde/train.npz"
+        ],
+        "rows": [
+          501619,
+          262351,
+          288638,
+          519308,
+          547240,
+          582099,
+          814884,
+          399625
+        ],
+        "sha256": "ec362dd507a11db07bc7b7b230c760f4a1297bf5d57673581fb668e581164ca4"
+      },
+      {
+        "members_sha256": "542b325b807019ae7a16f736ec467e8d625ca2c3484f410f3764ae4e8b3802c5",
+        "paths": [
+          "inputs/md17/malonaldehyde/val.npz"
+        ],
+        "rows": [
+          755114,
+          392288,
+          483752,
+          632678,
+          827102,
+          588986,
+          356347,
+          989628
+        ],
+        "sha256": "bfe7a7015c13186c6d15680c3c70b375b95b6194c6934b74e8131b7b22c351bb"
+      },
+      {
+        "members_sha256": "8431d8245d428e1ae797e180f059833e57655e0dfe529347690da191dd410304",
+        "paths": [
+          "inputs/md17/naphthalene/train.npz"
+        ],
+        "rows": [
+          104200,
+          297000,
+          149087,
+          257112,
+          236625,
+          68893,
+          213250,
+          117243
+        ],
+        "sha256": "16a6285f7fe97ceb206aa70703fd1a5f00d9d791f33dc1bbea1d2356570eb697"
+      },
+      {
+        "members_sha256": "6d0278995751ee14f3771db928454d630d85ae33f31d0b2a542ebc6d261ff89c",
+        "paths": [
+          "inputs/md17/naphthalene/val.npz"
+        ],
+        "rows": [
+          119477,
+          189336,
+          102440,
+          131442,
+          170672,
+          259558,
+          172555,
+          156339
+        ],
+        "sha256": "ce6e812f23ce066ffb91808911ff60cb4cc36f8a4360fc3fcc6c865ec7c9e2f9"
+      },
+      {
+        "members_sha256": "48a935233673bc07f979036f83c0006d9ba8369a436ddf32b812ad3873860a95",
+        "paths": [
+          "inputs/md17/salicylic/train.npz"
+        ],
+        "rows": [
+          210643,
+          158930,
+          184733,
+          8696,
+          175455,
+          82817,
+          212474,
+          278265
+        ],
+        "sha256": "8b656fd329cbc0e5730e9650029f4f383200d8c12612b34251b2f6e1f8f6abdd"
+      },
+      {
+        "members_sha256": "03be3b65d2a623b39b16149fe336b488fef84761accacd099c022b6dfe7f07ab",
+        "paths": [
+          "inputs/md17/salicylic/val.npz"
+        ],
+        "rows": [
+          217058,
+          282876,
+          184731,
+          230232,
+          130084,
+          3646,
+          295313,
+          111220
+        ],
+        "sha256": "99932c0d4b5c1f9faff68258811dfd2b3aa3330acb6461f1369bbad937de6c90"
+      },
+      {
+        "members_sha256": "726861d2b40955cd8d7c5287bcf31e84e4e22948a4852b14e607bf790ced5df6",
+        "paths": [
+          "inputs/md17/toluene/train.npz"
+        ],
+        "rows": [
+          84247,
+          150357,
+          195115,
+          391147,
+          108935,
+          405401,
+          271218,
+          277971
+        ],
+        "sha256": "d88bc931eef91ff25c7d719cedf5f58e7f118d48ed3263316c1feb9596e64e51"
+      },
+      {
+        "members_sha256": "cc4c5aec426455888fe8c953209071acf24307ccc7c548bc730972c62784bf89",
+        "paths": [
+          "inputs/md17/toluene/val.npz"
+        ],
+        "rows": [
+          303283,
+          10258,
+          111024,
+          92901,
+          67001,
+          397147,
+          59333,
+          190235
+        ],
+        "sha256": "7f82ae31ab2960723c322927f2ff53f7d128be2f6e8a31015d3af73ba3a93c8c"
+      },
+      {
+        "members_sha256": "bcaf5fed0106cc7a6097964dc8ee117b35148e0cbe3f4b17e241829a2f536a47",
+        "paths": [
+          "inputs/md17/uracil/train.npz"
+        ],
+        "rows": [
+          37527,
+          55705,
+          60471,
+          57273,
+          68770,
+          52521,
+          100409,
+          35056
+        ],
+        "sha256": "d170df51001414d0df3fdb2149ffaa41ed0018b0c2708467ae31231ff570e985"
+      },
+      {
+        "members_sha256": "1bb227180cde58ebe4773732f5c19fc9af8faec705029bead57ecb9ca9cd59ac",
+        "paths": [
+          "inputs/md17/uracil/val.npz"
+        ],
+        "rows": [
+          54674,
+          122453,
+          20066,
+          78849,
+          124106,
+          77075,
+          129771,
+          9639
+        ],
+        "sha256": "dd8aefde046cd0edd70b0aa90397ca54255b00d0195da361ce5441b815fa8c61"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/MD17/md17.tar.gz"
+  },
+  "mp20": {
+    "checksum": "0d4c36436722d3f0d962d2d6ed11b09411b76e134f64f74a2c621facf44e1ceb",
+    "directory": "mp_20",
+    "filename": "mp_20.zip",
+    "format": "csv",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/mp20_structures/train.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "aef822589a47d4fab3b632724e9c40b8eadcfd0306245d98a9742640332d8934"
+      },
+      {
+        "paths": [
+          "inputs/mp20_structures/val.csv",
+          "inputs/csp_sample_diffcsp_mp20/val.csv",
+          "inputs/csp_sample_mattergen_mp20_csp/val.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "7e062ae567812d6ee3004afdfe777fadf84aa946e5bdabfaa3f059d8c95a7713"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp_20/mp_20.zip"
+  },
+  "mp2018": {
+    "checksum": "97be46b691d7cae77ee1da5416425a33bba1bf364fecd799bdbc7de0af02c9fe",
+    "directory": "mp2018_train_60k",
+    "filename": "mp2018_train_60k.zip",
+    "format": "mp2018",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/mp2018_G/train.json",
+          "inputs/mp2018_K/train.json"
+        ],
+        "rows": [
+          74
+        ],
+        "sha256": "a6a034211f4bff4d9474e8deb43aaedebb27ef27bbdfcfb6ceb2f9e0f8d6da00"
+      },
+      {
+        "paths": [
+          "inputs/mp2018_G/val.json",
+          "inputs/mp2018_K/val.json"
+        ],
+        "rows": [
+          154
+        ],
+        "sha256": "e3f7da28d2522a5f4462c328ba1e07155ef8a9a7250924f7f2b674eb26a6247a"
+      },
+      {
+        "paths": [
+          "inputs/mp2018_band_gap/train.json",
+          "inputs/mp2018_formation_energy_per_atom/train.json"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "2a0801830e2f6beac81a42c2cb8bc5f17ec56c14b6766dc3f18f30e3d9280054"
+      },
+      {
+        "paths": [
+          "inputs/mp2018_band_gap/val.json",
+          "inputs/mp2018_formation_energy_per_atom/val.json"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "296157cba467b71e0efb73d07b186e14054b770badc3aa5dcf13bafc5cdbb4c3"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp2018/mp2018_train_60k.zip"
+  },
+  "mp2024": {
+    "checksum": "86389fd445e9f787ecf0de9e8ca0b711f3ed6c08e02afce0d5b3b89e86f3bf70",
+    "directory": "mp2024_train_130k",
+    "filename": "mp2024_train_130k.zip",
+    "format": "mp2024",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/mp2024_formation_energy_per_atom/mp2024_train.txt"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          8
+        ],
+        "sha256": "73411f4d269e7d562b820c83e83105f7e6fdc60c46f3238cd310552dc9edd040"
+      },
+      {
+        "paths": [
+          "inputs/mp2024_formation_energy_per_atom/mp2024_val.txt"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "58bd788b25bc3fa6bd3d542c3f8614c077c11d097d2f6f50301c8db65818186d"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp2024/mp2024_train_130k.zip"
+  },
+  "mp20cs": {
+    "checksum": "f28f8d66b8370363e28e4fdd934e6ad0f8615dc0d3620570ebc9fe1bf73dea89",
+    "directory": "mp_20_mattergen",
+    "filename": "mp_20_chemical_system.zip",
+    "format": "csv",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/mp20cs_structures/train.csv",
+          "inputs/mp20cs_chemical_system/train.csv",
+          "inputs/mp20cs_dft_band_gap/train.csv",
+          "inputs/mp20cs_dft_mag_density/train.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "0b7c8305b76c5dc6817c08fa2081d2e8391af26f20a4ee56b251cee37a491d1b"
+      },
+      {
+        "paths": [
+          "inputs/mp20cs_structures/val.csv",
+          "inputs/mp20cs_chemical_system/val.csv",
+          "inputs/mp20cs_dft_band_gap/val.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "sha256": "dcd23b18cf7562a92f0268c8d2ac66210aed6321099e3347d85c88e1c7574c19"
+      },
+      {
+        "paths": [
+          "inputs/mp20cs_dft_bulk_modulus/train.csv"
+        ],
+        "rows": [
+          13,
+          21,
+          23,
+          24,
+          30,
+          35,
+          38,
+          51
+        ],
+        "sha256": "96b0eb2fafa4814cd01c392232f3d130d3ead3905b70558cd1b5952e870e70a4"
+      },
+      {
+        "paths": [
+          "inputs/mp20cs_dft_bulk_modulus/val.csv"
+        ],
+        "rows": [
+          3,
+          20,
+          33,
+          40,
+          41,
+          43,
+          44,
+          52
+        ],
+        "sha256": "47175e6c7b60d05a50002ac294300d91c6fc31d60714d02a68ff5563df0e8717"
+      },
+      {
+        "paths": [
+          "inputs/mp20cs_dft_mag_density/val.csv"
+        ],
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          8
+        ],
+        "sha256": "2c2be7490c84cc8e7bb4780753b1419022e128b25702cd8bf76a339bd85b14b2"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp_20/mp_20_chemical_system.zip"
+  },
+  "mptrj": {
+    "checksum": "3a037e2401db78e51c0b6cf62a30336012ce42e8280e5287bce3ab43d9fe3820",
+    "filename": "MPtrj_2022.9_full.zip",
+    "format": "mptrj",
+    "frames": {
+      "train": [
+        "mp-654105/mp-654105-0-2",
+        "mp-654105/mp-654105-0-1",
+        "mp-654105/mp-654105-1-8",
+        "mp-654105/mp-654105-1-7",
+        "mp-654105/mp-654105-1-6",
+        "mp-1180702/mp-1237597-0-2",
+        "mp-1180702/mp-1237597-0-1",
+        "mp-1180702/mp-1237597-0-0",
+        "mp-1180702/mp-1237597-1-6",
+        "mp-1180702/mp-1237597-1-4",
+        "mp-685442/mp-685442-0-2",
+        "mp-685442/mp-685442-0-0",
+        "mp-685442/mp-685442-1-93",
+        "mp-685442/mp-685442-1-92",
+        "mp-685442/mp-685442-1-91",
+        "mp-1188617/mp-1887501-0-0",
+        "mp-1215087/mp-1215087-0-4",
+        "mp-1215087/mp-1215087-0-3",
+        "mp-1215087/mp-1215087-0-2",
+        "mp-1215087/mp-1215087-0-1",
+        "mp-1215087/mp-1215087-0-0",
+        "mp-1519127/mp-1519127-0-2",
+        "mp-1519127/mp-1519127-0-1",
+        "mp-758806/mp-758806-0-2",
+        "mp-758806/mp-758806-0-1",
+        "mp-758806/mp-758806-0-0",
+        "mp-758806/mp-758806-1-0",
+        "mp-1097221/mp-1097221-1-8",
+        "mp-1097221/mp-1355208-0-0",
+        "mp-28911/mp-724769-0-0",
+        "mp-28911/mp-28911-0-9",
+        "mp-28911/mp-28911-0-8"
+      ],
+      "val": [
+        "mp-1335238/mvc-14380-0-4",
+        "mp-1335238/mvc-14380-0-3",
+        "mp-30660/mp-934908-0-0",
+        "mp-30660/mp-30660-0-2",
+        "mp-1202430/mp-1871134-0-0",
+        "mp-1101038/mp-1842643-0-0",
+        "mp-1028083/mp-1028083-0-12",
+        "mp-1028083/mp-1028083-0-9",
+        "mp-759251/mp-851449-0-0",
+        "mp-759251/mp-759251-0-1",
+        "mp-1233297/mp-1233297-0-0",
+        "mp-1233297/mp-1233330-1-30",
+        "mp-1044807/mvc-9640-0-2",
+        "mp-1044807/mvc-9640-0-1",
+        "mp-774186/mp-774186-0-2",
+        "mp-774186/mp-774186-0-1",
+        "mp-23411/mp-664858-0-0",
+        "mp-23411/mp-23411-1-21",
+        "mp-19303/mp-1271527-0-0",
+        "mp-19303/mp-1271527-1-15",
+        "mp-570112/mp-933035-0-0",
+        "mp-570112/mp-570112-0-2",
+        "mp-864955/mp-864955-0-0",
+        "mp-864955/mp-864955-1-1",
+        "mp-754913/mp-770615-0-2",
+        "mp-754913/mp-770615-0-0",
+        "mp-1026841/mp-1026841-0-3",
+        "mp-1026841/mp-1026841-0-2",
+        "mp-643903/mp-643903-0-74",
+        "mp-643903/mp-643903-0-72",
+        "mp-22740/mp-917193-0-0",
+        "mp-22740/mp-22740-0-4"
+      ]
+    },
+    "outputs": [
+      {
+        "paths": [
+          "inputs/mptrj/train.json"
+        ],
+        "sha256": "4b5b37800e46d476f05955b0ab0cdce4b76237770470a7730e3716a31c3d34c5"
+      },
+      {
+        "paths": [
+          "inputs/mptrj/val.json"
+        ],
+        "sha256": "33b20917ce1700a2eea14a6b35db7a0af7873237ea25ce354f2d54fa2a49e7bd"
+      },
+      {
+        "paths": [
+          "inputs/potential/train.xyz"
+        ],
+        "sha256": "0883602314243d884ce4abf26f713450337435a300a2b0a18911d93088d0eb66"
+      },
+      {
+        "paths": [
+          "inputs/potential/val.xyz"
+        ],
+        "sha256": "0ecc74e02de468e541e265b2bf99059e2cf3fe43070edcd37ad0e833e3d32311"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mptrj/MPtrj_2022.9_full.zip"
+  },
+  "msd_nmr": {
+    "checksum": "946fab559080945501fbfaaaca64aac5ddea17082796a8214410ec545583c839",
+    "directory": "msd_nmr/msd_nmr_nless15",
+    "filename": "msd_nmr.zip",
+    "format": "msd_nmr",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/diffnmr/train.csv"
+        ],
+        "sha256": "445bbc40f3cd567bced8c4e69549296aeb933b2669d97c6edb0da5048f480409"
+      },
+      {
+        "paths": [
+          "inputs/diffnmr/statistics_no_h.pdparams"
+        ],
+        "sha256": "bb0444e5289330d04b0cd5ca0db7288074bc9a5a0c35b8cfe69409fb0af605f6"
+      },
+      {
+        "paths": [
+          "inputs/diffnmr/val.csv"
+        ],
+        "sha256": "456877265292a70d9965b883530f7c6ddd6e56910b556bd03c94f63624cb9004"
+      },
+      {
+        "paths": [
+          "inputs/diffnmr_full/train.csv"
+        ],
+        "sha256": "7e22e4b62010b37eb591d4d54828644fc0de5190a141abdfb2c4fd9c97cf7fc6"
+      },
+      {
+        "paths": [
+          "inputs/diffnmr_full/val.csv"
+        ],
+        "sha256": "3d0bb827b0933844aa4ead520f95bf71a10ac68aa999fa2ff82f20c2316935c8"
+      },
+      {
+        "paths": [
+          "inputs/diffnmr_full/test.csv"
+        ],
+        "sha256": "424cba2d3b165ffebff23f690b2b800dc470098b151de551d13150c6e4305aa2"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/msd/msd_nmr.zip"
+  },
+  "qm9": {
+    "checksum": "a862e448d49beef3f67956bdc8e32c4bc18d5867d3d3b046b6fcf1625903f1d3",
+    "filename": "qm9_eV.npz",
+    "format": "qm9",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/qm9_Cv/train.csv",
+          "inputs/qm9_G/train.csv",
+          "inputs/qm9_H/train.csv",
+          "inputs/qm9_U/train.csv",
+          "inputs/qm9_U0/train.csv",
+          "inputs/qm9_alpha/train.csv",
+          "inputs/qm9_gap/train.csv",
+          "inputs/qm9_homo/train.csv",
+          "inputs/qm9_lumo/train.csv",
+          "inputs/qm9_mu/train.csv",
+          "inputs/qm9_r2/train.csv",
+          "inputs/qm9_zpve/train.csv"
+        ],
+        "sha256": "77099c6ca149122e8b7316fc14747c24cfd585878a5a1bcd7eaa5e51cd0d0175"
+      },
+      {
+        "paths": [
+          "inputs/qm9_Cv/val.csv",
+          "inputs/qm9_G/val.csv",
+          "inputs/qm9_H/val.csv",
+          "inputs/qm9_U/val.csv",
+          "inputs/qm9_U0/val.csv",
+          "inputs/qm9_alpha/val.csv",
+          "inputs/qm9_gap/val.csv",
+          "inputs/qm9_homo/val.csv",
+          "inputs/qm9_lumo/val.csv",
+          "inputs/qm9_mu/val.csv",
+          "inputs/qm9_r2/val.csv",
+          "inputs/qm9_zpve/val.csv"
+        ],
+        "sha256": "f73d9fb8981ab11344358f518b210b59fbd7a67e804ab552c47300cef00da429"
+      }
+    ],
+    "url": "https://raw.githubusercontent.com/gasteigerjo/dimenet/66a8168ddb3c6e972977c7fb7d2143d6baee1402/data/qm9_eV.npz"
+  },
+  "sfin_bf": {
+    "checksum": "576912c66076fecc9c8852cd17cdde6935d7683f6aaf54b38b364e128ebfdbea",
+    "directory": "sfin_bf",
+    "filename": "sfin_bf.zip",
+    "format": "sfin",
+    "outputs": [
+      {
+        "paths": [
+          "datasets/sfin_bf/sfin_bf/train"
+        ],
+        "sha256": "c1a5b91b3c560fc54e90b9c4f6908bb3eaf7aa66c558988a3f0a4a58e9dbd1b0"
+      },
+      {
+        "paths": [
+          "datasets/sfin_bf/sfin_bf/test"
+        ],
+        "sha256": "620eb6cf3c1a6c7cdf064b1d67cb5c8b337668e42ff26abd63144f97d7d6cae6"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/SFIN/sfin_bf.zip"
+  },
+  "sfin_haadf": {
+    "checksum": "6883551eb6b009a04ba1a3eb186ce88af8fe66cc37aeeff9166f72c29225a50b",
+    "directory": "sfin_haadf",
+    "filename": "sfin_haadf.zip",
+    "format": "sfin",
+    "outputs": [
+      {
+        "paths": [
+          "datasets/sfin_haadf/sfin_haadf/train"
+        ],
+        "sha256": "8b4c557e50b78cc5f9d759d744daac770be8ceea02f672a25a3f7fecbbf591c8"
+      },
+      {
+        "paths": [
+          "datasets/sfin_haadf/sfin_haadf/test"
+        ],
+        "sha256": "702f5c62dfce3a61c7ec85ca6a02a2412a0637f4719622de45918632e57a4af2"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/SFIN/sfin_haadf.zip"
+  }
+}
