@@ -198,6 +198,41 @@ class RegisteredWorkerTests(unittest.TestCase):
         self.assertEqual(config["Dataset"]["val"]["source"], "custom_val")
         self.assertEqual(config["Model"], self.registered["Model"])
 
+    def test_sot_evidence_excludes_unexecuted_phi_and_old_programs(self):
+        obj = types.SimpleNamespace
+
+        def wrapper(names, *, first=False, cinn=True):
+            ops = [obj(name=lambda name=name: name) for name in names]
+            forward = obj(global_block=lambda: obj(ops=ops))
+            partial = obj(
+                _backend=obj(is_cinn=lambda: cinn), program=obj(forward_program=forward)
+            )
+            return obj(is_first_call=first, is_training=True, partial_program=partial)
+
+        jit = ["cinn_runtime.jit_kernel", "pd_kernel.phi_kernel"]
+        cache = {
+            1: wrapper(jit),
+            2: wrapper(jit, first=True),
+            3: wrapper(jit, cinn=False),
+            4: wrapper(jit),
+            5: wrapper(["pd_op.add"]),
+        }
+        self.assertEqual(self.worker.sot_training_evidence(cache, {1}), (2, 1))
+
+    def test_missing_sot_observer_preserves_training_failure(self):
+        key = "paddle.jit.sot.symbolic.compile_cache"
+        provenance = {}
+        with patch.dict(sys.modules, {key: None}):
+            with self.assertRaisesRegex(RuntimeError, "unsupported gradient"):
+                with self.worker.verify_mlip_sot_training(provenance, True):
+                    raise RuntimeError("unsupported gradient")
+            with self.assertRaisesRegex(RuntimeError, "Cannot verify SOT"):
+                with self.worker.verify_mlip_sot_training({}, True):
+                    pass
+            with self.worker.verify_mlip_sot_training({}, False):
+                pass
+        self.assertIn("sot_evidence_error", provenance)
+
     def test_default_ast_options_are_the_same_for_both_backend_configs(self):
         eager, _, _ = self.load(backend="eager")
         cinn, _, _ = self.load(backend="cinn")

@@ -35,6 +35,7 @@ from accuracy_report import validate_record
 from accuracy_report import write_report
 from common import enumerate_registered_cases
 from common import execution_overrides
+from common import mlip_train_overrides
 from common import supported_models
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -188,6 +189,8 @@ def run_worker(request: dict, path: Path, gpu: str, timeout: float) -> None:
             stage = read_record(stage_path)
             if isinstance(stage.get("stage"), str):
                 record["failed_stage"] = stage["stage"]
+            if stage.get("capture_method") in {"eager", "ast", "sot"}:
+                record["capture_method"] = stage["capture_method"]
         if (
             child_exit_failure
             and record.get("status") == "unconfigured"
@@ -252,6 +255,11 @@ def main():
         "--output-dir", type=Path, default=ROOT / "output/cinn_accuracy"
     )
     parser.add_argument("--gpus", default="0")
+    parser.add_argument(
+        "--mlip-train-capture",
+        choices=("ast", "sot"),
+        help="Select capture for CHGNet, MatterSim and SphereNet MD17 training",
+    )
     parser.add_argument(
         "--cache-root", type=Path, help="Private per-case package extraction root"
     )
@@ -329,12 +337,21 @@ def main():
                 job["cache_root"] = str(args.cache_root.expanduser().resolve())
             # Select the same capture policy for both backend requests before
             # hashing the shared workflow. Explicit experiments still win.
+            try:
+                overrides = mlip_train_overrides(
+                    case.get("registered_model"),
+                    mode,
+                    args.mlip_train_capture,
+                    case["overrides"] + args.override,
+                )
+            except ValueError as error:
+                parser.error(str(error))
             job["overrides"] = [
                 value
                 for value in execution_overrides(
                     case.get("registered_model", case["name"]),
                     "cinn",
-                    case["overrides"] + args.override,
+                    overrides,
                 )
                 if value.partition("=")[0].strip() != "Execution.backend"
             ]

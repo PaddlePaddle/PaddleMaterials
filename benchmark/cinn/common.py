@@ -123,6 +123,29 @@ def default_weights_name(model_name: str) -> str | None:
     return "best.pdparams" if model_name == "diffnmr_msdnmr_nless15" else None
 
 
+def mlip_train_overrides(registered_model, mode, capture, overrides):
+    """Select capture only for registered force/stress training pairs."""
+    if (
+        not capture
+        or not registered_model
+        or mode != "train"
+        or not requires_full_graph(registered_model)
+    ):
+        return list(overrides)
+    value = "true" if capture == "ast" else "false"
+    for setting in overrides:
+        key, _, explicit = setting.partition("=")
+        key = key.strip()
+        if key == FULL_GRAPH_OPTION and explicit.strip().lower() == value:
+            continue
+        if key in {"Execution", "Execution.__init_params__", FULL_GRAPH_OPTION}:
+            raise ValueError(
+                f"--mlip-train-capture {capture} sets {FULL_GRAPH_OPTION}={value}; "
+                f"remove the overlapping override {setting!r}"
+            )
+    return [*overrides, f"{FULL_GRAPH_OPTION}={value}"]
+
+
 def execution_overrides(
     model_name: str, backend: str, overrides: Sequence[str] = ()
 ) -> list[str]:

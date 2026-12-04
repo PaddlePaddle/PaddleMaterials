@@ -94,6 +94,16 @@ def validate_record(record: dict) -> None:
             key.startswith(f"cinn:{mode}:") for key in record.get("runtime_keys", [])
         ):
             raise ValueError("No compiled CINN runtime for the measured mode")
+        if record.get("capture_method") == "sot" and record["mode"] == "train":
+            from common import requires_full_graph
+
+            if requires_full_graph(record.get("registered_model") or "") and any(
+                type(record.get(key)) is not int or record[key] < 1
+                for key in ("sot_train_graphs", "sot_forward_jit_kernels")
+            ):
+                raise ValueError(
+                    "No verified SOT training forward with a CINN JIT kernel"
+                )
     if (
         record.get("comparison_kind") == "sample_output_parity"
         or record.get("metric_source") == "Sample.metrics"
@@ -217,6 +227,9 @@ def compare_pair(
         "status": "invalid",
         "eager_status": (eager or {}).get("status"),
         "cinn_status": (cinn or {}).get("status"),
+        "cinn_capture": (cinn or {}).get("capture_method"),
+        "sot_train_graphs": (cinn or {}).get("sot_train_graphs"),
+        "sot_forward_jit_kernels": (cinn or {}).get("sot_forward_jit_kernels"),
         "comparison_kind": source.get(
             "comparison_kind",
             "sample_output_parity"
@@ -612,6 +625,9 @@ def write_report(
         "loss_accuracy",
         "metric_accuracy",
         "comparison_kind",
+        "cinn_capture",
+        "sot_train_graphs",
+        "sot_forward_jit_kernels",
         "inference_scope",
         "output_accuracy",
         "scientific_metric_status",

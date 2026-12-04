@@ -53,6 +53,25 @@ CHGNet、MatterSim 和 SphereNet MD17 的 CINN 默认使用 AST
 未设置 `full_graph` 时使用 SOT。显式 `--override Execution.__init_params__.full_graph=...` 可覆盖默认选择；
 同一编译配置会应用到两种后端的共同工作流，执行后端仍由调度器统一指定。
 
+需要单独对照 MLIP 训练的 AST 和 SOT 时，可在同一份清单上分别运行以下命令。
+`--mlip-train-capture` 只选择注册的 CHGNet、MatterSim、SphereNet MD17 的**训练**
+捕获方式。全量任务同时包含训练与推理时，推理继续使用原注册策略。
+示例沿用下节准备好的 `CINN_WORK`。
+
+```bash
+for capture in ast sot; do
+  python benchmark/cinn/run_accuracy_matrix.py \
+    --manifest "$CINN_WORK/registered_accuracy_cases.json" \
+    --models chgnet_mptrj mattersim_1M mattersim_5M spherenet_md17_aspirin \
+    --modes train --mlip-train-capture "$capture" --gpus 0 \
+    --steps 1 --repeats 3 --warmup 1 --atol 1e-5 --rtol 1e-4 \
+    --cache-root "$CINN_WORK/packages/accuracy" --output-dir "$CINN_WORK/mlip-$capture"
+done
+```
+
+两种捕获方式均保留注册权重、真实标签和反向传播。逐后端记录与失败阶段可用于
+区分编译或梯度错误以及执行完成后的 loss 超限。不同模式使用独立结果目录。
+
 ## 在新机器复现全量批测
 
 在 Linux NVIDIA GPU 机器上检出本 PR 的完整源码。从 GitHub 检出评审中的版本可用

@@ -33,9 +33,11 @@ import subprocess
 import time
 import traceback
 from collections.abc import Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
 from accuracy_report import SCHEMA_VERSION
+from common import requires_full_graph
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -572,11 +574,76 @@ def fingerprint(value) -> str:
     return digest.hexdigest()
 
 
+def sot_training_evidence(cache, before):
+    """Inspect completed Paddle SOT forwards, outside the timed workload.
+
+    In Paddle 3.3.1 FallbackWrapper clears is_first_call after sot_call returns.
+    The forward PIR passed to run_program then contains lowered CINN JIT ops.
+    Count distinct top-level JIT nodes, not GPU launches or backward graphs.
+    """
+    graphs = kernels = 0
+    for key, wrapper in cache.items():
+        if key in before or wrapper.is_first_call or not wrapper.is_training:
+            continue
+        partial = wrapper.partial_program
+        if not partial._backend.is_cinn():
+            continue
+        graphs += 1
+        nodes = partial.program.forward_program.global_block().ops
+        kernels += sum(op.name() == "cinn_runtime.jit_kernel" for op in nodes)
+    return graphs, kernels
+
+
+@contextmanager
+def verify_mlip_sot_training(provenance, enabled):
+    if not enabled:
+        yield
+        return
+    try:
+        from paddle.jit.sot.symbolic.compile_cache import CompileSIRCache
+
+        cache = CompileSIRCache().cache
+        before = {key for key, item in cache.items() if not item.is_first_call}
+    except (ImportError, AttributeError, TypeError) as error:
+        # Run the measurement even if this Paddle build lacks the observer.
+        # A model/compiler exception should retain its original diagnostic.
+        provenance["sot_evidence_error"] = str(error)
+        cache = None
+    try:
+        yield
+    finally:
+        if cache is not None:
+            try:
+                graphs, kernels = sot_training_evidence(cache, before)
+                provenance.update(
+                    sot_train_graphs=graphs, sot_forward_jit_kernels=kernels
+                )
+            except Exception as error:  # noqa: BLE001
+                provenance["sot_evidence_error"] = str(error)
+    if "sot_evidence_error" in provenance:
+        raise RuntimeError(
+            "Cannot verify SOT execution with this Paddle build: "
+            + provenance["sot_evidence_error"]
+        )
+    if not provenance["sot_forward_jit_kernels"]:
+        raise RuntimeError(
+            f"Observed {provenance['sot_train_graphs']} SOT training graphs "
+            "and no forward CINN JIT kernel"
+        )
+
+
 def stage_progress(output, provenance, stage):
     """Leave the last active stage available even after a killed worker."""
     provenance["stage"] = stage
     output.with_suffix(".stage.json").write_text(
-        json.dumps({"stage": stage, "updated_at_unix": time.time()}) + "\n"
+        json.dumps(
+            {
+                "stage": stage,
+                "updated_at_unix": time.time(),
+                "capture_method": provenance.get("capture_method"),
+            }
+        )
+        + "\n"
     )
 
 
@@ -1025,6 +1092,13 @@ def build_workflow(request, output, provenance=None):
         compute_metric_func_dict=metrics if uses_metric_functions else None,
         execution_config=execution,
     )
+    capture = "eager"
+    if request["backend"] == "cinn":
+        options = execution.get("__init_params__") or {}
+        if requires_full_graph(request.get("registered_model") or ""):
+            options = model.get_runtime_options("cinn")
+        capture = "ast" if options.get("full_graph", False) else "sot"
+    provenance["capture_method"] = capture
     if metrics and not uses_metric_functions:
         trainer.attach_metrics(
             config["Metric"], model=model, dataset_infos=dataset_infos, clip=clip
@@ -1080,19 +1154,27 @@ def build_workflow(request, output, provenance=None):
         )
 
     trainer.state = TrainerState(epoch=1)
-    result = measure_passes(
-        run,
-        paddle.device.synchronize,
-        reset,
-        warmup=request["warmup"],
-        repeats=request["repeats"],
-        require_metric=not train_mode,
-        sample_metric=sample_metric,
-        stage_callback=lambda stage: stage_progress(output, provenance, stage),
+    verify_sot = (
+        train_mode
+        and capture == "sot"
+        and requires_full_graph(request.get("registered_model") or "")
     )
-    keys = [
-        ":".join(map(str, key)) for key in sorted(getattr(model, "_runtime_cache", {}))
-    ]
+    with verify_mlip_sot_training(provenance, verify_sot):
+        result = measure_passes(
+            run,
+            paddle.device.synchronize,
+            reset,
+            warmup=request["warmup"],
+            repeats=request["repeats"],
+            require_metric=not train_mode,
+            sample_metric=sample_metric,
+            stage_callback=lambda stage: stage_progress(output, provenance, stage),
+        )
+        keys = [
+            ":".join(map(str, key))
+            for key in sorted(getattr(model, "_runtime_cache", {}))
+        ]
+        provenance["runtime_keys"] = keys
     if request["backend"] == "cinn":
         mode = "train" if train_mode else "eval"
         if not any(key.startswith(f"cinn:{mode}:") for key in keys):
@@ -1104,7 +1186,6 @@ def build_workflow(request, output, provenance=None):
         initial_state_hash=state_hash,
         batch_hash=batch_hash,
         steps=len(batches),
-        runtime_keys=keys,
         device=paddle.get_device(),
         cuda_visible_devices=os.environ.get("CUDA_VISIBLE_DEVICES"),
         paddle_version=paddle.__version__,

@@ -159,6 +159,22 @@ class RegistryCatalogueTests(unittest.TestCase):
                     ["Execution.backend=cinn"],
                 )
 
+    def test_mlip_train_capture_is_scoped_to_registered_training(self):
+        choose = self.common.mlip_train_overrides
+        key = self.common.FULL_GRAPH_OPTION
+        for name in ("chgnet_mptrj", "mattersim_5M", "spherenet_md17_aspirin"):
+            self.assertEqual(choose(name, "train", "sot", []), [key + "=false"])
+            self.assertEqual(choose(name, "train", "ast", []), [key + "=true"])
+            self.assertEqual(choose(name, "infer", "sot", []), [])
+            self.assertEqual(choose(name, "train", None, []), [])
+        for name in (None, "megnet_mp2018_train_60k_G"):
+            self.assertEqual(choose(name, "train", "sot", []), [])
+        self.assertEqual(
+            choose("chgnet_mptrj", "train", None, [key + "=true"]), [key + "=true"]
+        )
+        with self.assertRaisesRegex(ValueError, "full_graph"):
+            choose("chgnet_mptrj", "train", "sot", [key + "=true"])
+
     def test_explicit_capture_override_is_preserved_but_backend_is_authoritative(self):
         supplied = [
             "Execution.__init_params__.full_graph=false",

@@ -68,6 +68,17 @@ class AccuracyReportTests(unittest.TestCase):
     def setUp(self):
         self.report = load_script("accuracy_report")
 
+    def test_mlip_sot_training_requires_evidence_of_a_jit_forward(self):
+        cinn = record("cinn", "train")
+        cinn.update(registered_model="chgnet_mptrj", capture_method="sot")
+        cinn.update({key: "a" * 64 for key in self.report.REGISTERED_HASH_FIELDS})
+        for graphs, kernels in ((None, None), (0, 0), (3, 0), (0, 1), (True, 1)):
+            cinn.update(sot_train_graphs=graphs, sot_forward_jit_kernels=kernels)
+            with self.assertRaisesRegex(ValueError, "No verified SOT"):
+                self.report.validate_record(cinn)
+        cinn.update(sot_train_graphs=3, sot_forward_jit_kernels=1)
+        self.report.validate_record(cinn)
+
     def test_inference_checks_loss_and_metric_and_reports_speedup(self):
         row = self.report.compare_pair(record("eager"), record("cinn"), 1e-5, 1e-4)
         self.assertEqual(row["status"], "passed")
