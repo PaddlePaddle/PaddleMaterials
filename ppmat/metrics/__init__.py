@@ -31,21 +31,11 @@ __all__ = [
 
 
 class IgnoreNanMetricWrapper:
-    """Compute a metric while ignoring ``nan`` labels.
-
-    Predictions and labels must have matching shapes. Layout conversion belongs
-    at the dataset or model boundary, where the tensor semantics are known.
-    """
-
     def __init__(self, **metric_cfg):
         self._metric_cfg = metric_cfg
         self._metric = build_metric(self._metric_cfg)
 
     def __call__(self, pred, label):
-        if pred.shape != label.shape:
-            raise ValueError(
-                f"pred shape {list(pred.shape)} != label shape {list(label.shape)}."
-            )
 
         valid_value_indices = ~paddle.isnan(label)
         valid_label = label[valid_value_indices]
