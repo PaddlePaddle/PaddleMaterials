@@ -68,7 +68,7 @@ def test_mace_predict_returns_finite_energy_force_stress(mace_model, structure):
         ("stress", [1, 3, 3]),
     ]:
         assert list(pred[name].shape) == shape
-        assert np.isfinite(pred[name].numpy()).all()
+        assert np.isfinite(pred[name]).all()
 
 
 def test_mace_force_matches_energy_gradient(mace_model, structure):
@@ -79,9 +79,9 @@ def test_mace_force_matches_energy_gradient(mace_model, structure):
         displaced = structure.copy()
         displaced.translate_sites(1, [sign * delta, 0.0, 0.0], frac_coords=False)
         energy_per_atom = mace_model.predict(_graph(displaced))["energy_per_atom"]
-        energies.append(float(energy_per_atom.numpy()[0, 0]) * len(displaced))
+        energies.append(float(energy_per_atom[0, 0]) * len(displaced))
     finite_difference_force = -(energies[1] - energies[0]) / (2 * delta)
-    analytic_force = float(mace_model.predict(_graph(structure))["force"].numpy()[1, 0])
+    analytic_force = float(mace_model.predict(_graph(structure))["force"][1, 0])
     np.testing.assert_allclose(
         analytic_force, finite_difference_force, rtol=0.03, atol=2e-3
     )

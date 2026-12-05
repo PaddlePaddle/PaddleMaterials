@@ -497,9 +497,17 @@ class MACE(nn.Layer):
         return {"loss_dict": loss_dict, "pred_dict": prediction}
 
     def predict(self, data):
-        """Return standardized Paddle tensor predictions for Predictor."""
-        return self.forward(
+        """Return standardized predictions for Predictor."""
+        # Crystal graph converters emit numpy features, so convert the graph
+        # here instead of adding model-specific handling to the predictor.
+        if hasattr(data, "tensor"):
+            data = data.tensor()
+        pred = self.forward(
             data,
             return_loss=False,
             return_prediction=True,
         )["pred_dict"]
+        return {
+            key: value.numpy() if isinstance(value, paddle.Tensor) else value
+            for key, value in pred.items()
+        }
