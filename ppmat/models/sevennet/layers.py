@@ -1,18 +1,56 @@
+"""
+Adapted from MDIL-SNU/SevenNet.
+
+This PaddleMaterials port adapts MDIL-SNU/SevenNet
+(https://github.com/MDIL-SNU/SevenNet). Its license follows.
+
+MIT License
+
+Copyright (c) 2022 Janosh Riebesell
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+The software is provided "as is", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability,
+fitness for a particular purpose and noninfringement. In no event shall the
+authors or copyright holders be liable for any claim, damages or other
+liability, whether in an action of contract, tort or otherwise, arising from,
+out of or in connection with the software or the use or other dealings in the
+software.
+
+"""
+
 """SevenNet layers built on PaddleMaterials e3nn and scatter operators."""
 from copy import deepcopy
 from typing import Callable, Dict, List, Optional, Tuple, Union
+import math
 import paddle
-from ppmat.models.common.e3nn.nn import FullyConnectedNet, Gate
-from ppmat.models.common.e3nn.o3 import FullyConnectedTensorProduct, Irreps, Linear, TensorProduct
-from ppmat.models.common.e3nn.util.jit import compile_mode
-from . import config as KEY
+from ppmat.models.common.e3nn.nn import Activation, FullyConnectedNet
+from ppmat.models.common.e3nn.o3 import (
+    FullyConnectedTensorProduct,
+    ElementwiseTensorProduct,
+    Irreps,
+    Linear,
+    TensorProduct,
+)
 from ppmat.utils.scatter import scatter_sum
 
 AtomGraphDataType = Dict[str, paddle.Tensor]
 NUM_UNIV_ELEMENT = 119
 
 
-@compile_mode("script")
+def ShiftedSoftPlus(x: paddle.Tensor) -> paddle.Tensor:
+    return paddle.nn.functional.softplus(x) - math.log(2.0)
+
+
 class IrrepsConvolution(paddle.nn.Layer):
     """
     convolution of (fig 2.b), comm. in LAMMPS
@@ -24,13 +62,13 @@ class IrrepsConvolution(paddle.nn.Layer):
         irreps_filter: Irreps,
         irreps_out: Irreps,
         weight_layer_input_to_hidden: List[int],
-        weight_layer_act=KEY.ShiftedSoftPlus,
+        weight_layer_act=ShiftedSoftPlus,
         denominator: float = 1.0,
         train_denominator: bool = False,
-        data_key_x: str = KEY.NODE_FEATURE,
-        data_key_filter: str = KEY.EDGE_ATTR,
-        data_key_weight_input: str = KEY.EDGE_EMBEDDING,
-        data_key_edge_idx: str = KEY.EDGE_IDX,
+        data_key_x: str = "x",
+        data_key_filter: str = "edge_attr",
+        data_key_weight_input: str = "edge_embedding",
+        data_key_edge_idx: str = "edge_index",
         lazy_layer_instantiate: bool = True,
     ) -> None:
         super().__init__()
@@ -103,6 +141,16 @@ class IrrepsConvolution(paddle.nn.Layer):
         assert self.weight_nn is not None, "Weight_nn is not instantiated"
         weight = self.weight_nn(data[self.key_weight_input])
         x = data[self.key_x]
+        if data[self.key_edge_idx].shape[1] == 0:
+            # An empty neighborhood contributes no messages. Keep the zero
+            # connected to the inputs so force-only losses can backpropagate.
+            empty = paddle.zeros(
+                [x.shape[0], self.convolution.irreps_out.dim], dtype=x.dtype
+            )
+            data[self.key_x] = (
+                empty + x.sum() * 0 + weight.sum() * 0
+            ) / self.denominator
+            return data
         edge_src = data[self.key_edge_idx][1]
         edge_dst = data[self.key_edge_idx][0]
         message = self.convolution(x[edge_src], data[self.key_filter], weight)
@@ -112,14 +160,13 @@ class IrrepsConvolution(paddle.nn.Layer):
         return data
 
 
-@compile_mode("script")
 class EquivariantGate(paddle.nn.Layer):
     def __init__(
         self,
         irreps_x: Irreps,
         act_scalar_dict: Dict[str, Callable],
         act_gate_dict: Dict[str, Callable],
-        data_key_x: str = KEY.NODE_FEATURE,
+        data_key_x: str = "x",
     ) -> None:
         super().__init__()
         self.key_x = data_key_x
@@ -139,22 +186,65 @@ class EquivariantGate(paddle.nn.Layer):
         )
         act_scalars = [act_scalar_dict[parity_map[p]] for _, (_, p) in irreps_scalars]
         act_gates = [act_gate_dict[parity_map[p]] for _, (_, p) in irreps_gates]
-        self.gate = Gate(
-            irreps_scalars, act_scalars, irreps_gates, act_gates, irreps_gated
+        # Reuse the shared activation and tensor product without changing
+        # public Gate/Extract. Indices follow the original Gate input order.
+        groups = [
+            irreps.simplify() for irreps in (irreps_scalars, irreps_gates, irreps_gated)
+        ]
+        sorted_irreps, permutation, _ = sum(groups, Irreps([])).sort()
+        self._gate_irreps_in = sorted_irreps.simplify()
+        slices = sorted_irreps.slices()
+        offset = 0
+        for name, group in zip(
+            ("_scalar_indices", "_gate_indices", "_gated_indices"), groups
+        ):
+            indices = [
+                component
+                for index in range(offset, offset + len(group))
+                for component in range(
+                    slices[permutation[index]].start, slices[permutation[index]].stop
+                )
+            ]
+            self.register_buffer(
+                name, paddle.to_tensor(indices, dtype="int64"), persistable=False
+            )
+            offset += len(group)
+        scalar_activation = Activation(irreps_scalars, act_scalars)
+        gate_activation = Activation(irreps_gates, act_gates)
+        # Preserve checkpoint child names, including gate.mul.output_mask.
+        self.gate = paddle.nn.LayerDict(
+            {
+                "act_scalars": scalar_activation,
+                "act_gates": gate_activation,
+                "mul": ElementwiseTensorProduct(
+                    irreps_gated, gate_activation.irreps_out
+                ),
+            }
         )
 
     def get_gate_irreps_in(self):
         """
         user must call this function to get proper irreps in for forward
         """
-        return self.gate.irreps_in
+        return self._gate_irreps_in
 
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
-        data[self.key_x] = self.gate(data[self.key_x])
+        features = data[self.key_x]
+        scalars = self.gate["act_scalars"](
+            paddle.gather(features, self._scalar_indices, axis=-1)
+        )
+        if self._gate_indices.shape[0]:
+            gates = self.gate["act_gates"](
+                paddle.gather(features, self._gate_indices, axis=-1)
+            )
+            gated = self.gate["mul"](
+                paddle.gather(features, self._gated_indices, axis=-1), gates
+            )
+            scalars = paddle.concat([scalars, gated], axis=-1)
+        data[self.key_x] = scalars
         return data
 
 
-@compile_mode("script")
 class IrrepsLinear(paddle.nn.Layer):
     """Apply the shared e3nn Linear layer to a named graph tensor."""
 
@@ -183,7 +273,6 @@ class IrrepsLinear(paddle.nn.Layer):
         return data
 
 
-@compile_mode("script")
 class AtomReduce(paddle.nn.Layer):
     """
     atomic energy -> total energy
@@ -207,14 +296,13 @@ class AtomReduce(paddle.nn.Layer):
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
         if self._is_batch_data:
             src = data[self.key_input].squeeze(1)
-            output = scatter_sum(src, data[KEY.BATCH], dim=0)
+            output = scatter_sum(src, data["batch"], dim=0)
             data[self.key_output] = output * self.constant
         else:
             data[self.key_output] = paddle.sum(data[self.key_input]) * self.constant
         return data
 
 
-@compile_mode("script")
 class FCN_e3nn(paddle.nn.Layer):
     """
     wrapper class of e3nn FullyConnectedNet
@@ -249,7 +337,6 @@ class FCN_e3nn(paddle.nn.Layer):
         return data
 
 
-@compile_mode("script")
 class OnehotEmbedding(paddle.nn.Layer):
     """
     x : tensor of shape (N, 1)
@@ -264,7 +351,7 @@ class OnehotEmbedding(paddle.nn.Layer):
     def __init__(
         self,
         num_classes: int,
-        data_key_x: str = KEY.NODE_FEATURE,
+        data_key_x: str = "x",
         data_key_out: Optional[str] = None,
         data_key_save: Optional[str] = None,
         data_key_additional: Optional[str] = None,
@@ -319,7 +406,6 @@ def _make_parameter(layer, value, trainable=False):
     return param
 
 
-@compile_mode("script")
 class Rescale(paddle.nn.Layer):
     """
     Scaling and shifting energy (and automatically force and stress)
@@ -329,8 +415,8 @@ class Rescale(paddle.nn.Layer):
         self,
         shift: float,
         scale: float,
-        data_key_in: str = KEY.SCALED_ATOMIC_ENERGY,
-        data_key_out: str = KEY.ATOMIC_ENERGY,
+        data_key_in: str = "scaled_atomic_energy",
+        data_key_out: str = "atomic_energy",
         train_shift_scale: bool = False,
         **kwargs,
     ) -> None:
@@ -360,7 +446,6 @@ class Rescale(paddle.nn.Layer):
         return data
 
 
-@compile_mode("script")
 class SpeciesWiseRescale(paddle.nn.Layer):
     """
     Scaling and shifting energy (and automatically force and stress)
@@ -372,9 +457,9 @@ class SpeciesWiseRescale(paddle.nn.Layer):
         self,
         shift: Union[List[float], float],
         scale: Union[List[float], float],
-        data_key_in: str = KEY.SCALED_ATOMIC_ENERGY,
-        data_key_out: str = KEY.ATOMIC_ENERGY,
-        data_key_indices: str = KEY.ATOM_TYPE,
+        data_key_in: str = "scaled_atomic_energy",
+        data_key_out: str = "atomic_energy",
+        data_key_indices: str = "atom_type",
         train_shift_scale: bool = False,
     ) -> None:
         super().__init__()
@@ -463,7 +548,6 @@ class SpeciesWiseRescale(paddle.nn.Layer):
         return data
 
 
-@compile_mode("script")
 class SelfConnectionIntro(paddle.nn.Layer):
     """
     do TensorProduct of x and some data(here attribute of x)
@@ -475,10 +559,10 @@ class SelfConnectionIntro(paddle.nn.Layer):
         irreps_in: Irreps,
         irreps_operand: Irreps,
         irreps_out: Irreps,
-        data_key_x: str = KEY.NODE_FEATURE,
-        data_key_operand: str = KEY.NODE_ATTR,
+        data_key_x: str = "x",
+        data_key_operand: str = "node_attr",
         lazy_layer_instantiate: bool = True,
-        **kwargs
+        **kwargs,
     ) -> None:
         super().__init__()
         self.fc_tensor_product = FullyConnectedTensorProduct(
@@ -505,7 +589,7 @@ class SelfConnectionIntro(paddle.nn.Layer):
             self.irreps_out,
             shared_weights=True,
             internal_weights=True,
-            **self.fc_tensor_product_kwargs
+            **self.fc_tensor_product_kwargs,
         )
         self.layer_instantiated = True
 
@@ -513,11 +597,10 @@ class SelfConnectionIntro(paddle.nn.Layer):
         assert self.fc_tensor_product is not None, "Layer is not instantiated"
         x = data[self.key_x]
         operand = data[self.key_operand]
-        data[KEY.SELF_CONNECTION_TEMP] = self.fc_tensor_product(x, operand)
+        data["self_cont_tmp"] = self.fc_tensor_product(x, operand)
         return data
 
 
-@compile_mode("script")
 class SelfConnectionLinearIntro(paddle.nn.Layer):
     """
     Linear style self connection update
@@ -527,9 +610,9 @@ class SelfConnectionLinearIntro(paddle.nn.Layer):
         self,
         irreps_in: Irreps,
         irreps_out: Irreps,
-        data_key_x: str = KEY.NODE_FEATURE,
+        data_key_x: str = "x",
         lazy_layer_instantiate: bool = True,
-        **kwargs
+        **kwargs,
     ) -> None:
         super().__init__()
         self.irreps_in = irreps_in
@@ -554,26 +637,25 @@ class SelfConnectionLinearIntro(paddle.nn.Layer):
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
         assert self.linear is not None, "Layer is not instantiated"
         x = data[self.key_x]
-        data[KEY.SELF_CONNECTION_TEMP] = self.linear(x)
+        data["self_cont_tmp"] = self.linear(x)
         return data
 
 
-@compile_mode("script")
 class SelfConnectionOutro(paddle.nn.Layer):
     """
     do TensorProduct of x and some data(here attribute of x)
     and save it (to concatenate updated x at SelfConnectionOutro)
     """
 
-    def __init__(self, data_key_x: str = KEY.NODE_FEATURE) -> None:
+    def __init__(self, data_key_x: str = "x") -> None:
         super().__init__()
         self.key_x = data_key_x
 
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
         x = data[self.key_x]
-        sc_temp = data[KEY.SELF_CONNECTION_TEMP]
+        sc_temp = data["self_cont_tmp"]
         data[self.key_x] = x + sc_temp
-        del data[KEY.SELF_CONNECTION_TEMP]
+        del data["self_cont_tmp"]
         return data
 
 
@@ -592,8 +674,8 @@ def NequIP_interaction_block(
     bias_in_linear: bool,
     num_species: int,
     t: int,
-    data_key_x: str = KEY.NODE_FEATURE,
-    data_key_weight_input: str = KEY.EDGE_EMBEDDING,
+    data_key_x: str = "x",
+    data_key_weight_input: str = "edge_embedding",
     **conv_kwargs,
 ) -> Dict[str, paddle.nn.Layer]:
     block = {}

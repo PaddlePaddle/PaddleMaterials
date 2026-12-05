@@ -10,7 +10,7 @@ import pytest
 from pymatgen.core import Lattice, Structure
 
 from ppmat.models import SevenNet, SevenNetGraphConverter
-from ppmat.models.sevennet.config import init_model_config
+from ppmat.models.sevennet.sevennet import init_model_config
 from ppmat.utils.eager_comp_setting import setting_eager_mode
 
 
@@ -32,6 +32,8 @@ def _model_and_graph():
 
 
 def _check_forward_predict_and_backward():
+    import numpy as np
+
     model, graph = _model_and_graph()
     data = {
         "graph": graph,
@@ -50,12 +52,40 @@ def _check_forward_predict_and_backward():
     assert prediction["force"].shape == (2, 3)
     assert prediction["stress"].shape == (6,)
 
+    standard = model._to_training_predictions(
+        {"graph": graph},
+        {
+            "energy": paddle.to_tensor([2.0]),
+            "force": paddle.zeros([2, 3]),
+            "stress": paddle.to_tensor([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
+        },
+    )
+    np.testing.assert_allclose(
+        standard["stress"].numpy(),
+        -160.21766208 * np.array([[1, 4, 6], [4, 2, 5], [6, 5, 3]]),
+        rtol=1e-6,
+    )
+
+    translated = Structure(Lattice.cubic(8.0), ["Hf", "O"], [[0, 0, 0], [0.1, 0, 0]])
+    translated.translate_sites(
+        range(2),
+        [123.123456, -20.876543, 17.12345],
+        frac_coords=False,
+        to_unit_cell=False,
+    )
+    translated_graph = SevenNetGraphConverter(cutoff=3.0)(translated)
+    np.testing.assert_allclose(
+        translated_graph.edge_feat["bond_vec"],
+        graph.numpy().edge_feat["bond_vec"],
+        atol=1e-6,
+        rtol=0,
+    )
+
 
 def test_chemical_species_configuration_is_deterministic():
     config = init_model_config({"chemical_species": "O, Hf, O"})
     assert config["chemical_species"] == ["Hf", "O"]
     assert config["_type_map"] == {72: 0, 8: 1}
-
 
 
 def test_forward_predict_and_backward():
@@ -77,7 +107,6 @@ def test_forward_predict_and_backward():
 def test_parallel_mode_reports_unsupported():
     with pytest.raises(NotImplementedError, match="serial model"):
         SevenNet({}, parallel=True)
-
 
 
 def test_pretrained_predictions_match_upstream():
@@ -112,8 +141,54 @@ def test_pretrained_predictions_match_upstream():
                 target = reference[name].reshape(prediction.shape)
                 assert np.isfinite(prediction).all(), f"{path.name}: nonfinite {name}"
                 np.testing.assert_allclose(
-                    prediction, target, atol=tolerance, rtol=0,
+                    prediction,
+                    target,
+                    atol=tolerance,
+                    rtol=0,
                     err_msg=f"{path.name}: {name}",
                 )
-                maximum[name] = max(maximum[name], float(np.max(np.abs(prediction - target))))
+                maximum[name] = max(
+                    maximum[name], float(np.max(np.abs(prediction - target)))
+                )
     print(f"{len(structures)} structures. Maximum absolute errors: {maximum}")
+
+
+def _check_isolated_atom():
+    paddle.set_device("cpu")
+    setting_eager_mode(True, ["concat_grad"])
+    graph = SevenNetGraphConverter(cutoff=5.0)(
+        Structure(Lattice.cubic(30.0), ["H"], [[0, 0, 0]])
+    )
+    assert graph.num_edges == 0
+    model = SevenNet(
+        {"chemical_species": ["H"], "channel": 4, "num_convolution_layer": 2}
+    )
+    result = model(
+        {
+            "graph": graph,
+            "energy_per_atom": paddle.zeros([1]),
+            "force": paddle.zeros([1, 3]),
+            "stress": paddle.zeros([1, 3, 3]),
+        }
+    )
+    assert paddle.isfinite(result["loss_dict"]["loss"]).item()
+    assert paddle.equal_all(result["pred_dict"]["force"], paddle.zeros([1, 3])).item()
+    assert paddle.equal_all(
+        result["pred_dict"]["stress"], paddle.zeros_like(result["pred_dict"]["stress"])
+    ).item()
+    assert tuple(result["pred_dict"]["stress"].shape[-2:]) == (3, 3)
+    result["loss_dict"]["loss"].backward()
+
+
+def test_isolated_atom_forward_and_backward():
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import runpy, sys; runpy.run_path(sys.argv[1])['_check_isolated_atom']()",
+            str(Path(__file__).resolve()),
+        ],
+        env={**os.environ, "FLAGS_new_einsum": "0"},
+        check=True,
+        timeout=90,
+    )

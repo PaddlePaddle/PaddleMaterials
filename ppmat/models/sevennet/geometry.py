@@ -1,10 +1,9 @@
 """SevenNet radial features and energy derivatives."""
+
 import math
 import numpy as np
 import paddle
-from ppmat.models.common.e3nn.util.jit import compile_mode
 from ppmat.models.common.graph_converter import FindPointsInSpheres
-from . import config as KEY
 from ppmat.utils.scatter import scatter_sum
 from .layers import AtomGraphDataType
 
@@ -27,7 +26,10 @@ class BesselBasis(paddle.nn.Layer):
             [(n * math.pi / cutoff_length) for n in range(1, bessel_basis_num + 1)]
         )
         if trainable_coeff:
-            self.coeffs = self.create_parameter(shape=self.coeffs.shape, default_initializer=paddle.nn.initializer.Assign(self.coeffs))
+            self.coeffs = self.create_parameter(
+                shape=self.coeffs.shape,
+                default_initializer=paddle.nn.initializer.Assign(self.coeffs),
+            )
 
     def forward(self, r: paddle.Tensor) -> paddle.Tensor:
         ur = r.unsqueeze(-1)
@@ -82,11 +84,11 @@ class EdgeEmbedding(paddle.nn.Layer):
         # float64 / float32 promotion inside Paddle e3nn TensorProduct.
 
         rvec = paddle.cast(
-            data[KEY.EDGE_VEC],
+            data["edge_vec"],
             dtype="float32",
         )
 
-        data[KEY.EDGE_VEC] = rvec
+        data["edge_vec"] = rvec
 
         r = paddle.linalg.norm(
             rvec,
@@ -98,7 +100,7 @@ class EdgeEmbedding(paddle.nn.Layer):
             dtype="float32",
         )
 
-        data[KEY.EDGE_LENGTH] = r
+        data["edge_length"] = r
 
         basis = self.basis_function(r)
         basis = paddle.cast(
@@ -113,29 +115,22 @@ class EdgeEmbedding(paddle.nn.Layer):
         )
 
         if len(cutoff.shape) == 1:
-            cutoff = cutoff.reshape(
-                [-1, 1]
-            )
+            cutoff = cutoff.reshape([-1, 1])
 
-        data[KEY.EDGE_EMBEDDING] = (
-            basis * cutoff
-        )
+        data["edge_embedding"] = basis * cutoff
 
-        spherical = self.spherical(
-            rvec
-        )
+        spherical = self.spherical(rvec)
 
         spherical = paddle.cast(
             spherical,
             dtype="float32",
         )
 
-        data[KEY.EDGE_ATTR] = spherical
+        data["edge_attr"] = spherical
 
         return data
 
 
-@compile_mode("script")
 class ForceStressOutputFromEdge(paddle.nn.Layer):
     """
     Compute stress and force from edge.
@@ -143,12 +138,12 @@ class ForceStressOutputFromEdge(paddle.nn.Layer):
 
     def __init__(
         self,
-        data_key_edge: str = KEY.EDGE_VEC,
-        data_key_edge_idx: str = KEY.EDGE_IDX,
-        data_key_energy: str = KEY.PRED_TOTAL_ENERGY,
-        data_key_force: str = KEY.PRED_FORCE,
-        data_key_stress: str = KEY.PRED_STRESS,
-        data_key_cell_volume: str = KEY.CELL_VOLUME,
+        data_key_edge: str = "edge_vec",
+        data_key_edge_idx: str = "edge_index",
+        data_key_energy: str = "inferred_total_energy",
+        data_key_force: str = "inferred_force",
+        data_key_stress: str = "inferred_stress",
+        data_key_cell_volume: str = "cell_volume",
     ) -> None:
         super().__init__()
         self.key_edge = data_key_edge
@@ -163,10 +158,16 @@ class ForceStressOutputFromEdge(paddle.nn.Layer):
         return self.key_edge
 
     def forward(self, data: AtomGraphDataType) -> AtomGraphDataType:
-        tot_num = paddle.sum(data[KEY.NUM_ATOMS])
+        tot_num = paddle.sum(data["num_atoms"])
         rij = data[self.key_edge]
         energy = [data[self.key_energy].sum()]
         edge_idx = data[self.key_edge_idx]
+        if rij.shape[0] == 0:
+            zero = energy[0] * 0
+            data[self.key_force] = paddle.zeros([tot_num, 3], dtype=rij.dtype) + zero
+            shape = [data["num_atoms"].numel(), 6] if self._is_batch_data else [6]
+            data[self.key_stress] = paddle.zeros(shape, dtype=rij.dtype) + zero
+            return data
         grad = paddle.grad(
             outputs=energy, inputs=[rij], create_graph=self.training, allow_unused=True
         )
@@ -180,18 +181,21 @@ class ForceStressOutputFromEdge(paddle.nn.Layer):
         ) - scatter_sum(fij, destination, dim=0, dim_size=tot_num)
         diagonal = rij * fij
         shear = paddle.stack(
-            [rij[..., 0] * fij[..., 1], rij[..., 1] * fij[..., 2], rij[..., 2] * fij[..., 0]],
+            [
+                rij[..., 0] * fij[..., 1],
+                rij[..., 1] * fij[..., 2],
+                rij[..., 2] * fij[..., 0],
+            ],
             axis=-1,
         )
         virial = paddle.concat([diagonal, shear], axis=-1)
         atomic_virial = scatter_sum(virial, destination, dim=0, dim_size=tot_num)
         if self._is_batch_data:
-            virial = scatter_sum(atomic_virial, data[KEY.BATCH], dim=0)
+            virial = scatter_sum(atomic_virial, data["batch"], dim=0)
         else:
             virial = atomic_virial.sum(axis=0)
         data[self.key_stress] = -virial / data[self.key_cell_volume].unsqueeze(-1)
         return data
-
 
 
 class SevenNetGraphConverter(FindPointsInSpheres):
@@ -205,11 +209,29 @@ class SevenNetGraphConverter(FindPointsInSpheres):
         if graph is None:
             return self.build_pgl_graph(structure, [], [])
 
+        # Upstream constructs displacements before casting to float32. Keep
+        # that precision without changing the shared graph builder's fields.
+        positions = structure.cart_coords
+        bond_vec = (
+            positions[graph.edges[:, 1]]
+            - positions[graph.edges[:, 0]]
+            + graph.edge_feat["pbc_offset"] @ structure.lattice.matrix
+        )
+        bond_dist = np.linalg.norm(bond_vec, axis=1)
+        graph.edge_feat["bond_vec"] = bond_vec.astype("float32")
+        graph.edge_feat["bond_dist"] = bond_dist.astype("float32")
+
         # The shared converter may retry an isolated structure at a larger
         # radius. SevenNet's neighbor topology must use the model cutoff.
-        keep = graph.edge_feat["bond_dist"] <= self.cutoff
+        keep = bond_dist <= self.cutoff
         if not np.all(keep):
             return self.build_pgl_graph(
-                structure, graph.edges[keep], graph.edge_feat["pbc_offset"][keep]
+                structure,
+                graph.edges[keep],
+                graph.edge_feat["pbc_offset"][keep],
+                edge_features={
+                    "bond_vec": graph.edge_feat["bond_vec"][keep],
+                    "bond_dist": graph.edge_feat["bond_dist"][keep],
+                },
             )
         return graph
