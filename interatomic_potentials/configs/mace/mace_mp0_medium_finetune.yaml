@@ -113,7 +113,7 @@ Dataset:
     dataset:
       __class_name__: MPTrjDataset
       __init_params__:
-        path: "./data/MPtrj_2022.9_full/val.json"
+        path: "./data/MPtrj_2022.9_full/val_subset_754.json"
         property_names: ${Global.label_names}
         build_structure_cfg:
           format: dict
@@ -142,7 +142,7 @@ Dataset:
     dataset:
       __class_name__: MPTrjDataset
       __init_params__:
-        path: "./data/MPtrj_2022.9_full/test.json"
+        path: "./data/MPtrj_2022.9_full/test_subset_340.json"
         property_names: ${Global.label_names}
         build_structure_cfg:
           format: dict
