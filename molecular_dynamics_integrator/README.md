@@ -6,7 +6,15 @@
 
 ## Datasets
 
-[Universal and LGPS datasets](https://zenodo.org/records/14889658)
+The Universal and LGPS trajectories are released on
+[Zenodo](https://zenodo.org/records/14889658) as five `data.tar.gz.part.*`
+files; concatenate and extract them before use.
+
+`LiFlowDataset` reads a split directory containing `train.csv`, `val.csv` and
+`test.csv` (columns `name`, `temp`, `t_start`, `t_end`, `prior_Li`,
+`prior_frame`, `comp`), the trajectory files `positions_<temp>K.npz`, and the
+static lookup tables `element_index.npy`, `atomic_numbers.npy` and
+`lattice.npy`. Set `path` in `configs/liflow/*.yaml` to this directory.
 
 ## Models
 
