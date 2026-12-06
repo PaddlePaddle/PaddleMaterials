@@ -76,6 +76,7 @@
 |------|--------|---------|
 | **Property Prediction**                       | MEGNet, iComformer, DimeNet++, SphereNet | MP2018, MP2024, JARVIS, QM9, etc.|
 | **Structure Generation**                      | MatterGen, DiffCSP                       | MP20, ALEX, etc.|
+|                                               | CrystaLLM                               | Perov-5, etc.   |
 | **Machine Learning Interatomic Potential**    | CHGNet, MatterSim, SphereNet             | MPTRJ, MD17, etc.|
 | **Electronic Structure**                      | InfGCN                                   | QM9_ES, MP_ES, OMol25_MC_ES, etc.|
 | **Spectrum Elucidation**                      | DiffNMR                                  | MSD_NMR, etc.|
@@ -245,6 +246,7 @@ This repository references code from the following projects:
 [CDVAE](https://github.com/txie-93/cdvae) |
 [DiffCSP](https://github.com/jiaor17/DiffCSP) |
 [MatterGen](https://github.com/microsoft/mattergen) |
+[CrystaLLM](https://github.com/lantunes/CrystaLLM) |
 [MatterSim](https://github.com/microsoft/mattersim) |
 [CHGNet](https://github.com/CederGroupHub/chgnet) |
 [AIRS](https://github.com/divelab/AIRS)

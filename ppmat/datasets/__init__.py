@@ -30,6 +30,8 @@ from paddle.io import DataLoader
 from paddle.io import DistributedBatchSampler  # noqa
 
 from ppmat.datasets import collate_fn
+from ppmat.datasets.cif_prompt_dataset import CIFPromptDataset
+from ppmat.datasets.cif_token_dataset import CIFTokenDataset
 from ppmat.datasets.density_dataset import DensityDataset
 from ppmat.datasets.density_dataset import MD17DensityDataset
 from ppmat.datasets.density_dataset import MPCubicDensityDataset
@@ -58,6 +60,8 @@ from ppmat.datasets.transform import build_transforms
 from ppmat.utils import logger
 
 __all__ = [
+    "CIFTokenDataset",
+    "CIFPromptDataset",
     "MP20Dataset",
     "MP2018Dataset",
     "MP2024Dataset",
