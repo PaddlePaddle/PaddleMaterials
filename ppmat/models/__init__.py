@@ -42,6 +42,7 @@ from ppmat.models.mattergen.mattergen import MatterGenWithCondition
 from ppmat.models.mattersim.m3gnet import M3GNet
 from ppmat.models.mattersim.m3gnet_graph_converter import M3GNetGraphConvertor
 from ppmat.models.megnet.megnet import MEGNetPlus
+from ppmat.models.polyconfm.polyconfm import PolyConFM
 from ppmat.models.sfin.sfin import SFIN
 from ppmat.models.spherenet.spherenet import SphereNet
 from ppmat.utils import download
@@ -75,6 +76,7 @@ __all__ = [
     "InfGCN",
     "SFIN",
     "SphereNet",
+    "PolyConFM",
 ]
 
 # Warning:

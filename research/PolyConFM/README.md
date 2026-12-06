@@ -1,0 +1,54 @@
+# PolyConFM in PaddleMaterials
+
+This Paddle-native implementation of [PolyConFM](https://arxiv.org/abs/2510.16023) supports three tasks on linear homopolymers. A masked repeat-unit encoder conditions local torsion and frame generation. Its representation also supports property regression and conditional generation of repeat-unit graphs.
+
+![Network architecture and outputs for the three PolyConFM tasks](architecture.svg)
+
+## Tasks and checkpoints
+
+| Task | Sampling inputs | Outputs |
+| --- | --- | --- |
+| Conformation | Repeat-unit seed geometry, torsion topology, whole-chain graph, repeat count, 768-dimensional P-SMILES feature | Generated local coordinates, per-unit rotations, assembled heavy-atom chain coordinates |
+| Property | Whole-chain graph, P-SMILES feature and one or more repeat-unit conformations | One scalar for the configured property, in the training label's units |
+| Design | Reference polymer encoding, condition vector and requested node count | Atom-type indices and symmetric bond-type matrix for a candidate repeat unit |
+
+The native architecture uses a GIN-style chain graph encoder, radial distance-biased atom attention and a repeat-unit Transformer. Local conformations are generated in masked groups using torsional noise prediction. Frame denoising uses isotropic SO(3) heat-kernel noise, a tangent-space reverse bridge with a rotation-matrix loss. The design head uses categorical atom/bond diffusion with a conditional node/edge denoiser and classifier-free guidance. These operators and the example dimensions differ from the [reference implementation](https://github.com/FanmengWang/PolyConFM/tree/0f1c7d0), particularly its equivariant torsion network, SO(3) score model and GraphDiT decoder. Train Paddle weights with the configs below. Upstream Uni-Core/PyTorch checkpoints are not interchangeable. Published benchmark scores refer to the original model.
+
+## Prepare data
+
+From the repository root, set `PYTHONPATH=.` or install PaddleMaterials. [Published datasets](https://zenodo.org/records/17568899) are distributed in LMDB format. In an environment that can deserialize the original trusted PyG records, convert each split once. Only this offline conversion needs the Python classes used to pickle the graphs. Native training and generation read numeric NPZ files using NumPy and Paddle.
+
+```bash
+python research/PolyConFM/convert_dataset.py conformation datasets/pretrain_dataset/train.lmdb data/polyconfm/conformation/train
+python research/PolyConFM/convert_dataset.py property datasets/property_dataset/dataset_Egc/dataset_Egc_fold_1/train.lmdb data/polyconfm/property/train
+python research/PolyConFM/convert_dataset.py design datasets/design_dataset/train.lmdb data/polyconfm/design/train --metadata datasets/design_dataset/O2-N2-CO2.meta.json
+```
+
+Repeat for validation splits, writing them under the corresponding `val/` directory. A split manifest contains one NPZ path per line, relative to the manifest. Preserve the source folds. Use a separate regression checkpoint per property. The design config defaults to six atom classes; set this to the length of `active_atoms` in the metadata. For empirical marginal diffusion set `atom_prior` to the nonzero entries of `atom_type_dist` (in order), and `bond_prior` to the five entries of `bond_type_dist`. Both default to uniform.
+
+Each record includes the sparse chain graph (`graph_x[N,2]`, `edge_index[2,E]`, `edge_attr[E,2]`), `psmi_rep[768]`, atomic numbers `atoms[A]` and `num_units`. Each repeat uses the same atom ordering. Property/design coordinates have shape `[R,A,3]` or `[C,R,A,3]`. The latter stores C conformations: training draws one per visit; evaluation averages per-polymer predictions (design averages reference embeddings). Regression labels are optional during inference. Design training additionally needs `design_atoms[M]`, `design_bonds[M,M]` and `condition[K]`; use the published order (sas, scs, O2, N2, CO2) for the combined gas dataset. For conformational training the converter also retains rotatable bonds, rotating atom masks, anchor indices and clean frame quaternions. All lengths and masks refer to heavy atoms.
+
+## Train and transfer
+
+```bash
+python structure_generation/train.py -c structure_generation/configs/polyconfm/conformation.yaml
+python property_prediction/train.py -c property_prediction/configs/polyconfm/property.yaml
+python structure_generation/train.py -c structure_generation/configs/polyconfm/design.yaml
+```
+
+The conformation recipe trains the local and frame objectives jointly by default. Use `Model.__init_params__.conformation_phase=local` or `frame` to train each objective separately. For the second stage initialize the **whole conformation model** with `Trainer.pretrained_model_path=/path/to/first/checkpoints/best.pdparams`. To initialize a downstream model from the conformation encoder only, append `Model.__init_params__.encoder_checkpoint=/path/to/pretrained/checkpoints/best.pdparams` to the downstream training command. Use matching encoder dimensions. The shared trainer writes standard PaddleMaterials checkpoints.
+
+## Generate and predict
+
+For a new chain supply its precomputed P-SMILES vector in the same feature space as training. The seed builder uses RDKit for topology and a single initial **local** geometry. It does not need the target chain conformation.
+
+```bash
+python research/PolyConFM/prepare_chain.py --psmi '[*]CCOC[*]' --num-units 20 --psmi-rep feature.npy --output reference.npz
+python research/PolyConFM/infer.py --config structure_generation/configs/polyconfm/conformation.yaml --checkpoint conf.pdparams --input reference.npz --output geometry.npz
+python research/PolyConFM/infer.py --config property_prediction/configs/polyconfm/property.yaml --checkpoint property.pdparams --input reference.npz --geometry geometry.npz --output prediction.npz
+python research/PolyConFM/infer.py --config structure_generation/configs/polyconfm/design.yaml --checkpoint design.pdparams --input reference.npz --geometry geometry.npz --condition 2 1 40 2 100 --num-atoms 14 --metadata datasets/design_dataset/O2-N2-CO2.meta.json --output candidate.npz
+```
+
+The five numbers illustrate the input format. Use a target within the domain of your own training data. With metadata, the design CLI includes a decoded SMILES and a `valid_linear_repeat` flag in the candidate NPZ. Unsuccessful samples retain their raw graph for validity-rate evaluation. Sample with different `--seed` values for multiple candidates. Published gas-permeability evaluations use independent surrogate models; the candidate file contains generated structures, not measured properties.
+
+Run `python -m pytest -q test/test_polyconfm.py` for small CPU training and sampling tests.

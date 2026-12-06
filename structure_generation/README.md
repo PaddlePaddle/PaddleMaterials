@@ -34,3 +34,4 @@ The structure generation (SG) task tackles the inverse-design challenge of creat
 | **ML2DDB🌟**                        | -                                          | ✅                                             |
 
 **Legend:** ✅ Verified · 🧪 Implemented, pending validation · 🚧 In development · `-` Not supported · 🌟 Original Work
+For linear polymer conformation generation and conditional repeat-unit graph design, see [PolyConFM](../research/PolyConFM/README.md).
