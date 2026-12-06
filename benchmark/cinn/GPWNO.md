@@ -27,7 +27,7 @@ python benchmark/cinn/gpwno_delivery.py --compare-only \
   --package /path/to/gpwno_md17_benzene --output output/cinn/gpwno_md17_benzene
 ```
 
-AIStudio 默认 benzene 逐步日志放 `scripts/train_log/{dy.log,cinn.log}`，四配置原始日志各放 `scripts/train_log/<配置名>/`，推理资料各放 `scripts/infer_log/<配置名>/`；使用说明放 `script/readme.md`。对应现有仓库实际拼写为 `yubb/GPOWN`。
+AIStudio 默认 benzene 逐步日志放 `scripts/train_log/{dy.log,cinn.log}`，四配置原始日志各放 `scripts/train_log/<配置名>/`，推理资料各放 `scripts/infer_log/<配置名>/`；使用说明放 `scripts/readme.md`。对应现有仓库实际拼写为 `yubb/GPOWN`。
 
 ## AIStudio log filenames
 
