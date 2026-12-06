@@ -28,3 +28,11 @@ python benchmark/cinn/gpwno_delivery.py --compare-only \
 ```
 
 AIStudio 默认 benzene 逐步日志放 `scripts/train_log/{dy.log,cinn.log}`，四配置原始日志各放 `scripts/train_log/<配置名>/`，推理资料各放 `scripts/infer_log/<配置名>/`；使用说明放 `script/readme.md`。对应现有仓库实际拼写为 `yubb/GPOWN`。
+
+## AIStudio log filenames
+
+AIStudio rejects the `.log` suffix. As confirmed by the model publisher on 2026-12-06,
+upload each log with an extra `.txt`: `scripts/train_log/dy.log.txt`,
+`scripts/train_log/cinn.log.txt`, and `run.log.txt` for raw inference logs.
+Locally generated logs retain their original names and contents.
+The published `aistudio_file_mapping.json` records every renamed path.
