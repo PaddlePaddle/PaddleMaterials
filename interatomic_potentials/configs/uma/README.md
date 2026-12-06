@@ -29,10 +29,45 @@ Separate scalar and L=1 heads predict energies and forces.
 
 ## Results
 
-| Model Name | Dataset | Epochs | Energy MAE (eV/atom) | Force vector L2 (eV/Å) | GPUs | Training time | Config | Checkpoint | Log |
-| :-- | :-- | --: | --: | --: | :-- | :-- | :-- | :-- | :-- |
-| UMA | OC20 `train_200K` / `val_id` | 3 | 0.008893 | 0.100804 | 8 × RTX 3090 | 2 h 56 min | [uma_oc20_200k_s2ef](uma_oc20_200k_s2ef.yaml) | [Checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip) | [Log](logs/uma_oc20_200k_s2ef.log) |
-| UMA | OMat24 `rattled-500` | 1 | 0.015218 | 0.179509 | 8 × RTX 3090 | 5 h 15 min | [uma_omat24_r500_s2ef](uma_omat24_r500_s2ef.yaml) | [Checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip) | [Log](logs/uma_omat24_r500_s2ef.log) |
+<table>
+    <thead>
+        <tr>
+            <th nowrap="nowrap">Model Name</th>
+            <th nowrap="nowrap">Dataset</th>
+            <th nowrap="nowrap">Epochs</th>
+            <th nowrap="nowrap">Energy MAE (eV/atom)</th>
+            <th nowrap="nowrap">Force vector L2 (eV/Å)</th>
+            <th nowrap="nowrap">GPUs</th>
+            <th nowrap="nowrap">Training time</th>
+            <th nowrap="nowrap">Config</th>
+            <th nowrap="nowrap">Checkpoint | Log</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td nowrap="nowrap">UMA</td>
+            <td nowrap="nowrap">OC20 <code>train_200K</code> / <code>val_id</code></td>
+            <td nowrap="nowrap">3</td>
+            <td nowrap="nowrap">0.008893</td>
+            <td nowrap="nowrap">0.100804</td>
+            <td nowrap="nowrap">8 × RTX 3090</td>
+            <td nowrap="nowrap">2 h 56 min</td>
+            <td nowrap="nowrap"><a href="uma_oc20_200k_s2ef.yaml">uma_oc20_200k_s2ef</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip">checkpoint | log</a></td>
+        </tr>
+        <tr>
+            <td nowrap="nowrap">UMA</td>
+            <td nowrap="nowrap">OMat24 <code>rattled-500</code></td>
+            <td nowrap="nowrap">1</td>
+            <td nowrap="nowrap">0.015218</td>
+            <td nowrap="nowrap">0.179509</td>
+            <td nowrap="nowrap">8 × RTX 3090</td>
+            <td nowrap="nowrap">5 h 15 min</td>
+            <td nowrap="nowrap"><a href="uma_omat24_r500_s2ef.yaml">uma_omat24_r500_s2ef</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip">checkpoint | log</a></td>
+        </tr>
+    </tbody>
+</table>
 
 Energy MAE is the mean absolute error in energy per atom. Force vector L2
 averages per-atom Euclidean errors within each structure, then across structures.
