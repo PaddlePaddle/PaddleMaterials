@@ -27,16 +27,18 @@ energy gradients with respect to positions and strain.
 
 ## Results
 
-Validation mean absolute errors on the 754-frame MPtrj split. Energy is in
-meV/atom, force in eV/Å, and stress in GPa. Both checkpoints are distributed in
-the same model package: `mace_mp0_medium/` is trained for three epochs from the
-converted weights, `mace_mp0_medium_converted/` is the converted starting
-point.
+Mean absolute errors on the 754-frame validation and 326-frame test splits.
+Energy is in meV/atom, force in eV/Å, and stress in GPa. Both checkpoints are
+distributed in the same model package: `mace_mp0_medium/` is trained for three
+epochs from the converted weights, `mace_mp0_medium_converted/` is the
+converted starting point.
 
-| weights | frames | Energy MAE | Force MAE | Stress MAE | Configuration | Checkpoint |
-| --- | ---: | ---: | ---: | ---: | --- | --- |
-| 3 epochs | 754 | 16.834 | 0.038876 | 0.312294 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) (`mace_mp0_medium/`) |
-| converted | 754 | 17.026 | 0.041830 | 0.310582 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) (`mace_mp0_medium_converted/`) |
+| weights | split | frames | Energy MAE | Force MAE | Stress MAE | Configuration | Checkpoint |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| 3 epochs | validation | 754 | 16.834 | 0.038876 | 0.312294 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) (`mace_mp0_medium/`) |
+| converted | validation | 754 | 17.026 | 0.041830 | 0.310582 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) (`mace_mp0_medium_converted/`) |
+| 3 epochs | test | 326 | 14.170 | 0.092282 | 0.312396 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) (`mace_mp0_medium/`) |
+| converted | test | 326 | 13.635 | 0.091800 | 0.311856 | [YAML](mace_mp0_medium_finetune.yaml) | [model package](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip) (`mace_mp0_medium_converted/`) |
 
 Reproduction details are summarized in the
 [PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260).
