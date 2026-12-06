@@ -29,6 +29,7 @@ from ppmat.models.common.graph_converter import CrystalNN
 from ppmat.models.common.graph_converter import FindPointsInSpheres
 from ppmat.models.common.graph_converter import MolecularGraphConverter
 from ppmat.models.common.graph_converter import RadiusGraphConverter
+from ppmat.models.crystallm.crystallm import CrystaLLM
 from ppmat.models.diffcsp.diffcsp import DiffCSP
 from ppmat.models.diffcsp.diffcsp import DiffCSPWithType
 from ppmat.models.diffnmr.diffnmr import DiffNMR
@@ -62,6 +63,7 @@ __all__ = [
     "MatterGenWithCondition",
     "DimeNetPlusPlus",
     "CrystalNN",
+    "CrystaLLM",
     "CHGNetGraphConverter",
     "CHGNet",
     "M3GNetGraphConvertor",
@@ -121,6 +123,7 @@ MODEL_REGISTRY = {
     "mattergen_alex_mp20_space_group": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_space_group.zip",
     "mattergen_alex_mp20_chemical_system_energy_above_hull": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_chemical_system_energy_above_hull.zip",
     "mattergen_alex_mp20_dft_mag_density_hhi_score": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_dft_mag_density_hhi_score.zip",
+    "crystallm_perov_5_small": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/crystallm/crystallm_perov_5_small.zip",
     "chgnet_mptrj": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/interatomic_potentials/chgnet/chgnet_mptrj.zip",
     "dimenetpp_mp2018_train_60k_e_form": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/dimenet++/dimenetpp_mp2018_train_60k_e_form.zip",
     "dimenetpp_mp2018_train_60k_band_gap": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/dimenet++/dimenetpp_mp2018_train_60k_band_gap.zip",

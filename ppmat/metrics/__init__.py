@@ -16,6 +16,7 @@ import copy
 
 import paddle  # noqa
 
+from ppmat.metrics.crystallm_metric import CrystaLLMMetric
 from ppmat.metrics.csp_metric import CSPMetric
 from ppmat.metrics.diffnmr_streaming_adapter import DiffNMRStreamingAdapter
 from ppmat.metrics.sfin_metric import SFINStreamingAdapter
@@ -23,6 +24,7 @@ from ppmat.metrics.sfin_metric import SFINStreamingAdapter
 __all__ = [
     "build_metric",
     "CSPMetric",
+    "CrystaLLMMetric",
     "DiffNMRStreamingAdapter",
     "SFINStreamingAdapter",
     # "DiffNMRMetric",

@@ -19,6 +19,7 @@ from typing import Tuple
 
 from paddle import vision
 
+from ppmat.datasets.transform.cif_post_process import CIFPostProcess
 from ppmat.datasets.transform.dataset import custom_scaling
 from ppmat.datasets.transform.dataset import mean_std_scaling
 from ppmat.datasets.transform.dataset import no_scaling
@@ -46,6 +47,7 @@ __all__ = [
     "mean_std_scaling",
     "rmsd_scaling",
     "custom_scaling",
+    "CIFPostProcess",
 ]
 
 
