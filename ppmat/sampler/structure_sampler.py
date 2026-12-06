@@ -30,6 +30,7 @@ from ppmat.models import build_model_from_name
 from ppmat.utils import logger
 from ppmat.utils import save_load
 from ppmat.utils.execution import configure_execution_backend
+from ppmat.vocab import build_vocab
 
 
 class StructureSampler:
@@ -93,7 +94,8 @@ class StructureSampler:
 
             model_config = config.get("Model", None)
             assert model_config is not None, "Model config must be provided."
-            model = build_model(model_config)
+            vocab = build_vocab(config.get("Vocabulary"))
+            model = build_model(model_config, vocab=vocab)
             save_load.load_pretrain(model, checkpoint_path)
 
         else:
@@ -160,10 +162,13 @@ class StructureSampler:
         save_path=None,
     ):
         dataset_cfg = self.sample_config["data"]
-        data_loader = build_dataloader(dataset_cfg)
+        data_loader = build_dataloader(
+            dataset_cfg, vocab=build_vocab(self.config.get("Vocabulary"))
+        )
 
-        build_structure_cfg = self.sample_config["build_structure_cfg"]
-        structure_converter = BuildStructure(**build_structure_cfg)
+        build_structure_cfg = self.sample_config.get("build_structure_cfg")
+        if build_structure_cfg is not None:
+            structure_converter = BuildStructure(**build_structure_cfg)
 
         logger.info(f"Total iterations: {len(data_loader)}")
         logger.info("Start sampling process...\n")
@@ -171,6 +176,12 @@ class StructureSampler:
         total_results = []
         for iter_id, batch_data in enumerate(data_loader):
             pred_data = self.sample(batch_data)
+            if build_structure_cfg is None:
+                # text-valued model: store the raw cif string of each item
+                if save_path is not None:
+                    self._save_cif_text(pred_data["result"], save_path)
+                total_results.extend(pred_data["result"])
+                continue
             structures = structure_converter(pred_data["result"])
             if save_path is not None:
                 os.makedirs(save_path, exist_ok=True)
@@ -188,6 +199,28 @@ class StructureSampler:
                         )
             total_results.extend(pred_data["result"])
         return total_results
+
+    @staticmethod
+    def _save_cif_text(results, save_path):
+        """Write text-valued results to ``<save_path>/<id>__<gen>.cif``.
+
+        A failing write is logged and skipped so that the remaining items are
+        still stored.
+
+        Args:
+            results (list): items of the model output, each a dict with the keys
+                ``id``, ``gen`` and ``cif``.
+            save_path (str): directory receiving the cif files.
+        """
+
+        os.makedirs(save_path, exist_ok=True)
+        for result in results:
+            tar_file = os.path.join(save_path, f"{result['id']}__{result['gen']}.cif")
+            try:
+                with open(tar_file, "w", encoding="utf-8") as file_obj:
+                    file_obj.write(result["cif"])
+            except OSError as e:
+                logger.error(f"Failed to write {tar_file}: {e}")
 
     def sample_by_num_atoms(self, num_atoms, save_path=None, sample_params=None):
         assert isinstance(num_atoms, int), "num_atoms must be an integer."
