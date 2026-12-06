@@ -168,8 +168,8 @@ class LiFlowDataset(Dataset):
     def _default_prior(self) -> Prior:
         return AdaptiveMaxwellBoltzmannPrior()
 
-    @staticmethod
-    def _resolve_path(path: str, url: str | None, md5: str | None) -> Path:
+    @classmethod
+    def _resolve_path(cls, path: str, url: str | None, md5: str | None) -> Path:
         if osp.exists(path):
             return Path(path)
         if url is None:
@@ -182,7 +182,16 @@ class LiFlowDataset(Dataset):
         if md5 is None:
             raise ValueError("`md5` is required when `url` is provided.")
         logger.message(f"LiFlow data not found at {path!r}; downloading from {url}.")
-        return Path(download.get_datasets_path_from_url(url, md5))
+        root = Path(download.get_datasets_path_from_url(url, md5))
+        # Archives with a top-level ``liflow`` directory are extracted into the
+        # parent directory, while flat archives return the dataset root itself.
+        for candidate in (root / cls.name, root):
+            if (candidate / "element_index.npy").exists():
+                return candidate
+        raise FileNotFoundError(
+            f"Downloaded archive at {str(root)!r} does not contain "
+            "`element_index.npy`."
+        )
 
     def read_data(self) -> dict:
         csv_path = self.path / f"{self.split}.csv"
