@@ -8,9 +8,14 @@ structure, using higher-order messages built from atomic cluster expansion.
 
 ## Data
 
-The Materials Project Trajectory dataset, MPtrj 2022.9, contains 1,580,395
-structures from 145,923 compounds calculated at the GGA/GGA+U level. The public
-dataset is available [here](https://figshare.com/articles/dataset/Materials_Project_Trjectory_MPtrj_Dataset/23713842).
+MPtrj 2022.9 contains 1,580,395 structures from 145,923 compounds calculated at
+the GGA/GGA+U level. Splits follow the mp-id partition used by CHGNet, with
+116,738 / 14,592 / 14,593 compounds for train, validation and test.
+
+The processed dataset is available
+[here](https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mptrj/MPtrj_2022.9_full.zip);
+the original release is available
+[here](https://figshare.com/articles/dataset/Materials_Project_Trjectory_MPtrj_Dataset/23713842).
 
 ## Model
 
