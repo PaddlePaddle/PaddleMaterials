@@ -22,8 +22,8 @@ import pytest
 from omegaconf import OmegaConf
 
 from ppmat.datasets import build_dataloader
+from ppmat.datasets.prepare_polyconfm_chain import make_record
 from ppmat.models import build_model
-from research.PolyConFM.prepare_chain import make_record
 
 
 def polymer(units):
@@ -106,7 +106,7 @@ def test_polyconfm(task, tmp_path):
 def test_offline_record_conversion_and_transfer(tmp_path):
     from types import SimpleNamespace
 
-    from research.PolyConFM.convert_dataset import convert
+    from ppmat.datasets.convert_polyconfm import convert
 
     source = polymer(2)
     row = {
