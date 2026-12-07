@@ -38,7 +38,7 @@ $$
 
 | Model | Dataset | Test loss (MSE) | Config | Checkpoint |
 | --- | --- | --- | --- | --- |
-| DeepH | Graphene | 0.01068 | [deeph_graphene](deeph_graphene.yaml) | [Weights and data](https://pan.baidu.com/s/1g81PFfsgsN7zrYEp6e55uw?pwd=n2ue) (code: n2ue) |
+| DeepH | Graphene | 0.01068 | [deeph_graphene](deeph_graphene.yaml) | [Weights and data](https://github.com/Belugaaaa/PaddleMaterials/releases/tag/deeph-graphene-v1.0.0) |
 
 The 450 Graphene structures are split into 270 training, 90 validation and
 90 test samples using the fixed [split manifest](graphene_split.json), generated
@@ -52,6 +52,9 @@ Download `deeph_graphene_dataset.zip` (450 Graphene structures),
 then verify and extract them:
 
 ```bash
+curl -fL https://github.com/Belugaaaa/PaddleMaterials/releases/download/deeph-graphene-v1.0.0/deeph_graphene_dataset.zip -o deeph_graphene_dataset.zip
+curl -fL https://github.com/Belugaaaa/PaddleMaterials/releases/download/deeph-graphene-v1.0.0/deeph_graphene.zip -o deeph_graphene.zip
+curl -fL https://github.com/Belugaaaa/PaddleMaterials/releases/download/deeph-graphene-v1.0.0/SHA256SUMS -o SHA256SUMS
 sha256sum -c SHA256SUMS
 mkdir -p data/deeph
 unzip deeph_graphene_dataset.zip -d data/deeph
@@ -61,6 +64,20 @@ cp data/deeph/deeph_graphene/checkpoints/best.pdparams data/deeph/graphene/best.
 
 The prepared structures are under `data/deeph/graphene/processed/`.
 Only the Graphene dataset is needed for this configuration.
+
+`DeepHDataset` downloads and verifies the dataset automatically when the configured
+processed directory is missing. The pretrained model package can also be loaded
+through the existing model factory:
+
+```python
+from ppmat.models import build_model_from_name
+
+model, config = build_model_from_name("deeph_graphene")
+```
+
+The same files remain available on [Baidu Netdisk](https://pan.baidu.com/s/1g81PFfsgsN7zrYEp6e55uw?pwd=n2ue)
+(code: `n2ue`). For a single-sample tutorial, see the
+[AI Studio project](https://aistudio.baidu.com/projectdetail/10658921).
 
 ## Training
 
