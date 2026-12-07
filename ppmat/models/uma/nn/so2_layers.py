@@ -18,6 +18,7 @@ import math
 
 import paddle
 
+from .native_training import Linear
 from .radial import RadialMLP
 
 
@@ -36,7 +37,7 @@ class SO2MConvolution(paddle.nn.Layer):
         input_channels = num_coefficients * sphere_channels
         self.output_channels = output_channels
         self.output_half = output_channels * num_coefficients
-        self.linear = paddle.nn.Linear(
+        self.linear = Linear(
             input_channels,
             2 * self.output_half,
             bias_attr=False,
@@ -78,7 +79,7 @@ class SO2_Convolution(paddle.nn.Layer):
         m0_output = (lmax + 1) * m_output_channels
         if extra_m0_output_channels is not None:
             m0_output += extra_m0_output_channels
-        self.m0_linear = paddle.nn.Linear(m0_input, m0_output, bias_attr=True)
+        self.m0_linear = Linear(m0_input, m0_output, bias_attr=True)
 
         self.m_convolutions = paddle.nn.LayerList(
             [

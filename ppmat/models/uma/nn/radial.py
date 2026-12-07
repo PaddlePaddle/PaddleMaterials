@@ -17,6 +17,9 @@ from __future__ import annotations
 import paddle
 from paddle.jit.sot import psdb
 
+from .native_training import Linear
+from .native_training import SiLU
+
 
 class _LayerNorm(paddle.nn.LayerNorm):
     """Use composite operations for correct CPU input gradients."""
@@ -40,15 +43,17 @@ class RadialMLP(paddle.nn.Layer):
         for index, (in_features, out_features) in enumerate(
             zip(channels[:-1], channels[1:])
         ):
-            layers.append(paddle.nn.Linear(in_features, out_features, bias_attr=True))
+            layers.append(Linear(in_features, out_features, bias_attr=True))
             if index < len(channels) - 2:
                 layers.extend(
                     [
                         _LayerNorm(out_features),
-                        paddle.nn.SiLU(),
+                        SiLU(),
                     ]
                 )
         self.layers = paddle.nn.Sequential(*layers)
 
     def forward(self, features: paddle.Tensor) -> paddle.Tensor:
+        if self.training:
+            psdb.fallback(recursive=True)
         return self.layers(features)

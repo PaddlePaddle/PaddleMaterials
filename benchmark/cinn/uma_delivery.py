@@ -288,7 +288,8 @@ def worker(args):
             "checkpoint_sha256": sha(args.output / "initial.pdparams"),
             "input_sha256": sha(args.output / "input.npz"),
             "boundary": "Numerical message passing, envelope and energy/force heads; "
-            "PGL, stochastic Wigner frames and training normalization stay eager; "
+            "PGL and stochastic Wigner frames stay eager; training normalization, "
+            "radial MLP, linear and SiLU stay native; "
             "SOT full_graph=False",
         },
     )

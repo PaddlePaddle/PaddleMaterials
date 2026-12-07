@@ -34,7 +34,7 @@ python benchmark/cinn/uma_delivery.py --compare-only --output output/cinn/uma_oc
 
 ## CINN 范围和结果
 
-UMA复用公共 `RuntimeMixin`、`runtime_boundary` 和 `execution_backend`。PGL图对象转换、随机Wigner旋转构造保留原生；数值边界覆盖包络、嵌入、消息传递和能量/力预测头，使用 SOT `full_graph=False`，允许graph break。训练中的径向LayerNorm和等变RMSNorm保留原生归约/反向，避免近零梯度的融合舍入差异；loss计算保持原生。训练和推理各保存profiler trace，并强制要求出现实际 `cinn_jit`，全回退不能作为通过。
+UMA复用公共 `RuntimeMixin`、`runtime_boundary` 和 `execution_backend`。PGL图对象转换、随机Wigner旋转构造保留原生；数值边界覆盖包络、嵌入、消息传递和能量/力预测头，使用 SOT `full_graph=False`，允许graph break。训练中的径向LayerNorm、等变RMSNorm、径向MLP、线性层（含SO3）和SiLU保留原生执行，避免近零梯度的融合舍入差异；消息传递的旋转、聚合、门控及相邻子图继续由CINN捕获，loss计算保持原生。训练和推理各保存profiler trace，并强制要求出现实际 `cinn_jit`，全回退不能作为通过。
 
 `comparison.json` 对完整能量/力数组、完整首步梯度、完整训练后参数以及逐step loss做严格逐元素比较，阈值固定 rtol=2e-3、atol=2e-5，检查元数据和所有数值有限。`eager/`、`cinn/` 分别保存原始日志、loss、输出、梯度、参数、训练后checkpoint和result。源代码哈希、输入和初始checkpoint的SHA256随材料保存。
 

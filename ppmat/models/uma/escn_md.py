@@ -35,6 +35,8 @@ from .common.rotation import init_edge_rot_euler_angles
 from .common.so3 import CoefficientMapping
 from .escn_md_block import ESCNMDInteractionBlock
 from .nn.layer_norm import EquivariantRMSNorm
+from .nn.native_training import Linear
+from .nn.native_training import SiLU
 from .nn.radial import RadialMLP
 from .nn.so3_layers import SO3_Linear
 
@@ -155,11 +157,11 @@ class UMA(RuntimeMixin, paddle.nn.Layer):
         )
         self.norm = EquivariantRMSNorm(lmax, sphere_channels)
         self.energy_head = paddle.nn.Sequential(
-            paddle.nn.Linear(sphere_channels, hidden_channels, bias_attr=True),
-            paddle.nn.SiLU(),
-            paddle.nn.Linear(hidden_channels, hidden_channels, bias_attr=True),
-            paddle.nn.SiLU(),
-            paddle.nn.Linear(hidden_channels, 1, bias_attr=True),
+            Linear(sphere_channels, hidden_channels, bias_attr=True),
+            SiLU(),
+            Linear(hidden_channels, hidden_channels, bias_attr=True),
+            SiLU(),
+            Linear(hidden_channels, 1, bias_attr=True),
         )
         self.force_head = SO3_Linear(sphere_channels, 1, lmax=1)
 
