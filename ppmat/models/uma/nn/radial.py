@@ -15,12 +15,17 @@
 from __future__ import annotations
 
 import paddle
+from paddle.jit.sot import psdb
 
 
 class _LayerNorm(paddle.nn.LayerNorm):
     """Use composite operations for correct CPU input gradients."""
 
     def forward(self, x: paddle.Tensor) -> paddle.Tensor:
+        if self.training:
+            # Preserve native reduction/backward ordering near zero gradients.
+            # Message passing and adjacent tensor subgraphs still use CINN.
+            psdb.fallback(recursive=True)
         axes = tuple(range(-len(self._normalized_shape), 0))
         centered = x - x.mean(axis=axes, keepdim=True)
         variance = centered.square().mean(axis=axes, keepdim=True)
