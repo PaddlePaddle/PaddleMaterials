@@ -14,25 +14,25 @@ Crystal structure prediction from a chemical composition is often the first step
 
 CrystaLLM treats a crystal as text: a CIF file is tokenized, and a decoder-only GPT performs standard language modeling on the token sequence, predicting the next token from the previous ones.
 
-| Hyperparameter | Value | Source |
-| --- | --- | --- |
-| Number of layers | 8 | `n_layer` in [crystallm_perov_5_small.yaml](crystallm_perov_5_small.yaml) |
-| Number of attention heads | 8 | `n_head` in the config |
-| Embedding dimension | 512 | `n_embd` in the config |
-| Context length | 1024 tokens | `block_size` in the config |
-| Vocabulary size | 371 tokens | `vocab_size` in the config |
-| Bias in linear and layer norm layers | none | `bias: False` in the config |
-| Output head | tied to the token embedding | `ppmat/models/crystallm/crystallm.py`, `CrystaLLM._logits` |
-| Feed-forward hidden dimension | 2048 (4 x 512) | `MLP.c_fc` in the model |
-| Feed-forward activation | GELU | `gelu` in the model |
+| Hyperparameter | Value |
+| --- | --- |
+| Number of layers | 8 |
+| Number of attention heads | 8 |
+| Embedding dimension | 512 |
+| Context length | 1024 tokens |
+| Vocabulary size | 371 tokens |
+| Bias in linear and layer norm layers | none |
+| Output head | tied to the token embedding |
+| Feed-forward hidden dimension | 2048 (4 x 512) |
+| Feed-forward activation | GELU |
 
 Each block holds a causal self-attention layer followed by a feed-forward layer, both with residual connections and pre-layer normalization. The output head shares its weights with the token embedding.
 
 ### Sampling
 
-Structures are generated token by token. At every step the next token is drawn from the top-10 tokens of the distribution at a temperature of 1.0 (`temperature: 1.0`, `top_k: 10` in the config), and generation stops after two consecutive newlines, the separator between two CIF files. The sampling batch size is 8 in the config.
+Structures are generated token by token. At every step the next token is drawn from the 10 most likely tokens at a temperature of 1.0, and generation stops after two consecutive newlines, the separator between two CIF files.
 
-The attention dropout (`Model.__init_params__.dropout`, 0.1 in the config) is passed to the attention operator itself, so it stays active in evaluation and sampling as well as in training. Set `Model.__init_params__.dropout` to 0 to sample without attention dropout.
+The attention dropout, 0.1 for the released weights, is applied by the attention operator itself and therefore stays active in evaluation and sampling as well as in training. Set the dropout of the model to 0 to sample without attention dropout.
 
 A generation is conditioned on a prompt, the head of a CIF file. By default the prompt is the `data_` line, which carries the composition; with the space group line added, the generation is conditioned on the space group too.
 
@@ -40,24 +40,17 @@ A generation is conditioned on a prompt, the head of a CIF file. By default the 
 
 ## Dataset Description
 
-- **Perov-5**: 18,928 perovskite structures with 5 atoms in each unit cell (ABX$_3$-like). The released weights were trained on it.
+- **Perov-5**: 18,928 perovskite structures with 5 atoms in each unit cell (ABX$_3$-like). The released weights were trained on it. The structures come from the Zenodo record [10642388](https://zenodo.org/records/10642388) (CC-BY 4.0).
 
-### Data package
+A crystal is stored as preprocessed CIF text whose `data_` line carries the non-reduced formula, for example `data_K1Sb1N1O2`; this line is the prompt of the composition. Training and validation read the CIFs as uint16 token streams, sampling reads a CSV with the columns `material_id` and `cif`. Other CIF data can be used for training when it is provided as such a CSV.
 
-| Item | File | Content |
-| --- | --- | --- |
-| [perov_5_tokens.zip](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/perov_5_tokens/perov_5_tokens.zip) | `train.bin`, `val.bin` | Training and validation split as uint16 token streams |
-| | `test.csv` | Preprocessed test set as a CSV with the columns `material_id` and `cif`; the `data_` line of each CIF is the prompt of the composition |
-| [crystallm_cif.json](https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/crystallm_cif.json) | | Vocabulary of the CIF tokenizer, registered as `crystallm_cif` |
-| [crystallm_perov_5_small.zip](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/crystallm/crystallm_perov_5_small.zip) | `best.pdparams` | Released weights, registered as `crystallm_perov_5_small` |
+#### Downloads
 
-The data package, vocabulary and weights are downloaded automatically on first use. The structures of Perov-5 come from the Zenodo record [10642388](https://zenodo.org/records/10642388) (CC-BY 4.0).
-
-### Using your own data
-
-For training, give `CIFTokenDataset` the path of a CSV file with the two columns `material_id` and `cif` (replace the `path` of the training and validation datasets in the config). On first use the CSV is run through the preprocessing chain, symmetrization, augmentation, cleaning and tokenization, and the resulting token stream is cached next to the CSV.
-
-For sampling, the prompts come from the `data_` line of each CIF. The line must carry the non-reduced formula, for example `data_K1Sb1N1O2`; the `test.csv` of the data package holds preprocessed CIFs whose `data_` lines are ready-to-use prompts.
+| Item | Content |
+| --- | --- |
+| [perov_5_tokens.zip](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/perov_5_tokens/perov_5_tokens.zip) | `train.bin` and `val.bin` (token streams), `test.csv` (the test set: prompts and reference structures) |
+| [crystallm_cif.json](https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/crystallm_cif.json) | Vocabulary of the CIF tokenizer |
+| [crystallm_perov_5_small.zip](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/crystallm/crystallm_perov_5_small.zip) | Released weights (`best.pdparams`) with the config that loads them |
 
 ---
 
@@ -91,6 +84,22 @@ python structure_generation/sample.py --model_name crystallm_perov_5_small --wei
 ```
 
 ---
+
+## CINN execution
+
+Sampling grows the token sequence by one at every step. When running this model with `Execution.backend=cinn`, set `Execution.__init_params__.full_graph=true` so that the whole boundary is captured as one graph:
+
+```yaml
+Execution:
+  backend: cinn
+  __init_params__:
+    full_graph: true
+    dynamic_shape: true  # default
+```
+
+Without `full_graph`, `sample()` raises an error, because the default SOT capture compiles again at every new sequence length; the training and validation forward pass can use the default capture.
+
+The boundary declares the batch and sequence axes of the token ids as dynamic. In eval mode and sampling the prompt length can change between calls without a new compilation; training keeps static shapes. CINN does not support mixed precision, which the config enables, so turn `Trainer.use_amp` off when training with CINN. See [CINN execution backend](../../../docs/cinn.md) for details.
 
 ## Citation
 

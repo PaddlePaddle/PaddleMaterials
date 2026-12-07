@@ -19,13 +19,13 @@ The structure generation (SG) task tackles the inverse-design challenge of creat
 | &emsp;Mixed Precision               | -                                          | -                                              | ✅                                               |
 | &emsp;Fine-tuning                   | ✅                                         | ✅                                             | -                                               |
 | &emsp;Uncertainty / Active-Learning | -                                          | -                                              | -                                               |
-| &emsp;Dynamic→Static                | -                                          | -                                              | -                                               |
-| &emsp;Compiler CINN                 | -                                          | -                                              | -                                               |
+| &emsp;Dynamic→Static                | -                                          | -                                              | ✅                                               |
+| &emsp;Compiler CINN                 | -                                          | -                                              | ✅                                               |
 | **ML Capabilities · Predict**       |                                            |                                                |                                                  |
 | &emsp;Distillation / Pruning        | -                                          | -                                              | -                                               |
 | &emsp;Standard inference            | ✅                                         | ✅                                             | ✅                                               |
 | &emsp;Distributed inference         | -                                          | -                                              | -                                               |
-| &emsp;Compiler CINN                 | -                                          | -                                              | -                                               |
+| &emsp;Compiler CINN                 | -                                          | -                                              | ✅                                               |
 | **Dataset**                         |                                            |                                                |                                                  |
 | **Materials Project**                |                                            |                                                |                                                  |
 | &emsp;MP20                          | ✅                                         | ✅                                             | -                                               |

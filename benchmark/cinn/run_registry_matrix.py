@@ -35,6 +35,7 @@ COMPARE_BACKENDS = Path(__file__).with_name("compare_backends.py")
 CINN_SUPPORTED_PREFIXES = (
     "chgnet_",
     "comformer_",
+    "crystallm_",
     "diffcsp_",
     "diffnmr_",
     "dimenetpp_",

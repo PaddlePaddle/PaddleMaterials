@@ -33,6 +33,7 @@ def family_name(model_name: str) -> str:
     families = {
         "chgnet_": "CHGNet",
         "comformer_": "ComFormer",
+        "crystallm_": "CrystaLLM",
         "diffcsp_": "DiffCSP",
         "diffnmr_": "DiffNMR",
         "dimenetpp_": "DimeNet++",

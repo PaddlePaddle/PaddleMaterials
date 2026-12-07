@@ -22,6 +22,7 @@ import math
 from typing import Any
 from typing import Dict
 from typing import List
+from typing import Mapping
 from typing import Optional
 from typing import Union
 
@@ -29,6 +30,8 @@ import numpy as np
 import paddle
 import paddle.nn.functional as F
 
+from ppmat.models.common.runtime import RuntimeMixin
+from ppmat.models.common.runtime import runtime_boundary
 from ppmat.models.crystallm.tokenizer import CIFTokenizer
 
 IGNORE_INDEX = -1
@@ -144,7 +147,7 @@ class Block(paddle.nn.Layer):
         return x
 
 
-class CrystaLLM(paddle.nn.Layer):
+class CrystaLLM(RuntimeMixin, paddle.nn.Layer):
     """GPT language model over CIF text.
 
     The module tree is ``transformer.{wte, wpe, h.<i>., ln_f}`` and the
@@ -157,6 +160,13 @@ class CrystaLLM(paddle.nn.Layer):
     to 0 in the configuration to sample without attention dropout. The other
     dropout layers (embedding and residual) do follow the training flag.
 
+    :meth:`_runtime_forward` is the compiled execution boundary: the training
+    and evaluation forward and every step of :meth:`sample` run through it,
+    while unpacking, input validation and the cross-entropy stay outside.
+    Sampling on a compiled backend needs full-graph capture
+    (``runtime_options={"cinn": {"full_graph": True}}``), because the default
+    SOT capture compiles again for every new sequence length.
+
     Args:
         vocab_size: Number of tokens in the vocabulary.
         block_size: Maximum context length.
@@ -167,6 +177,10 @@ class CrystaLLM(paddle.nn.Layer):
         bias: Whether the linear and layer norm layers carry a bias.
         vocab: Optional vocabulary used by :meth:`sample`; the format is the
             one of :class:`CIFTokenizer`. Its size must equal ``vocab_size``.
+        execution_backend: Runtime that executes the boundary, ``"eager"`` or
+            a registered compiled backend such as ``"cinn"``.
+        runtime_options: Options of each compiled backend, for example
+            ``{"cinn": {"full_graph": True}}``.
     """
 
     def __init__(
@@ -179,8 +193,11 @@ class CrystaLLM(paddle.nn.Layer):
         dropout: float = 0.0,
         bias: bool = True,
         vocab: Optional[Union[Dict, List[str]]] = None,
+        execution_backend: str = "eager",
+        runtime_options: Optional[Mapping[str, Mapping[str, Any]]] = None,
     ):
         super().__init__()
+        self._init_runtime(execution_backend, runtime_options)
         if n_embd % n_head != 0:
             raise ValueError(f"n_embd={n_embd} is not divisible by n_head={n_head}")
         if vocab_size <= 0:
@@ -217,6 +234,17 @@ class CrystaLLM(paddle.nn.Layer):
         elif isinstance(module, paddle.nn.Embedding):
             paddle.nn.init.normal_(module.weight, mean=0.0, std=0.02)
 
+    @runtime_boundary(
+        "forward",
+        # Validation batches differ in their window count and sampling grows
+        # the sequence by one token per step.
+        dynamic_dims={"input_ids": (0, 1)},
+    )
+    def _runtime_forward(
+        self, input_ids: paddle.Tensor, last_only: bool = False
+    ) -> paddle.Tensor:
+        return self._logits(input_ids, last_only=last_only)
+
     def _logits(self, idx: paddle.Tensor, last_only: bool = False) -> paddle.Tensor:
         pos = paddle.arange(0, idx.shape[1], dtype="int64").to(idx.place).unsqueeze(0)
         x = self.transformer.wte(idx) + self.transformer.wpe(pos)
@@ -249,7 +277,7 @@ class CrystaLLM(paddle.nn.Layer):
                 f"Cannot forward sequence of length {idx.shape[1]}, "
                 f"block size is only {self.block_size}"
             )
-        logits = self._logits(idx)
+        logits = self._runtime_forward(idx)
         result = {"loss_dict": {}, "pred_dict": {"logits": logits}}
         labels = batch.get("labels")
         if labels is None:
@@ -316,12 +344,21 @@ class CrystaLLM(paddle.nn.Layer):
             ``k`` counting from 0; ``cif`` is the prompt followed by the
             generated text.
 
-        Raises:
+            Raises:
             ValueError: If the model was built without a vocabulary, if a
-                prompt is empty, or if an argument is out of range.
+                prompt is empty, if an argument is out of range, or if a
+                compiled backend is selected without full-graph capture.
         """
         if self.tokenizer is None:
             raise ValueError("sample() needs a vocabulary: build the model with vocab")
+        compiled = self.execution_backend != "eager"
+        full_graph = self.get_runtime_options(self.execution_backend).get("full_graph")
+        if compiled and not full_graph:
+            raise ValueError(
+                "sample() needs full-graph capture on a compiled backend: set "
+                "runtime_options={'cinn': {'full_graph': True}}. The default SOT "
+                "capture compiles again for every new sequence length."
+            )
         if max_new_tokens < 1:
             raise ValueError(f"max_new_tokens must be >= 1, got {max_new_tokens}")
         if temperature <= 0:
@@ -377,7 +414,8 @@ class CrystaLLM(paddle.nn.Layer):
                 idx_cond = idx
             else:
                 idx_cond = idx[:, -self.block_size :]
-            logits = self._logits(idx_cond, last_only=True)[:, -1, :] / temperature
+            logits = self._runtime_forward(idx_cond, last_only=True)
+            logits = logits[:, -1, :] / temperature
             if top_k is not None:
                 v, _ = paddle.topk(logits, min(top_k, logits.shape[-1]))
                 logits[logits < v[:, [-1]]] = -float("Inf")
