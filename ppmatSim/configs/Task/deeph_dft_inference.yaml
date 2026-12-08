@@ -171,7 +171,13 @@ orbital:
   - 6 6: [12, 12]
 species: [6]
 num_l: 5
+build_graph_cfg:
+  __class_name__: DeepHGraphConverter
+  __init_params__:
+    radius: -1.0
+    max_num_nbr: 0
+    default_dtype: float32
+    create_from_DFT: true
 output_dir: deeph_dft_results
-dtype: float32
 run_dft: true
 processed_dirs: null

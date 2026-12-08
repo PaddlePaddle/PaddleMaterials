@@ -24,6 +24,7 @@ predictor.predict_hamiltonian(
     orbital=task["orbital"],
     species=task["species"],
     num_l=task["num_l"],
+    build_graph_cfg=task["build_graph_cfg"],
 )
 ```
 

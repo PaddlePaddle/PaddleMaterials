@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Local-coordinate message-passing (LCMP) angular graph features."""
+"""Model-specific local-coordinate message-passing (LCMP) feature preparation."""
 
 import numpy as np
 from scipy.special import gammaln

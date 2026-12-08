@@ -16,15 +16,12 @@
 
 Generic periodic neighbor discovery is delegated to PaddleMaterials graph
 converters. This module only adapts those edges to DeepH's Hamiltonian layout
-and builds the LCMP angular subgraph.
+without loading files, selecting labels, or computing model features.
 """
 
 from types import SimpleNamespace
 
 import numpy as np
-
-from ppmat.datasets.graph_utils.deeph_io import load_deeph_matrices
-from ppmat.datasets.graph_utils.deeph_lcmp import build_lcmp_subgraph
 
 
 def periodic_image_ranges(frac_coords, lattice, radius):
@@ -37,44 +34,6 @@ def periodic_image_ranges(frac_coords, lattice, radius):
     return [
         np.arange(start, stop, dtype=np.int64) for start, stop in zip(minimum, maximum)
     ]
-
-
-def _validate_supported_path(
-    interface,
-    target,
-    create_from_DFT,
-    if_lcmp_graph,
-    separate_onsite,
-    if_new_sp,
-    huge_structure,
-):
-    if interface not in {"npz", "npz_rc_only"}:
-        raise NotImplementedError(
-            "DeepH PaddleMaterials integration supports interface='npz' and "
-            "'npz_rc_only'."
-        )
-    if target != "hamiltonian":
-        raise NotImplementedError(
-            "DeepH PaddleMaterials integration currently supports target='hamiltonian'."
-        )
-    if interface == "npz_rc_only" and not create_from_DFT:
-        raise ValueError("interface='npz_rc_only' requires create_from_DFT=True.")
-    if not if_lcmp_graph:
-        raise NotImplementedError(
-            "DeepH PaddleMaterials integration expects if_lcmp_graph=True."
-        )
-    if separate_onsite:
-        raise NotImplementedError(
-            "DeepH separate_onsite=True is not enabled in this integration."
-        )
-    if if_new_sp:
-        raise NotImplementedError(
-            "DeepH new_sp=True is not enabled in this integration."
-        )
-    if huge_structure:
-        raise NotImplementedError(
-            "DeepH huge_structure=True is not enabled in this integration."
-        )
 
 
 def _build_edges_from_converter_graph(converter_graph, default_dtype):
@@ -178,156 +137,47 @@ def _build_edges_from_rotation_keys(
     )
 
 
-def _attach_terms(
-    edge_idx,
-    edge_fea,
-    lattice,
-    atom_num_orbital,
-    read_terms,
-    local_rotation_dict,
-    default_dtype,
-):
-    max_num_orbital = max(atom_num_orbital)
-    term_mask = np.zeros(edge_fea.shape[0], dtype=bool)
-    term_real = np.full(
-        [edge_fea.shape[0], max_num_orbital, max_num_orbital],
-        np.nan,
-        dtype=default_dtype,
-    )
-    local_rotation = []
-    inv_lattice = np.linalg.inv(lattice).astype(default_dtype)
-
-    for index_edge in range(edge_fea.shape[0]):
-        lattice_shift = (
-            np.rint(
-                edge_fea[index_edge, 4:7] @ inv_lattice
-                - edge_fea[index_edge, 7:10] @ inv_lattice
-            )
-            .astype(int)
-            .tolist()
-        )
-        i, j = edge_idx[:, index_edge]
-        key_term = (*lattice_shift, int(i), int(j))
-        if key_term not in read_terms:
-            raise NotImplementedError(
-                "Graph radius including hopping without calculation is not supported."
-            )
-        term_mask[index_edge] = True
-        term_real[
-            index_edge,
-            : atom_num_orbital[i],
-            : atom_num_orbital[j],
-        ] = read_terms[key_term]
-        local_rotation.append(local_rotation_dict[key_term])
-
-    return term_mask, term_real, np.stack(local_rotation, axis=0)
-
-
 def build_deeph_graph(
     cart_coords,
     numbers,
-    stru_id,
     lattice,
     default_dtype,
-    tb_folder,
-    interface,
-    num_l,
-    create_from_DFT,
-    if_lcmp_graph,
-    separate_onsite,
-    target="hamiltonian",
-    huge_structure=False,
-    if_new_sp=False,
+    local_rotation_dict,
+    create_from_DFT=False,
     converter_graph=None,
 ):
-    _validate_supported_path(
-        interface,
-        target,
-        create_from_DFT,
-        if_lcmp_graph,
-        separate_onsite,
-        if_new_sp,
-        huge_structure,
-    )
-    if tb_folder is None:
-        raise ValueError("DeepH graph construction requires tb_folder.")
+    """Adapt existing periodic edges to the Hamiltonian edge/frame convention."""
     cart_coords = np.asarray(cart_coords, dtype=default_dtype)
     numbers = np.asarray(numbers, dtype=np.int64)
     lattice = np.asarray(lattice, dtype=default_dtype)
-
-    term_mask = term_real = None
     if create_from_DFT:
-        atom_num_orbital, local_rotation_dict, read_terms = load_deeph_matrices(
-            tb_folder,
-            default_dtype,
-            include_hamiltonian=interface == "npz",
+        edge_idx, edge_fea, atoms, edges, rotations = _build_edges_from_rotation_keys(
+            cart_coords, lattice, local_rotation_dict, default_dtype
         )
-        (
-            edge_idx,
-            edge_fea,
-            atom_idx_connect,
-            edge_idx_connect,
-            local_rotation,
-        ) = _build_edges_from_rotation_keys(
-            cart_coords,
-            lattice,
-            local_rotation_dict,
-            default_dtype,
-        )
-        if interface == "npz":
-            term_mask, term_real, _ = _attach_terms(
-                edge_idx,
-                edge_fea,
-                lattice,
-                atom_num_orbital,
-                read_terms,
-                local_rotation_dict,
-                default_dtype,
-            )
     else:
         if converter_graph is None:
-            raise ValueError(
-                "Radius-based DeepH graph construction expects a "
-                "PaddleMaterials graph_converter graph."
-            )
-        (
-            edge_idx,
-            edge_fea,
-            atom_idx_connect,
-            edge_idx_connect,
-        ) = _build_edges_from_converter_graph(converter_graph, default_dtype)
-        atom_num_orbital, local_rotation_dict, read_terms = load_deeph_matrices(
-            tb_folder, default_dtype
+            raise ValueError("Radius graphs require the common neighbor converter.")
+        edge_idx, edge_fea, atoms, edges = _build_edges_from_converter_graph(
+            converter_graph, default_dtype
         )
-        term_mask, term_real, local_rotation = _attach_terms(
-            edge_idx,
-            edge_fea,
-            lattice,
-            atom_num_orbital,
-            read_terms,
-            local_rotation_dict,
-            default_dtype,
+        shifts = np.rint(
+            (edge_fea[:, 4:7] - edge_fea[:, 7:10]) @ np.linalg.inv(lattice)
+        ).astype(int)
+        keys = [
+            (*shift, int(atom_i), int(atom_j))
+            for shift, (atom_i, atom_j) in zip(shifts, edge_idx.T)
+        ]
+        missing = set(keys) - set(local_rotation_dict)
+        if missing:
+            raise ValueError("Graph contains edges without local rotation matrices.")
+        rotations = np.stack([local_rotation_dict[key] for key in keys]).astype(
+            default_dtype
         )
-    subgraph = build_lcmp_subgraph(
-        edge_idx,
-        edge_fea,
-        local_rotation,
-        atom_idx_connect,
-        edge_idx_connect,
-        num_l,
-    )
-
-    data = SimpleNamespace(
+    return SimpleNamespace(
         x=numbers,
         edge_index=edge_idx,
         edge_attr=edge_fea,
-        stru_id=stru_id,
-        onsite_term_real=None,
-        atom_num_orbital=np.asarray(atom_num_orbital, dtype=np.int64),
-        subgraph_dict=subgraph,
-        spinful=False,
+        local_rotations=rotations,
+        connected_atoms=atoms,
+        connected_edges=edges,
     )
-    if term_mask is not None:
-        data.term_mask = term_mask
-        data.term_real = term_real
-    return data

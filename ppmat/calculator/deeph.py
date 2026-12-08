@@ -232,9 +232,9 @@ class DeepHDFTInferenceTask:
         self,
         species,
         num_l,
+        build_graph_cfg,
         orbital=None,
         output_dir="deeph_dft_results",
-        dtype="float32",
         run_dft=True,
         processed_dirs=None,
     ):
@@ -243,8 +243,12 @@ class DeepHDFTInferenceTask:
         self.orbital = orbital
         self.species = list(species)
         self.num_l = num_l
+        self.build_graph_cfg = (
+            OmegaConf.to_container(build_graph_cfg, resolve=True)
+            if OmegaConf.is_config(build_graph_cfg)
+            else build_graph_cfg
+        )
         self.output_dir = output_dir
-        self.dtype = dtype
         self.run_dft = run_dft
         self.processed_dirs = processed_dirs
 
@@ -255,8 +259,8 @@ class DeepHDFTInferenceTask:
             orbital=self.orbital,
             species=self.species,
             num_l=self.num_l,
+            build_graph_cfg=self.build_graph_cfg,
             output_dir=self.output_dir,
-            dtype=self.dtype,
             run_dft=self.run_dft,
             processed_dirs=self.processed_dirs,
         )
@@ -321,8 +325,8 @@ class DeepHDFTCalculator:
         structures,
         species,
         num_l,
+        build_graph_cfg,
         output_dir,
-        dtype,
         run_dft,
         processed_dirs,
         orbital=None,
@@ -374,5 +378,5 @@ class DeepHDFTCalculator:
                 orbital=orbital,
                 species=species,
                 num_l=num_l,
-                dtype=dtype,
+                build_graph_cfg=build_graph_cfg,
             )

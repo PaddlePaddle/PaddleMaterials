@@ -24,6 +24,8 @@ from ase import Atoms
 
 from ppmat.calculator.deeph import DeepHDFTCalculator
 from ppmat.calculator.deeph import preprocess_openmx_overlap
+from ppmat.datasets.collate_fn import DeepHCollator
+from ppmat.datasets.hamiltonian_dataset import HamiltonianDataset
 from ppmat.models.deeph import DeepHHamiltonian
 from ppmat.predictor.deeph import DeepHPredictor
 
@@ -83,11 +85,18 @@ index element x y z
 
             preprocess_openmx_overlap(raw_dir, processed_dir)
             predictor = DeepHPredictor()
-            batch = predictor.build_inference_batch(
-                processed_dir,
+            graph_cfg = {
+                "__class_name__": "DeepHGraphConverter",
+                "__init_params__": {"radius": -1.0, "create_from_DFT": True},
+            }
+            dataset = HamiltonianDataset(
+                path=processed_dir,
                 species=[6],
                 num_l=2,
+                build_graph_cfg=graph_cfg,
+                include_hamiltonian=False,
             )
+            batch = DeepHCollator()([dataset[0]])
             self.assertEqual(list(batch["edge_index"].shape), [2, 9])
             self.assertEqual(batch["sub_edge_ang"].shape[-1], 4)
 
@@ -118,7 +127,7 @@ index element x y z
                 species=[6],
                 num_l=2,
                 output_dir=os.path.join(tmpdir, "result"),
-                dtype="float32",
+                build_graph_cfg=graph_cfg,
                 run_dft=False,
                 processed_dirs=[processed_dir],
             )
