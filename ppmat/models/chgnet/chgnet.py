@@ -591,7 +591,9 @@ class BondEncoder(paddle.nn.Layer):
 class AngleEncoder(paddle.nn.Layer):
     """Encode an angle given the two bond vectors using Fourier Expansion."""
 
-    def __init__(self, num_angular: int = 9, learnable: bool = True) -> None:
+    def __init__(
+        self, num_angular: int = 9, learnable: bool = True, sot_training: bool = False
+    ) -> None:
         """Initialize the angle encoder.
 
         Args:
@@ -600,6 +602,7 @@ class AngleEncoder(paddle.nn.Layer):
                 as learnable parameters. Default = False
         """
         super().__init__()
+        self.sot_training = sot_training
         if num_angular % 2 != 1:
             raise ValueError(f"num_angular={num_angular!r} must be an odd integer")
         circular_harmonics_order = (num_angular - 1) // 2
@@ -618,7 +621,29 @@ class AngleEncoder(paddle.nn.Layer):
             angle_fea (Tensor):  expanded cos_ij [n_angle, angle_feature_dim]
         """
         cosine_ij = paddle.sum(x=bond_i * bond_j, axis=1) * (1 - 1e-06)
-        angle = paddle.acos(x=cosine_ij)
+        if self.sot_training:
+            # PIR does not provide higher-order gradients for acos. Build the
+            # same angle from differentiable primitives, then restore the exact
+            # forward value without restoring the unsupported backward path.
+            absolute_cosine = paddle.where(cosine_ij >= 0, cosine_ij, -cosine_ij)
+            positive_angle = paddle.sqrt(1 - absolute_cosine) * (
+                1.5707288
+                + absolute_cosine
+                * (
+                    -0.2121144
+                    + absolute_cosine * (0.0742610 - 0.0187293 * absolute_cosine)
+                )
+            )
+            for _ in range(2):
+                positive_angle = positive_angle + (
+                    paddle.cos(positive_angle) - absolute_cosine
+                ) / paddle.sin(positive_angle)
+            angle = paddle.where(
+                cosine_ij >= 0, positive_angle, 3.141592653589793 - positive_angle
+            )
+            angle = angle + (paddle.acos(cosine_ij) - angle).detach()
+        else:
+            angle = paddle.acos(x=cosine_ij)
         return self.fourier_expansion(angle)
 
 
@@ -1124,10 +1149,12 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         loss_weights_dict: dict | None = None,
         execution_backend: str = "eager",
         runtime_options: dict | None = None,
+        sot_training: bool = False,
         **kwargs,
     ) -> None:
         super().__init__()
         self._init_runtime(execution_backend, runtime_options)
+        self.sot_training = sot_training
         self.atom_fea_dim = atom_fea_dim
         self.bond_fea_dim = bond_fea_dim
         self.is_intensive = is_intensive
@@ -1188,7 +1215,9 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
             in_features=num_radial, out_features=bond_fea_dim, bias_attr=False
         )
         self.angle_basis_expansion = AngleEncoder(
-            num_angular=num_angular, learnable=learnable_rbf
+            num_angular=num_angular,
+            learnable=learnable_rbf,
+            sot_training=sot_training,
         )
         self.angle_embedding = paddle.nn.Linear(
             in_features=num_angular, out_features=angle_fea_dim, bias_attr=False
@@ -1536,9 +1565,15 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
     ):
         """Run geometry, message passing, readout, force and stress as one graph."""
         if "stress" in self.property_names:
-            lattice = paddle.matmul(
-                lattice, paddle.eye(3, dtype=lattice.dtype)[None, :, :] + strains
-            )
+            strain_eye = paddle.eye(3, dtype=lattice.dtype)[None, :, :] + strains
+            if self.sot_training:
+                # bmm_grad has no higher-order rule in PIR. The broadcasted
+                # product and reduction keep the same geometry differentiable.
+                lattice = (lattice.unsqueeze(-1) * strain_eye.unsqueeze(-3)).sum(
+                    axis=-2
+                )
+            else:
+                lattice = paddle.matmul(lattice, strain_eye)
             volumes = paddle.sum(
                 lattice[:, 0] * paddle.cross(x=lattice[:, 1], y=lattice[:, 2], axis=-1),
                 axis=-1,
@@ -1550,11 +1585,15 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
             frac_coords,
             num_atoms=num_atoms,
             lattices=lattice,
+            sot_training=self.sot_training,
         )
         center = atom_positions[batched_atom_graph[:, 0]]
         neighbor = atom_positions[batched_atom_graph[:, 1]]
         lattice_edges = paddle.repeat_interleave(x=lattice, repeats=num_edges, axis=0)
-        offset = paddle.bmm(image.unsqueeze(1), lattice_edges).squeeze(1)
+        if self.sot_training:
+            offset = (image.unsqueeze(-1) * lattice_edges).sum(axis=-2)
+        else:
+            offset = paddle.bmm(image.unsqueeze(1), lattice_edges).squeeze(1)
         bond_vectors = center - neighbor - offset
         bond_lengths = paddle.linalg.norm(x=bond_vectors, axis=1)
         bond_vectors = bond_vectors / bond_lengths[:, None]

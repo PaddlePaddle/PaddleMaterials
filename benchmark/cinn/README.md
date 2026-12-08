@@ -72,6 +72,12 @@ done
 两种捕获方式均保留注册权重、真实标签和反向传播。逐后端记录与失败阶段可用于
 区分编译或梯度错误以及执行完成后的 loss 超限。不同模式使用独立结果目录。
 
+CHGNet 的 SOT CINN 训练会启用 `sot_training`，用基本算子表达坐标变换和角度的
+高阶梯度，并使用 CINN 专用的 prim 反向分解白名单。eager 继续走原生实现。
+角度前向值由原生 `acos` 校正，反向经过可微基本算子。`sot_training` 也传入
+`AngleEncoder`，普通 eager 和 AST 不启用该兼容路径。MatterSim 和 SphereNet MD17
+不使用此路径，它们的执行失败需要分别定位。
+
 ## 在新机器复现全量批测
 
 在 Linux NVIDIA GPU 机器上检出本 PR 的完整源码。从 GitHub 检出评审中的版本可用

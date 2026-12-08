@@ -1062,6 +1062,7 @@ def build_workflow(request, output, provenance=None):
     from ppmat.optimizer import build_optimizer
     from ppmat.trainer.base_trainer import BaseTrainer
     from ppmat.trainer.trainer_state import TrainerState
+    from ppmat.utils.eager_comp_setting import EAGER_COMP_OP_BLACK_LIST
     from ppmat.utils.eager_comp_setting import setting_eager_mode
     from ppmat.utils.misc import set_random_seed
     from ppmat.vocab import build_vocab
@@ -1112,9 +1113,20 @@ def build_workflow(request, output, provenance=None):
         )
     set_random_seed(request["seed"])
     global_cfg = config.get("Global", {})
+    prim_backward_white_list = global_cfg.get("prim_backward_white_list")
+    if (
+        request["backend"] == "cinn"
+        and request["mode"] == "train"
+        and config["Model"]["__class_name__"] == "CHGNet"
+    ):
+        # CHGNet force/stress losses differentiate the energy gradients again.
+        # SOT therefore needs every available primitive decomposition. Keep the
+        # production eager whitelist unchanged because its native kernels are
+        # both faster and more accurate for this workflow.
+        prim_backward_white_list = list(EAGER_COMP_OP_BLACK_LIST)
     setting_eager_mode(
         global_cfg.get("prim_eager_enabled", False),
-        global_cfg.get("prim_backward_white_list"),
+        prim_backward_white_list,
     )
     vocab = build_vocab(config.get("Vocabulary"))
     stage_progress(output, provenance, "labelled_data")
@@ -1213,6 +1225,13 @@ def build_workflow(request, output, provenance=None):
         json.dumps(model_identity, sort_keys=True).encode()
     ).hexdigest()
     model_cfg["__init_params__"]["execution_backend"] = "eager"
+    if (
+        request["backend"] == "cinn"
+        and request["mode"] == "train"
+        and model_cfg["__class_name__"] == "CHGNet"
+        and not config.get("Execution", {}).get("full_graph", False)
+    ):
+        model_cfg["__init_params__"]["sot_training"] = True
     model = build_model(model_cfg, vocab=vocab, dataset_infos=dataset_infos, clip=clip)
     if package_directory is not None:
         weights_name = request.get("weights_name")
