@@ -24,24 +24,24 @@ embeddings and no LAMMPS ghost handling.
 from __future__ import annotations
 
 from typing import Dict
+from typing import List
 from typing import Optional
 from typing import Sequence
+from typing import Tuple
 from typing import Union
 
 import numpy as np
 import paddle
 import paddle.nn as nn
+import paddle.nn.functional as F
 
 from ppmat.models.common.e3nn import o3
-from ppmat.models.mace.blocks import AtomicEnergiesBlock
-from ppmat.models.mace.blocks import EquivariantProductBasisBlock
-from ppmat.models.mace.blocks import LinearNodeEmbeddingBlock
-from ppmat.models.mace.blocks import LinearReadoutBlock
-from ppmat.models.mace.blocks import NonLinearReadoutBlock
-from ppmat.models.mace.blocks import RealAgnosticResidualInteractionBlock
-from ppmat.models.mace.blocks import ScaleShiftBlock
-from ppmat.models.mace.blocks import silu
+from ppmat.models.common.e3nn.nn import Activation
+from ppmat.models.common.e3nn.nn import FullyConnectedNet
+from ppmat.models.mace.irreps_tools import reshape_irreps
+from ppmat.models.mace.irreps_tools import tp_out_irreps_with_instructions
 from ppmat.models.mace.radial import RadialEmbeddingBlock
+from ppmat.models.mace.symmetric_contraction import SymmetricContraction
 from ppmat.models.mace.utils import get_outputs
 from ppmat.models.mace.utils import prepare_graph
 from ppmat.utils.scatter import scatter_sum
@@ -54,13 +54,294 @@ SUPPORTED_ATOMIC_NUMBERS = list(range(1, 84)) + list(range(89, 95))
 EV_A3_TO_GPA = 160.21766208
 
 
-def _as_tensor(value, dtype=None):
-    """Convert graph features (numpy or tensor) to Paddle tensors."""
-    if value is None:
-        return None
-    if isinstance(value, paddle.Tensor):
-        return value if dtype is None else value.astype(dtype)
-    return paddle.to_tensor(np.asarray(value), dtype=dtype)
+def silu(x: paddle.Tensor) -> paddle.Tensor:
+    """Numerically stable SiLU.
+
+    ``paddle.nn.functional.silu`` produces ``nan`` gradients for the large
+    pre-activations the MACE radial MLP reaches with real weights, so build it
+    from the (stable) sigmoid instead. Mathematically identical to SiLU.
+
+    The ``e3nn_cst`` attribute pins ``normalize2mom`` to the exact constant
+    e3nn uses, so the converted MACE-MP-0 weights reproduce the PyTorch model.
+    Without the attribute the public e3nn package keeps its Monte-Carlo
+    estimate, which is what the other models (InfGCN, SphereNet) were trained
+    with.
+    """
+    return x * F.sigmoid(x)
+
+
+silu.e3nn_cst = 1.6791767923989418
+
+
+class EquivariantProductBasisBlock(nn.Layer):
+    """Paddle port of ``mace.modules.blocks.EquivariantProductBasisBlock``."""
+
+    def __init__(
+        self,
+        node_feats_irreps: Union[str, o3.Irreps],
+        target_irreps: Union[str, o3.Irreps],
+        correlation: int,
+        use_sc: bool = True,
+        num_elements: Optional[int] = None,
+        use_agnostic_product: bool = False,
+        dtype=None,
+    ) -> None:
+        super().__init__()
+
+        self.use_sc = use_sc
+        self.use_agnostic_product = use_agnostic_product
+        if self.use_agnostic_product:
+            num_elements = 1
+
+        self.symmetric_contractions = SymmetricContraction(
+            irreps_in=node_feats_irreps,
+            irreps_out=target_irreps,
+            correlation=correlation,
+            num_elements=num_elements,
+            dtype=dtype,
+        )
+        self.linear = o3.Linear(
+            target_irreps,
+            target_irreps,
+            internal_weights=True,
+            shared_weights=True,
+        )
+
+    def forward(
+        self,
+        node_feats: paddle.Tensor,
+        sc: Optional[paddle.Tensor],
+        node_attrs: paddle.Tensor,
+    ) -> paddle.Tensor:
+        if self.use_agnostic_product:
+            node_attrs = paddle.ones(
+                [node_feats.shape[0], 1], dtype=node_feats.dtype
+            )
+        node_feats = self.symmetric_contractions(node_feats, node_attrs)
+        if self.use_sc and sc is not None:
+            return self.linear(node_feats) + sc
+        return self.linear(node_feats)
+
+
+class RealAgnosticResidualInteractionBlock(nn.Layer):
+    """Paddle port of ``mace.modules.blocks.RealAgnosticResidualInteractionBlock``.
+
+    The LAMMPS multi-GPU ghost handling of the official implementation is not
+    needed for inference / training on padded neighbour lists and is omitted.
+    """
+
+    def __init__(
+        self,
+        node_attrs_irreps: Union[str, o3.Irreps],
+        node_feats_irreps: Union[str, o3.Irreps],
+        edge_attrs_irreps: Union[str, o3.Irreps],
+        edge_feats_irreps: Union[str, o3.Irreps],
+        target_irreps: Union[str, o3.Irreps],
+        hidden_irreps: Union[str, o3.Irreps],
+        avg_num_neighbors: float,
+        edge_irreps: Optional[Union[str, o3.Irreps]] = None,
+        radial_MLP: Optional[List[int]] = None,
+    ) -> None:
+        super().__init__()
+
+        self.node_attrs_irreps = o3.Irreps(node_attrs_irreps)
+        self.node_feats_irreps = o3.Irreps(node_feats_irreps)
+        self.edge_attrs_irreps = o3.Irreps(edge_attrs_irreps)
+        self.edge_feats_irreps = o3.Irreps(edge_feats_irreps)
+        self.target_irreps = o3.Irreps(target_irreps)
+        self.hidden_irreps = o3.Irreps(hidden_irreps)
+        self.avg_num_neighbors = avg_num_neighbors
+        if radial_MLP is None:
+            radial_MLP = [64, 64, 64]
+        self.radial_MLP = radial_MLP
+        if edge_irreps is None:
+            edge_irreps = self.node_feats_irreps
+        self.edge_irreps = o3.Irreps(edge_irreps)
+
+        # First linear
+        self.linear_up = o3.Linear(
+            self.node_feats_irreps,
+            self.edge_irreps,
+            internal_weights=True,
+            shared_weights=True,
+        )
+        # TensorProduct
+        irreps_mid, instructions = tp_out_irreps_with_instructions(
+            self.edge_irreps,
+            self.edge_attrs_irreps,
+            self.target_irreps,
+        )
+        self.conv_tp = o3.TensorProduct(
+            self.edge_irreps,
+            self.edge_attrs_irreps,
+            irreps_mid,
+            instructions=instructions,
+            shared_weights=False,
+            internal_weights=False,
+        )
+        self.irreps_mid = irreps_mid
+
+        # Convolution weights
+        input_dim = self.edge_feats_irreps.num_irreps
+        self.conv_tp_weights = FullyConnectedNet(
+            [input_dim] + self.radial_MLP + [self.conv_tp.weight_numel],
+            silu,
+        )
+
+        # Linear
+        self.irreps_out = self.target_irreps
+        self.linear = o3.Linear(
+            irreps_mid,
+            self.irreps_out,
+            internal_weights=True,
+            shared_weights=True,
+        )
+
+        # Selector TensorProduct
+        self.skip_tp = o3.FullyConnectedTensorProduct(
+            self.node_feats_irreps,
+            self.node_attrs_irreps,
+            self.hidden_irreps,
+            internal_weights=True,
+            shared_weights=True,
+        )
+        self.reshape = reshape_irreps(self.irreps_out)
+
+    def forward(
+        self,
+        node_attrs: paddle.Tensor,
+        node_feats: paddle.Tensor,
+        edge_attrs: paddle.Tensor,
+        edge_feats: paddle.Tensor,
+        edge_index: paddle.Tensor,
+        cutoff: Optional[paddle.Tensor] = None,
+    ) -> Tuple[paddle.Tensor, paddle.Tensor]:
+        sc = self.skip_tp(node_feats, node_attrs)
+        node_feats = self.linear_up(node_feats)
+        tp_weights = self.conv_tp_weights(edge_feats)
+        if cutoff is not None:
+            tp_weights = tp_weights * cutoff
+        mji = self.conv_tp(node_feats[edge_index[0]], edge_attrs, tp_weights)
+        message = scatter_sum(
+            src=mji, index=edge_index[1], dim=0, dim_size=node_feats.shape[0]
+        )
+        message = self.linear(message) / self.avg_num_neighbors
+        return self.reshape(message), sc
+
+
+class LinearNodeEmbeddingBlock(nn.Layer):
+    """Paddle port of ``mace.modules.blocks.LinearNodeEmbeddingBlock``."""
+
+    def __init__(
+        self,
+        irreps_in: Union[str, o3.Irreps],
+        irreps_out: Union[str, o3.Irreps],
+    ) -> None:
+        super().__init__()
+        self.linear = o3.Linear(
+            irreps_in=irreps_in,
+            irreps_out=irreps_out,
+            internal_weights=True,
+            shared_weights=True,
+        )
+
+    def forward(self, node_attrs: paddle.Tensor) -> paddle.Tensor:
+        return self.linear(node_attrs)
+
+
+class LinearReadoutBlock(nn.Layer):
+    """Paddle port of ``mace.modules.blocks.LinearReadoutBlock``."""
+
+    def __init__(
+        self,
+        irreps_in: Union[str, o3.Irreps],
+        irrep_out: Union[str, o3.Irreps] = "1x0e",
+    ) -> None:
+        super().__init__()
+        self.linear = o3.Linear(
+            irreps_in=irreps_in,
+            irreps_out=irrep_out,
+            internal_weights=True,
+            shared_weights=True,
+        )
+
+    def forward(
+        self, x: paddle.Tensor, heads: Optional[paddle.Tensor] = None
+    ) -> paddle.Tensor:
+        del heads
+        return self.linear(x)
+
+
+class NonLinearReadoutBlock(nn.Layer):
+    """Paddle port of ``mace.modules.blocks.NonLinearReadoutBlock``."""
+
+    def __init__(
+        self,
+        irreps_in: Union[str, o3.Irreps],
+        MLP_irreps: Union[str, o3.Irreps],
+        gate,
+        irrep_out: Union[str, o3.Irreps] = "1x0e",
+        num_heads: int = 1,
+    ) -> None:
+        super().__init__()
+        self.hidden_irreps = MLP_irreps
+        self.num_heads = num_heads
+        self.linear_1 = o3.Linear(
+            irreps_in=irreps_in,
+            irreps_out=self.hidden_irreps,
+            internal_weights=True,
+            shared_weights=True,
+        )
+        self.non_linearity = Activation(irreps_in=self.hidden_irreps, acts=[gate])
+        self.linear_2 = o3.Linear(
+            irreps_in=self.hidden_irreps,
+            irreps_out=irrep_out,
+            internal_weights=True,
+            shared_weights=True,
+        )
+
+    def forward(
+        self, x: paddle.Tensor, heads: Optional[paddle.Tensor] = None
+    ) -> paddle.Tensor:
+        del heads
+        x = self.non_linearity(self.linear_1(x))
+        return self.linear_2(x)
+
+
+class AtomicEnergiesBlock(nn.Layer):
+    """Paddle port of ``mace.modules.blocks.AtomicEnergiesBlock``."""
+
+    def __init__(self, atomic_energies) -> None:
+        super().__init__()
+        energies = paddle.to_tensor(
+            np.asarray(atomic_energies, dtype=np.float64),
+            dtype=paddle.get_default_dtype(),
+        )
+        self.register_buffer("atomic_energies", energies)  # [n_elements, n_heads]
+
+    def forward(self, x: paddle.Tensor) -> paddle.Tensor:
+        # The checkpoint stores a 1-D [n_elements] tensor, i.e. a single head.
+        energies = self.atomic_energies.reshape([-1, 1]).astype(x.dtype)
+        return paddle.matmul(x, energies)
+
+
+class ScaleShiftBlock(nn.Layer):
+    """Paddle port of ``mace.modules.blocks.ScaleShiftBlock``."""
+
+    def __init__(self, scale: float, shift: float) -> None:
+        super().__init__()
+        dtype = paddle.get_default_dtype()
+        self.register_buffer("scale", paddle.to_tensor(float(scale), dtype=dtype))
+        self.register_buffer("shift", paddle.to_tensor(float(shift), dtype=dtype))
+
+    def forward(self, x: paddle.Tensor, head: paddle.Tensor) -> paddle.Tensor:
+        scale = self.scale
+        shift = self.shift
+        if scale.ndim == 0:
+            scale = scale.reshape([1])
+        if shift.ndim == 0:
+            shift = shift.reshape([1])
+        return scale[head] * x + shift[head]
 
 
 class MACE(nn.Layer):
@@ -117,37 +398,20 @@ class MACE(nn.Layer):
         loss_type: str = "smooth_l1_loss",
         huber_loss_delta: float = 0.1,
         loss_weights_dict: Optional[Dict[str, float]] = None,
-        **kwargs,
     ):
         super().__init__()
-        if kwargs:
-            raise TypeError(
-                f"Unexpected MACE arguments: {sorted(kwargs)}. The model only "
-                "implements the architecture of the released mace_mp_0 "
-                "checkpoint."
-            )
 
         self.num_elements = num_elements
         self.avg_num_neighbors = float(avg_num_neighbors)
 
-        support_property_names = ["energy_per_atom", "force", "stress"]
-        support_loss_weights = {
+        self.property_names = list(
+            property_names or ["energy_per_atom", "force", "stress"]
+        )
+        self.loss_weights_dict = loss_weights_dict or {
             "energy_per_atom": 1.0,
             "force": 1.0,
             "stress": 0.1,
         }
-        if property_names is None:
-            property_names = support_property_names
-        for name in property_names:
-            assert name in support_property_names, (
-                f"{name} is not supported; choose from: {support_property_names}"
-            )
-        self.property_names = list(property_names)
-        if loss_weights_dict is None:
-            loss_weights_dict = {
-                key: support_loss_weights[key] for key in self.property_names
-            }
-        self.loss_weights_dict = loss_weights_dict
 
         if loss_type == "mse_loss":
             self.loss_fn = nn.MSELoss()
@@ -162,11 +426,6 @@ class MACE(nn.Layer):
         if atomic_numbers is None:
             atomic_numbers = SUPPORTED_ATOMIC_NUMBERS
         atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64).reshape([-1])
-        if atomic_numbers.shape[0] != num_elements:
-            raise ValueError(
-                f"atomic_numbers has {atomic_numbers.shape[0]} entries but "
-                f"num_elements={num_elements}."
-            )
         self.register_buffer(
             "atomic_numbers", paddle.to_tensor(atomic_numbers, dtype="int64")
         )
@@ -182,11 +441,6 @@ class MACE(nn.Layer):
         MLP_irreps = o3.Irreps(MLP_irreps)
         if isinstance(correlation, int):
             correlation = [correlation] * num_interactions
-        if len(correlation) != num_interactions:
-            raise ValueError(
-                f"correlation has {len(correlation)} entries but "
-                f"num_interactions={num_interactions}."
-            )
 
         # Embedding
         node_attr_irreps = o3.Irreps([(num_elements, (0, 1))])
@@ -294,84 +548,34 @@ class MACE(nn.Layer):
             scale=atomic_inter_scale, shift=atomic_inter_shift
         )
 
-    def _graph_data(self, graph, dtype):
-        """Map a PGL crystal graph to the tensors ``prepare_graph`` expects."""
-        atom_types = (
-            _as_tensor(graph.node_feat["atom_types"]).reshape([-1]).astype("int64")
-        )
-        positions = _as_tensor(graph.node_feat["cart_coords"], dtype=dtype)
-        num_atoms = _as_tensor(graph.node_feat["num_atoms"]).reshape([-1])
-        num_atoms = num_atoms.astype(dtype)
-        batch = _as_tensor(graph.graph_node_id).reshape([-1]).astype("int64")
-
-        lattice = graph.node_feat.get("lattice", None)
-        lattice = _as_tensor(lattice, dtype=dtype)
-        if lattice is not None:
-            lattice = lattice.reshape([-1, 3, 3])
-
-        # pgl stores edges as [n_edges, 2] with columns (sender, receiver).
-        edges = _as_tensor(graph.edges).astype("int64")
-        edge_index = paddle.transpose(edges, [1, 0])
-
-        pbc_offset = graph.edge_feat.get("pbc_offset", None)
-        if pbc_offset is None:
-            unit_shifts = paddle.zeros([edge_index.shape[1], 3], dtype=dtype)
-        else:
-            unit_shifts = _as_tensor(pbc_offset, dtype=dtype).reshape([-1, 3])
-
-        return {
-            "atom_types": atom_types,
-            "positions": positions,
-            "num_atoms": num_atoms,
-            "batch": batch,
-            "cell": lattice,
-            "edge_index": edge_index,
-            "unit_shifts": unit_shifts,
-            "num_graphs": int(num_atoms.shape[0]),
-        }
-
     def _node_attrs(self, atom_types, dtype):
         """One-hot atomic-number descriptors ``[n_nodes, num_elements]``."""
-        node_attrs = paddle.cast(
+        return paddle.cast(
             atom_types.reshape([-1, 1]) == self.atomic_numbers.reshape([1, -1]),
             dtype,
         )
-        # Every atom must match exactly one supported entry; otherwise the
-        # one-hot row would be all zeros and silently change the prediction.
-        if not bool(paddle.all(paddle.sum(node_attrs, axis=1) > 0).numpy()):
-            unsupported = sorted(
-                set(np.asarray(atom_types.numpy()).tolist())
-                - set(np.asarray(self.atomic_numbers.numpy()).tolist())
-            )
-            raise ValueError(
-                f"Atomic numbers {unsupported} are not supported by this MACE "
-                "checkpoint (supported: Z=1-83 and Z=89-94)."
-            )
-        return node_attrs
 
     def _forward(self, data):
         """Compute standardized predictions from a batched PGL graph."""
         # Trainer passes {"graph": batched_graph, ...labels}; Predictor passes
         # the pgl.Graph directly.
         graph = data["graph"] if isinstance(data, dict) else data
+        graph = graph.tensor()
         dtype = self.node_embedding.linear.weight.dtype
 
         need_force = "force" in self.property_names
         need_stress = "stress" in self.property_names
 
-        graph_data = self._graph_data(graph, dtype)
-        num_atoms = graph_data.pop("num_atoms")
-        atom_types = graph_data.pop("atom_types")
+        atom_types = graph.node_feat["atom_types"].astype("int64")
+        num_atoms = graph.node_feat["num_atoms"].astype(dtype)
         node_attrs = self._node_attrs(atom_types, dtype)
 
         num_atoms_arange = paddle.arange(atom_types.shape[0], dtype="int64")
         node_heads = paddle.zeros([atom_types.shape[0]], dtype="int64")
 
         ctx = prepare_graph(
-            {
-                **graph_data,
-                "node_heads": node_heads,
-            },
+            graph,
+            dtype=dtype,
             compute_virials=need_stress,
             compute_stress=need_stress,
         )
@@ -387,14 +591,14 @@ class MACE(nn.Layer):
             paddle.stack([num_atoms_arange, node_heads], axis=1),
         )
         e0 = scatter_sum(
-            src=node_e0, index=graph_data["batch"], dim=0, dim_size=num_graphs
+            src=node_e0, index=ctx["batch"], dim=0, dim_size=num_graphs
         ).astype(vectors.dtype)
 
         # Embeddings
         node_feats = self.node_embedding(node_attrs)
         edge_attrs = self.spherical_harmonics(vectors)
         edge_feats, cutoff = self.radial_embedding(
-            lengths, node_attrs, graph_data["edge_index"], self.atomic_numbers
+            lengths, node_attrs, ctx["edge_index"], self.atomic_numbers
         )
         pair_node_energy = paddle.zeros_like(node_e0)
 
@@ -407,7 +611,7 @@ class MACE(nn.Layer):
                 node_feats=node_feats,
                 edge_attrs=edge_attrs,
                 edge_feats=edge_feats,
-                edge_index=graph_data["edge_index"],
+                edge_index=ctx["edge_index"],
                 cutoff=cutoff,
             )
             node_feats = product(node_feats=node_feats, sc=sc, node_attrs=node_attrs)
@@ -426,7 +630,7 @@ class MACE(nn.Layer):
         node_inter_es = self.scale_shift(node_inter_es, node_heads)
         inter_e = scatter_sum(
             src=node_inter_es,
-            index=graph_data["batch"],
+            index=ctx["batch"],
             dim=-1,
             dim_size=num_graphs,
         )
@@ -464,17 +668,10 @@ class MACE(nn.Layer):
 
     def forward(self, data, return_loss=True, return_prediction=True):
         """Return standardized predictions and optional training losses."""
-        assert return_loss or return_prediction
-
         pred_dict = self._forward(data)
 
         loss_dict = {}
         if return_loss:
-            if not isinstance(data, dict):
-                raise TypeError(
-                    "Training requires a dict with a 'graph' entry and property "
-                    f"labels, but got {type(data)}."
-                )
             loss = paddle.to_tensor(0.0, dtype="float32")
             for property_name, pred in pred_dict.items():
                 if property_name not in data:
@@ -482,9 +679,10 @@ class MACE(nn.Layer):
                 label = data[property_name]
                 if label is None:
                     continue
-                # Flatten and drop NaNs; labels from the collator may still be numpy.
                 pred_flat = pred.reshape([-1])
-                label_flat = _as_tensor(label, dtype=pred_flat.dtype).reshape([-1])
+                if not isinstance(label, paddle.Tensor):
+                    label = paddle.to_tensor(label, dtype=pred_flat.dtype)
+                label_flat = label.astype(pred_flat.dtype).reshape([-1])
                 valid = ~paddle.isnan(label_flat)
                 if int(valid.astype("int64").sum()) == 0:
                     continue
@@ -498,10 +696,6 @@ class MACE(nn.Layer):
 
     def predict(self, data):
         """Return standardized predictions for Predictor."""
-        # Crystal graph converters emit numpy features, so convert the graph
-        # here instead of adding model-specific handling to the predictor.
-        if hasattr(data, "tensor"):
-            data = data.tensor()
         pred = self.forward(
             data,
             return_loss=False,

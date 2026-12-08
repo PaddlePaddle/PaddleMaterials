@@ -12,87 +12,25 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Paddle port of the ``mace.modules.radial`` blocks used by MACE-MP-0.
+"""Radial embedding used by MACE-MP-0.
 
-Only the Bessel basis and the polynomial cutoff are needed by the released
-``mace_mp_0`` (medium) checkpoint. Parameter / buffer names match the official
-PyTorch modules one to one.
+The Bessel basis and the polynomial envelope are taken from
+``ppmat.models.common.radial_basis``. Only the combination MACE expects is
+implemented here: the basis multiplied by the cutoff, or the two returned
+separately when the interaction block applies the cutoff itself.
 """
 
-import numpy as np
 import paddle
 from paddle import nn
 
-__all__ = ["BesselBasis", "PolynomialCutoff", "RadialEmbeddingBlock"]
+from ppmat.models.common.radial_basis import PolynomialEnvelope
+from ppmat.models.common.radial_basis import SphericalBesselBasis
 
-
-class BesselBasis(nn.Layer):
-    """Spherical Bessel basis, equation (7) of the MACE paper."""
-
-    def __init__(self, r_max: float, num_basis: int = 8, trainable: bool = False):
-        super().__init__()
-        dtype = paddle.get_default_dtype()
-        bessel_weights = np.pi / r_max * np.linspace(
-            1.0, float(num_basis), num_basis, dtype=np.float64
-        )
-        bessel_weights = paddle.to_tensor(bessel_weights, dtype=dtype)
-        if trainable:
-            self.bessel_weights = self.create_parameter(
-                shape=[num_basis],
-                dtype=dtype,
-                default_initializer=nn.initializer.Assign(bessel_weights),
-            )
-        else:
-            self.register_buffer("bessel_weights", bessel_weights)
-
-        self.register_buffer("r_max", paddle.to_tensor(float(r_max), dtype=dtype))
-        self.register_buffer(
-            "prefactor", paddle.to_tensor(np.sqrt(2.0 / r_max), dtype=dtype)
-        )
-
-    def forward(self, x: paddle.Tensor) -> paddle.Tensor:  # [..., 1]
-        numerator = paddle.sin(self.bessel_weights * x)  # [..., num_basis]
-        return self.prefactor * (numerator / x)
-
-
-class PolynomialCutoff(nn.Layer):
-    """Polynomial cutoff that goes from 1 to 0 as ``x`` goes from 0 to r_max."""
-
-    def __init__(self, r_max: float, p: int = 6):
-        super().__init__()
-        self.register_buffer(
-            "p", paddle.to_tensor(float(p), dtype=paddle.get_default_dtype())
-        )
-        self.register_buffer(
-            "r_max", paddle.to_tensor(float(r_max), dtype=paddle.get_default_dtype())
-        )
-
-    def forward(self, x: paddle.Tensor) -> paddle.Tensor:
-        return self.calculate_envelope(x, self.r_max, self.p)
-
-    @staticmethod
-    def calculate_envelope(
-        x: paddle.Tensor, r_max: paddle.Tensor, p: paddle.Tensor
-    ) -> paddle.Tensor:
-        # ``p`` is stored in the default (float) dtype, as in the converted
-        # official checkpoint, but the envelope arithmetic has to happen in the
-        # feature dtype. The exponent is kept as a Python float: a tensor
-        # exponent requires ``elementwise_pow_grad``, which has no registered
-        # gradient and therefore breaks the second-order autograd used for the
-        # force and stress losses.
-        p = float(p)
-        r_over_r_max = x / r_max
-        envelope = (
-            1.0
-            - ((p + 1.0) * (p + 2.0) / 2.0) * paddle.pow(r_over_r_max, p)
-            + p * (p + 2.0) * paddle.pow(r_over_r_max, p + 1.0)
-            - (p * (p + 1.0) / 2.0) * paddle.pow(r_over_r_max, p + 2.0)
-        )
-        return envelope * paddle.cast(x < r_max, x.dtype)
+__all__ = ["RadialEmbeddingBlock"]
 
 
 class RadialEmbeddingBlock(nn.Layer):
-    """Radial embedding: Bessel basis multiplied by the polynomial cutoff."""
+    """Bessel radial basis with a polynomial cutoff."""
 
     def __init__(
         self,
@@ -107,8 +45,9 @@ class RadialEmbeddingBlock(nn.Layer):
             raise NotImplementedError(
                 f"MACE-MP-0 only uses the Bessel basis, got radial_type={radial_type}."
             )
-        self.bessel_fn = BesselBasis(r_max=r_max, num_basis=num_bessel)
-        self.cutoff_fn = PolynomialCutoff(r_max=r_max, p=num_polynomial_cutoff)
+        self.bessel_fn = SphericalBesselBasis(num_radial=num_bessel, cutoff=r_max)
+        self.cutoff_fn = PolynomialEnvelope(exponent=num_polynomial_cutoff)
+        self.inv_r_max = 1.0 / r_max
         self.out_dim = num_bessel
         self.apply_cutoff = apply_cutoff
 
@@ -119,8 +58,9 @@ class RadialEmbeddingBlock(nn.Layer):
         edge_index=None,
         atomic_numbers=None,
     ):
-        cutoff = self.cutoff_fn(edge_lengths)  # [n_edges, 1]
-        radial = self.bessel_fn(edge_lengths)  # [n_edges, n_basis]
+        distances = edge_lengths.reshape([-1]) * self.inv_r_max
+        cutoff = self.cutoff_fn(distances).reshape([-1, 1])
+        radial = self.bessel_fn(distances)
         if not self.apply_cutoff:
             return radial, cutoff
         # The cutoff is folded into the radial features, so the interaction

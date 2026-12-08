@@ -13,7 +13,7 @@
 # limitations under the License.
 
 """Paddle port of ``mace.modules.irreps_tools`` (the subset used by
-:class:`~ppmat.models.mace.blocks.RealAgnosticResidualInteractionBlock`)."""
+:class:`~ppmat.models.mace.mace.RealAgnosticResidualInteractionBlock`)."""
 
 import paddle
 from paddle import nn

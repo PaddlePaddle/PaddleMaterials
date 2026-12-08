@@ -188,33 +188,37 @@ def get_outputs(
 
 
 def prepare_graph(
-    data,
+    graph,
+    dtype=None,
     compute_virials: bool = False,
     compute_stress: bool = False,
-    compute_displacement: bool = False,
 ):
     """Prepare positions/vectors/lengths for the forward pass.
 
-    ``data`` is a dict of paddle tensors with the keys ``positions``,
-    ``cell``, ``edge_index``, ``unit_shifts``, ``batch``, ``num_graphs`` and
-    ``node_heads``. Only the subset of the official ``GraphContext`` needed for
-    E/F/S is returned.
+    ``graph`` is a ``pgl.Graph`` already converted with ``graph.tensor()``.
+    Only the subset of the official ``GraphContext`` needed for E/F/S is
+    returned.
     """
-    positions = data["positions"]
+    dtype = dtype or paddle.get_default_dtype()
+    positions = graph.node_feat["cart_coords"].astype(dtype)
     positions.stop_gradient = False
-    cell = data.get("cell", None)
-    edge_index = data["edge_index"]
-    num_graphs = int(data["num_graphs"])
-    batch = data["batch"]
-    node_heads = data.get("node_heads", None)
-    if node_heads is None:
-        node_heads = paddle.zeros([positions.shape[0]], dtype="int64")
+    cell = graph.node_feat.get("lattice", None)
+    if cell is not None:
+        cell = cell.astype(dtype).reshape([-1, 3, 3])
+    edge_index = paddle.transpose(graph.edges, [1, 0]).astype("int64")
+    unit_shifts = graph.edge_feat.get("pbc_offset", None)
+    if unit_shifts is None:
+        unit_shifts = paddle.zeros([edge_index.shape[1], 3], dtype=dtype)
+    else:
+        unit_shifts = unit_shifts.astype(dtype).reshape([-1, 3])
+    batch = graph.graph_node_id.reshape([-1]).astype("int64")
+    num_graphs = int(graph.num_graph)
 
-    displacement = data.get("displacement", None)
-    if compute_virials or compute_stress or compute_displacement:
+    displacement = None
+    if compute_virials or compute_stress:
         positions, shifts, displacement = get_symmetric_displacement(
             positions=positions,
-            unit_shifts=data["unit_shifts"],
+            unit_shifts=unit_shifts,
             cell=cell,
             edge_index=edge_index,
             num_graphs=num_graphs,
@@ -222,16 +226,12 @@ def prepare_graph(
             displacement=displacement,
         )
     else:
-        # The official implementation expects precomputed cartesian shifts in
-        # this branch; accept them directly and fall back to ``unit_shifts @ cell``.
-        shifts = data.get("shifts", None)
-        if shifts is None:
-            if cell is None:
-                shifts = paddle.zeros_like(data["unit_shifts"])
-            else:
-                shifts = paddle.bmm(
-                    data["unit_shifts"].unsqueeze(-2), cell[batch[edge_index[0]]]
-                ).squeeze(-2)
+        if cell is None:
+            shifts = paddle.zeros_like(unit_shifts)
+        else:
+            shifts = paddle.bmm(
+                unit_shifts.unsqueeze(-2), cell[batch[edge_index[0]]]
+            ).squeeze(-2)
 
     vectors, lengths = get_edge_vectors_and_lengths(
         positions=positions,
@@ -246,5 +246,6 @@ def prepare_graph(
         "vectors": vectors,
         "lengths": lengths,
         "cell": cell,
-        "node_heads": node_heads,
+        "batch": batch,
+        "edge_index": edge_index,
     }
