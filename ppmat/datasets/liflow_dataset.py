@@ -89,13 +89,16 @@ class LiFlowDataset(Dataset):
         prior: Optional prior override.
         cache_path: Directory used to cache the CSV index and static data.
         overwrite: Rebuild the dataset cache when it exists.
-        url: Dataset archive URL when ``path`` is unavailable.
-        md5: Archive checksum required with ``url``.
+        url: Optional override of the default archive URL.
+        md5: Optional override of the default archive checksum.
     """
 
     name = "liflow"
-    url = None
-    md5 = None
+    url = (
+        "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/"
+        "liflow/liflow_lgps_1400k.zip"
+    )
+    md5 = "1d2ca909fcd5c9e8a86a74ea4ede03fb"
 
     def __init__(
         self,
@@ -137,7 +140,11 @@ class LiFlowDataset(Dataset):
         self.atomic_masses = ase_data.atomic_masses
         self.prior = prior if prior is not None else self._default_prior()
 
-        self.path = self._resolve_path(path, url, md5)
+        self.path = self._resolve_path(
+            path,
+            url if url is not None else self.url,
+            md5 if md5 is not None else self.md5,
+        )
         if cache_path is None:
             cache_path = osp.join(
                 str(self.path) + "_cache", split
@@ -425,8 +432,8 @@ class NoisedFrameDataset(LiFlowDataset):
         noise: Optional noise override.
         cache_path: Directory used to cache the CSV index and static data.
         overwrite: Rebuild the dataset cache when it exists.
-        url: Optional archive URL (``md5`` required). No default URL.
-        md5: Archive checksum.
+        url: Optional override of the default archive URL.
+        md5: Optional override of the default archive checksum.
     """
 
     def __init__(
