@@ -13,9 +13,11 @@
 # limitations under the License.
 
 import argparse
+from pathlib import Path
 
 from omegaconf import OmegaConf
 
+from ppmat.sampler import PolymerSampler
 from ppmat.sampler import StructureSampler
 from ppmat.utils import logger
 
@@ -23,7 +25,9 @@ __all__ = ["StructureSampler", "build_parser", "main"]
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Crystal structure sampling")
+    parser = argparse.ArgumentParser(
+        description="Crystal and polymer structure sampling"
+    )
     model_source = parser.add_mutually_exclusive_group(required=True)
     model_source.add_argument("--model_name", help="Registered model name.")
     model_source.add_argument("--config_path", help="Path to a local config file.")
@@ -42,10 +46,24 @@ def build_parser():
     parser.add_argument(
         "--output_path",
         default="results",
-        help="Directory in which generated structures are saved.",
+        help="Output directory (or an NPZ output file in by_polymer mode).",
     )
     parser.add_argument("--chemical_formula", default="LiMnO2")
-    parser.add_argument("--num_atoms", type=int, default=4)
+    parser.add_argument("--num_atoms", type=int)
+    parser.add_argument(
+        "--geometry", help="Generated local geometry NPZ for this polymer."
+    )
+    parser.add_argument(
+        "--metadata",
+        help="Polymer design metadata JSON for sampling and SMILES decoding.",
+    )
+    parser.add_argument(
+        "--condition_values",
+        nargs="+",
+        type=float,
+        help="Polymer target conditions in training order.",
+    )
+    parser.add_argument("--seed", type=int, default=42, help="Polymer sampling seed.")
     parser.add_argument(
         "--condition",
         action="append",
@@ -56,6 +74,7 @@ def build_parser():
     parser.add_argument(
         "--mode",
         choices=[
+            "by_polymer",
             "by_chemical_formula",
             "by_num_atoms",
             "by_condition",
@@ -81,6 +100,39 @@ def main():
     ]
     if invalid_overrides:
         parser.error("unrecognized arguments: " + " ".join(invalid_overrides))
+    if args.mode == "by_polymer":
+        if args.input_path is None:
+            parser.error(
+                "--mode by_polymer requires --input_path pointing to a numeric NPZ"
+            )
+        if args.condition:
+            parser.error("Use --condition_values for a polymer target vector")
+        sampler = PolymerSampler(
+            model_name=args.model_name,
+            weights_name=args.weights_name,
+            config_path=args.config_path,
+            checkpoint_path=args.checkpoint_path,
+            config_overrides=config_overrides,
+        )
+        output = Path(args.output_path)
+        if output.is_dir() or output.suffix.lower() != ".npz":
+            output = output / "sample.npz"
+        sampler.sample_file(
+            args.input_path,
+            output,
+            geometry=args.geometry,
+            condition=args.condition_values,
+            num_atoms=args.num_atoms,
+            metadata=args.metadata,
+            seed=args.seed,
+        )
+        return
+    if args.geometry or args.metadata or args.condition_values:
+        parser.error(
+            "--geometry, --metadata and --condition_values require --mode by_polymer"
+        )
+    if args.num_atoms is None:
+        args.num_atoms = 4
     if args.input_path is not None:
         config_overrides.append(
             f"Sample.data.dataset.__init_params__.path={args.input_path}"

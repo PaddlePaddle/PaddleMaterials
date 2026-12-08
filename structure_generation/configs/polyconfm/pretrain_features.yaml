@@ -1,0 +1,3 @@
+Model:
+  __class_name__: PretrainedPolyConFMFeatures
+  __init_params__: {}
