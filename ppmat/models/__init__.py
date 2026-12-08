@@ -43,6 +43,9 @@ from ppmat.models.mattersim.m3gnet import M3GNet
 from ppmat.models.mattersim.m3gnet_graph_converter import M3GNetGraphConvertor
 from ppmat.models.megnet.megnet import MEGNetPlus
 from ppmat.models.polyconfm.polyconfm import PolyConFM
+from ppmat.models.polyconfm.pretrained_conformation import PretrainedPolyConFMFeatures
+from ppmat.models.polyconfm.pretrained_design import PretrainedPolyConFMDesign
+from ppmat.models.polyconfm.pretrained_property import PretrainedPolyConFMProperty
 from ppmat.models.sfin.sfin import SFIN
 from ppmat.models.spherenet.spherenet import SphereNet
 from ppmat.utils import download
@@ -77,6 +80,9 @@ __all__ = [
     "SFIN",
     "SphereNet",
     "PolyConFM",
+    "PretrainedPolyConFMDesign",
+    "PretrainedPolyConFMFeatures",
+    "PretrainedPolyConFMProperty",
 ]
 
 # Warning:

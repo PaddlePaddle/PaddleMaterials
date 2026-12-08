@@ -16,7 +16,10 @@ import os
 import os.path as osp
 from collections import defaultdict
 from collections.abc import Sequence
+from pathlib import Path
 
+import numpy as np
+import paddle
 import pandas as pd
 from tqdm import tqdm
 
@@ -80,6 +83,29 @@ class PropertyPredictor(BasePredictor):
             config_overrides=config_overrides,
         )
         self.load_inference_model()
+
+    @paddle.no_grad()
+    def from_polymer_npz(self, input_path, save_path=None):
+        """Predict from one numeric PolyConFM record or a directory of records."""
+        if getattr(self.model, "task", None) != "property":
+            raise ValueError("Polymer NPZ input requires a PolyConFM property model.")
+        path = Path(input_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Polymer NPZ input not found: {path}")
+        files = sorted(path.glob("*.npz")) if path.is_dir() else [path]
+        if not files:
+            raise ValueError(f"No polymer NPZ files in {path}")
+        results = []
+        for file in files:
+            with np.load(file, allow_pickle=False) as arrays:
+                record = {key: paddle.to_tensor(arrays[key]) for key in arrays.files}
+            preds = self.model({"records": [record]})["pred_dict"]
+            results.append(
+                {"npz_file": file.name, **{k: v.item() for k, v in preds.items()}}
+            )
+        if save_path is not None:
+            pd.DataFrame(results).to_csv(save_path, index=False)
+        return results
 
     def from_structures(self, structures):
         data = self.graph_converter(structures)

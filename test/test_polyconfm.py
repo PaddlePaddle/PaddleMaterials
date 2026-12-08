@@ -14,6 +14,7 @@
 
 """End-to-end smoke tests on a short linear polymer, independent of Uni-Core/PyG."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -176,3 +177,143 @@ def test_categorical_last_step_and_single_unit():
     cfg["__init_params__"]["task"] = "conformation"
     chain = build_model(cfg).eval().sample(r)
     assert list(chain["coordinates"].shape) == list(r["template"].shape)
+
+
+def test_polymer_sampler_legacy_checkpoint_and_geometry(tmp_path):
+    from ppmat.sampler import PolymerSampler
+
+    config = {
+        "Model": {
+            "__class_name__": "PolyConFM",
+            "__init_params__": {
+                "task": "conformation",
+                "width": 16,
+                "heads": 2,
+                "depth": 1,
+                "geometry_depth": 1,
+                "graph_depth": 1,
+                "steps": 3,
+            },
+        }
+    }
+    config_path = tmp_path / "config.yaml"
+    OmegaConf.save(config, config_path)
+    model = build_model(config["Model"])
+    checkpoint = tmp_path / "legacy.pdparams"
+    legacy_state = {
+        key: value
+        for key, value in model.state_dict().items()
+        if key != "head.rotation_schedule.angle_cdf"
+    }
+    paddle.save(legacy_state, str(checkpoint))
+    sampler = PolymerSampler(config_path=config_path, checkpoint_path=checkpoint)
+    source = polymer(2)
+    source_path = tmp_path / "source.npz"
+    np.savez(source_path, **source)
+    output_path = tmp_path / "geometry.npz"
+    result = sampler.sample_file(source_path, output_path, seed=5)
+    assert list(result["coordinates"].shape) == [len(source["graph_x"]), 3]
+
+    config["Model"]["__init_params__"]["task"] = "property"
+    OmegaConf.save(config, config_path)
+    paddle.save(
+        build_model(config["Model"]).state_dict(), str(tmp_path / "property.pdparams")
+    )
+    sampler = PolymerSampler(
+        config_path=config_path, checkpoint_path=tmp_path / "property.pdparams"
+    )
+    prediction = sampler.sample_file(
+        source_path, tmp_path / "prediction.npz", geometry=output_path, seed=5
+    )
+    assert list(prediction["target"].shape) == [1]
+    np.testing.assert_allclose(
+        prediction["target"],
+        sampler.model.sample(
+            {
+                **{
+                    key: paddle.to_tensor(value)
+                    for key, value in source.items()
+                    if key not in ("coords", "quaternions")
+                },
+                "coords": paddle.to_tensor(result["local_coordinates"]),
+            }
+        )["target"].numpy(),
+    )
+
+
+def test_polymer_sampler_rejects_other_missing_parameters(tmp_path):
+    from ppmat.sampler import PolymerSampler
+
+    config = {
+        "Model": {
+            "__class_name__": "PolyConFM",
+            "__init_params__": {
+                "task": "property",
+                "width": 16,
+                "heads": 2,
+                "depth": 1,
+                "geometry_depth": 1,
+                "graph_depth": 1,
+            },
+        }
+    }
+    config_path = tmp_path / "config.yaml"
+    OmegaConf.save(config, config_path)
+    state = build_model(config["Model"]).state_dict()
+    del state[next(iter(state))]
+    checkpoint = tmp_path / "incomplete.pdparams"
+    paddle.save(state, str(checkpoint))
+    with pytest.raises(ValueError, match="Incompatible checkpoint"):
+        PolymerSampler(config_path=config_path, checkpoint_path=checkpoint)
+
+
+def test_polymer_sampler_design_metadata_and_geometry_errors(tmp_path):
+    from ppmat.sampler import PolymerSampler
+
+    metadata = {
+        "active_atoms": ["C", "N", "O", "F", "S", "*"],
+        "max_node": 7,
+    }
+    metadata_path = tmp_path / "design.json"
+    metadata_path.write_text(json.dumps(metadata))
+    config = {
+        "Model": {
+            "__class_name__": "PolyConFM",
+            "__init_params__": {
+                "task": "design",
+                "width": 16,
+                "heads": 2,
+                "depth": 1,
+                "geometry_depth": 1,
+                "graph_depth": 1,
+                "steps": 3,
+                "atom_classes": 6,
+                "condition_dim": 5,
+            },
+        }
+    }
+    config_path = tmp_path / "config.yaml"
+    OmegaConf.save(config, config_path)
+    checkpoint = tmp_path / "design.pdparams"
+    paddle.save(build_model(config["Model"]).state_dict(), str(checkpoint))
+    sampler = PolymerSampler(config_path=config_path, checkpoint_path=checkpoint)
+    source_path = tmp_path / "source.npz"
+    np.savez(source_path, **polymer(2))
+    result = sampler.sample_file(
+        source_path,
+        tmp_path / "design.npz",
+        num_atoms=7,
+        metadata=metadata_path,
+        seed=5,
+    )
+    assert {"atom_types", "bond_types", "smiles", "valid_linear_repeat"} <= set(result)
+
+    sampler.model.metadata_path = str(metadata_path)
+    assert sampler._metadata()["active_atoms"] == metadata["active_atoms"]
+
+    invalid_geometry = tmp_path / "invalid-geometry.npz"
+    np.savez(invalid_geometry, coordinates=np.zeros((2, 3)))
+    with pytest.raises(ValueError, match="local_coordinates"):
+        sampler.sample_file(
+            source_path, tmp_path / "invalid.npz", geometry=invalid_geometry
+        )

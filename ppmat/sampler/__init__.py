@@ -13,6 +13,7 @@
 # limitations under the License.
 
 from ppmat.sampler.molecular_sampler import MolecularSampler
+from ppmat.sampler.polymer_sampler import PolymerSampler
 from ppmat.sampler.structure_sampler import StructureSampler
 
-__all__ = ["MolecularSampler", "StructureSampler"]
+__all__ = ["MolecularSampler", "PolymerSampler", "StructureSampler"]
