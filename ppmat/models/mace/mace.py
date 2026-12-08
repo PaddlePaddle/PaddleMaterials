@@ -38,12 +38,15 @@ import paddle.nn.functional as F
 from ppmat.models.common.e3nn import o3
 from ppmat.models.common.e3nn.nn import Activation
 from ppmat.models.common.e3nn.nn import FullyConnectedNet
+from ppmat.models.common.radial_basis import PolynomialEnvelope
+from ppmat.models.common.radial_basis import SphericalBesselBasis
 from ppmat.models.mace.irreps_tools import reshape_irreps
 from ppmat.models.mace.irreps_tools import tp_out_irreps_with_instructions
-from ppmat.models.mace.radial import RadialEmbeddingBlock
 from ppmat.models.mace.symmetric_contraction import SymmetricContraction
-from ppmat.models.mace.utils import get_outputs
-from ppmat.models.mace.utils import prepare_graph
+from ppmat.models.mace.utils import compute_forces
+from ppmat.models.mace.utils import compute_forces_virials
+from ppmat.models.mace.utils import get_edge_vectors_and_lengths
+from ppmat.models.mace.utils import get_symmetric_displacement
 from ppmat.utils.scatter import scatter_sum
 
 # MACE-MP-0 covers Z=1..83 and Z=89..94, i.e. exactly num_elements=89 entries.
@@ -344,6 +347,45 @@ class ScaleShiftBlock(nn.Layer):
         return scale[head] * x + shift[head]
 
 
+class RadialEmbeddingBlock(nn.Layer):
+    """Bessel radial basis with a polynomial cutoff."""
+
+    def __init__(
+        self,
+        r_max: float,
+        num_bessel: int,
+        num_polynomial_cutoff: int,
+        radial_type: str = "bessel",
+        apply_cutoff: bool = True,
+    ):
+        super().__init__()
+        if radial_type != "bessel":
+            raise NotImplementedError(
+                f"MACE-MP-0 only uses the Bessel basis, got radial_type={radial_type}."
+            )
+        self.bessel_fn = SphericalBesselBasis(num_radial=num_bessel, cutoff=r_max)
+        self.cutoff_fn = PolynomialEnvelope(exponent=num_polynomial_cutoff)
+        self.inv_r_max = 1.0 / r_max
+        self.out_dim = num_bessel
+        self.apply_cutoff = apply_cutoff
+
+    def forward(
+        self,
+        edge_lengths: paddle.Tensor,  # [n_edges, 1]
+        node_attrs=None,
+        edge_index=None,
+        atomic_numbers=None,
+    ):
+        distances = edge_lengths.reshape([-1]) * self.inv_r_max
+        cutoff = self.cutoff_fn(distances).reshape([-1, 1])
+        radial = self.bessel_fn(distances)
+        if not self.apply_cutoff:
+            return radial, cutoff
+        # The cutoff is folded into the radial features, so the interaction
+        # block receives ``cutoff=None`` and must not apply it a second time.
+        return radial * cutoff, None
+
+
 class MACE(nn.Layer):
     """Paddle port of ``mace.modules.models.ScaleShiftMACE``.
 
@@ -573,17 +615,43 @@ class MACE(nn.Layer):
         num_atoms_arange = paddle.arange(atom_types.shape[0], dtype="int64")
         node_heads = paddle.zeros([atom_types.shape[0]], dtype="int64")
 
-        ctx = prepare_graph(
-            graph,
-            dtype=dtype,
-            compute_virials=need_stress,
-            compute_stress=need_stress,
+        # Edge vectors and lengths. The virial needs the symmetric displacement
+        # of positions and cell, exactly as in the official implementation.
+        positions = graph.node_feat["cart_coords"].astype(dtype)
+        positions.stop_gradient = False
+        cell = graph.node_feat.get("lattice", None)
+        if cell is not None:
+            cell = cell.astype(dtype).reshape([-1, 3, 3])
+        edge_index = paddle.transpose(graph.edges, [1, 0]).astype("int64")
+        unit_shifts = graph.edge_feat.get("pbc_offset", None)
+        if unit_shifts is None:
+            unit_shifts = paddle.zeros([edge_index.shape[1], 3], dtype=dtype)
+        else:
+            unit_shifts = unit_shifts.astype(dtype).reshape([-1, 3])
+        batch = graph.graph_node_id.reshape([-1]).astype("int64")
+        num_graphs = int(graph.num_graph)
+
+        displacement = None
+        if need_stress:
+            positions, shifts, displacement = get_symmetric_displacement(
+                positions=positions,
+                unit_shifts=unit_shifts,
+                cell=cell,
+                edge_index=edge_index,
+                num_graphs=num_graphs,
+                batch=batch,
+            )
+        elif cell is None:
+            shifts = paddle.zeros_like(unit_shifts)
+        else:
+            shifts = paddle.bmm(
+                unit_shifts.unsqueeze(-2), cell[batch[edge_index[0]]]
+            ).squeeze(-2)
+        vectors, lengths = get_edge_vectors_and_lengths(
+            positions=positions,
+            edge_index=edge_index,
+            shifts=shifts,
         )
-        positions = ctx["positions"]
-        vectors = ctx["vectors"]
-        lengths = ctx["lengths"]
-        cell = ctx["cell"]
-        num_graphs = ctx["num_graphs"]
 
         # Atomic (reference) energies, one head per element.
         node_e0 = paddle.gather_nd(
@@ -591,14 +659,14 @@ class MACE(nn.Layer):
             paddle.stack([num_atoms_arange, node_heads], axis=1),
         )
         e0 = scatter_sum(
-            src=node_e0, index=ctx["batch"], dim=0, dim_size=num_graphs
+            src=node_e0, index=batch, dim=0, dim_size=num_graphs
         ).astype(vectors.dtype)
 
         # Embeddings
         node_feats = self.node_embedding(node_attrs)
         edge_attrs = self.spherical_harmonics(vectors)
         edge_feats, cutoff = self.radial_embedding(
-            lengths, node_attrs, ctx["edge_index"], self.atomic_numbers
+            lengths, node_attrs, edge_index, self.atomic_numbers
         )
         pair_node_energy = paddle.zeros_like(node_e0)
 
@@ -611,7 +679,7 @@ class MACE(nn.Layer):
                 node_feats=node_feats,
                 edge_attrs=edge_attrs,
                 edge_feats=edge_feats,
-                edge_index=ctx["edge_index"],
+                edge_index=edge_index,
                 cutoff=cutoff,
             )
             node_feats = product(node_feats=node_feats, sc=sc, node_attrs=node_attrs)
@@ -630,24 +698,30 @@ class MACE(nn.Layer):
         node_inter_es = self.scale_shift(node_inter_es, node_heads)
         inter_e = scatter_sum(
             src=node_inter_es,
-            index=ctx["batch"],
+            index=batch,
             dim=-1,
             dim_size=num_graphs,
         )
 
         total_energy = e0 + inter_e
 
-        forces, _, stress = get_outputs(
-            energy=inter_e,
-            positions=positions,
-            displacement=ctx["displacement"],
-            vectors=vectors,
-            cell=cell,
-            training=self.training,
-            compute_force=need_force,
-            compute_virials=need_stress,
-            compute_stress=need_stress,
-        )
+        forces = None
+        stress = None
+        if need_stress:
+            forces, _, stress = compute_forces_virials(
+                energy=inter_e,
+                positions=positions,
+                displacement=displacement,
+                cell=cell,
+                training=self.training,
+                compute_stress=True,
+            )
+        elif need_force:
+            forces = compute_forces(
+                energy=inter_e,
+                positions=positions,
+                training=self.training,
+            )
         if stress is not None:
             stress = stress * EV_A3_TO_GPA
 
