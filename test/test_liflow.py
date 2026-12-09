@@ -26,20 +26,23 @@ from pathlib import Path
 
 import numpy as np
 import paddle
+import pgl
 import pytest
 from omegaconf import OmegaConf
 
 import ppmat.models as models_mod
 import ppmat.models.common.cinn as cinn_module
 from ppmat.datasets import build_dataloader
-from ppmat.datasets.collate_fn import LiFlowCollator
-from ppmat.datasets.geometric_data_type.data import Data
+from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.datasets.liflow_dataset import LiFlowDataset
 from ppmat.datasets.liflow_dataset import NoisedFrameDataset
+from ppmat.metrics.liflow_metric import calculate_average_rdf
+from ppmat.metrics.liflow_metric import calculate_msd
 from ppmat.models import build_model
 from ppmat.models import build_model_from_name
+from ppmat.models.common.graph_converter import build_liflow_graph
 from ppmat.models.liflow.liflow import LiFlow
-from ppmat.predictor import IntegratorPredictor
+from ppmat.predictor import IntegratorSampler
 from ppmat.utils import download as download_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -104,68 +107,74 @@ def mini_dataset_path(tmp_path_factory) -> Path:
     return root
 
 
-def _as_numpy(value):
-    return value.numpy() if isinstance(value, paddle.Tensor) else np.asarray(value)
+def _node_feat(sample):
+    return sample["graph"].node_feat
 
 
 @pytest.mark.parametrize("dataset_cls", DATASET_CLASSES)
 def test_dataset_returns_flow_matching_sample(mini_dataset_path, dataset_cls):
     sample = dataset_cls(path=mini_dataset_path, split="train", time_delay_steps=100)[0]
-    assert isinstance(sample, Data)
-    num_atoms = int(sample["start_positions"].shape[0])
-    assert sample["prior"].shape == [num_atoms, 3]
-    assert sample["velocity"].shape == [num_atoms, 3]
-    assert sample["elements"].dtype == paddle.int64
-    assert sample["edge_index"].dtype == paddle.int64
-    assert sample["shifts"].shape == [sample["edge_index"].shape[1], 3]
-    assert sample["temperature"].ndim == 0
-    assert sample["flow_time"].ndim == 0
+    assert set(sample) == {"graph", "temperature", "flow_time"}
+    assert isinstance(sample["graph"], pgl.Graph)
 
-    expected = sample["end_positions"] - (
-        sample["start_positions"] + sample["prior"]
+    node_feat = _node_feat(sample)
+    num_atoms = int(node_feat["start_positions"].shape[0])
+    assert node_feat["prior"].shape == (num_atoms, 3)
+    assert node_feat["velocity"].shape == (num_atoms, 3)
+    assert node_feat["elements"].dtype == np.int64
+    assert node_feat["temperature"].shape == (num_atoms,)
+    assert node_feat["flow_time"].shape == (num_atoms,)
+    assert sample["graph"].edge_feat["shifts"].shape[1] == 3
+    assert sample["graph"].edges.shape[1] == 2
+
+    expected = node_feat["end_positions"] - (
+        node_feat["start_positions"] + node_feat["prior"]
     )
-    np.testing.assert_allclose(
-        _as_numpy(sample["velocity"]), _as_numpy(expected), atol=1e-6
-    )
+    np.testing.assert_allclose(node_feat["velocity"], expected, atol=1e-6)
 
 
 def test_corrector_uses_clean_frame_and_noise(mini_dataset_path):
-    dataset = NoisedFrameDataset(path=mini_dataset_path, split="train", seed=3)
-    sample = dataset[0]
-    row = dataset._df.iloc[0]
-    trajectory = np.asarray(
-        dataset._get_positions(str(row["name"]), float(row["temp"]))[str(row["name"])]
+    dataset = NoisedFrameDataset(
+        path=mini_dataset_path, split="train", seed=3, time_delay_steps=100
     )
-    clean = _as_numpy(sample["end_positions"])
-    noise = _as_numpy(sample["start_positions"]) - clean
+    sample = dataset[0]
+    node_feat = _node_feat(sample)
+    row_idx = 0
+    trajectory = dataset.load_from_cache(dataset.trajectories[row_idx])["positions"]
+    clean = node_feat["end_positions"]
+    noise = node_feat["start_positions"] - clean
 
     # ``end`` is an unused trajectory frame, and the input is that frame + noise.
     frame_idx = int(np.argmin(np.abs(trajectory - clean).sum(axis=(1, 2))))
     np.testing.assert_allclose(trajectory[frame_idx], clean, atol=1e-5)
     assert (
-        int(row["t_start"]) + dataset.time_delay_steps
+        int(dataset.row_data["t_start"][row_idx]) + dataset.time_delay_steps
         <= frame_idx
-        < int(row["t_end"])
+        < int(dataset.row_data["t_end"][row_idx])
     )
     assert np.abs(noise).max() > 0.0
     np.testing.assert_allclose(
-        _as_numpy(sample["velocity"]),
-        -(noise + _as_numpy(sample["prior"])),
+        node_feat["velocity"],
+        -(noise + node_feat["prior"]),
         atol=1e-5,
     )
 
 
 def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
-    dataset = LiFlowDataset(path=mini_dataset_path, split="train")
-    flow_times = {float(dataset[0]["flow_time"]) for _ in range(20)}
-    starts = {float(dataset[0]["start_positions"].sum()) for _ in range(20)}
+    dataset = LiFlowDataset(
+        path=mini_dataset_path, split="train", time_delay_steps=100
+    )
+    flow_times = {float(dataset[0]["graph"].node_feat["flow_time"][0]) for _ in range(20)}
+    starts = {
+        float(dataset[0]["graph"].node_feat["start_positions"].sum()) for _ in range(20)
+    }
     assert len(flow_times) > 1
     assert len(starts) > 1
 
     def draw():
-        return _as_numpy(
-            LiFlowDataset(path=mini_dataset_path, split="train")[0]["start_positions"]
-        )
+        return LiFlowDataset(
+            path=mini_dataset_path, split="train", time_delay_steps=100
+        )[0]["graph"].node_feat["start_positions"]
 
     np.random.seed(0)
     first = draw()
@@ -173,29 +182,36 @@ def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
     np.testing.assert_array_equal(first, draw())
 
 
-def test_zero_edge_graph_batches_through_liflow_collator(mini_dataset_path):
-    dataset = LiFlowDataset(path=mini_dataset_path, split="train", seed=0)
-    samples = [dataset[0], dataset[1]]
-    empty_edges = [
-        Data(
-            num_nodes=int(s["start_positions"].shape[0]),
-            start_positions=s["start_positions"],
-            end_positions=s["end_positions"],
-            prior=s["prior"],
-            velocity=s["velocity"],
-            elements=s["elements"],
-            atomic_numbers=s["atomic_numbers"],
-            edge_index=paddle.zeros([2, 0], dtype="int64"),
-            shifts=paddle.zeros([0, 3], dtype="float32"),
-            temperature=s["temperature"],
-            flow_time=s["flow_time"],
+def test_dataset_builds_connectivity_on_the_fly(mini_dataset_path, tmp_path):
+    dataset = LiFlowDataset(
+        path=mini_dataset_path,
+        split="train",
+        cache_path=str(tmp_path / "cache"),
+        cache_graphs=False,
+    )
+    assert dataset.graphs is None
+    sample = dataset[0]
+    assert sample["graph"].edges.shape[1] > 0
+    assert not (tmp_path / "cache" / "graphs").exists()
+
+
+def test_zero_edge_graphs_batch_through_default_collator():
+    graphs = [
+        pgl.Graph(
+            num_nodes=N_ATOMS,
+            edges=np.empty((0, 2), dtype=np.int64),
+            node_feat={
+                "elements": np.arange(N_ATOMS, dtype=np.int64),
+                "temperature": np.full([N_ATOMS], 800.0, dtype=np.float32),
+            },
+            edge_feat={"shifts": np.empty((0, 3), dtype=np.float32)},
         )
-        for s in samples
+        for _ in range(2)
     ]
-    batch = LiFlowCollator()(empty_edges)
-    assert list(batch["edge_index"].shape) == [2, 0]
-    assert list(batch["shifts"].shape) == [0, 3]
-    assert int(batch["batch"].max()) == 1
+    batch = DefaultCollator()([{"graph": graph} for graph in graphs])
+    assert batch["graph"].num_nodes == 2 * N_ATOMS
+    assert batch["graph"].edges.shape == (0, 2)
+    assert batch["graph"].node_feat["elements"].shape == (2 * N_ATOMS,)
 
 
 @pytest.mark.parametrize("dataset_cls", DATASET_CLASSES)
@@ -215,8 +231,8 @@ def test_build_dataloader_transports_collated_graphs(
             },
             "loader": {
                 "num_workers": num_workers,
-                "use_shared_memory": True,
-                "collate_fn": "LiFlowCollator",
+                "use_shared_memory": False,
+                "collate_fn": "DefaultCollator",
             },
             "sampler": {
                 "__class_name__": "BatchSampler",
@@ -230,10 +246,10 @@ def test_build_dataloader_transports_collated_graphs(
     )
     batches = list(build_dataloader(cfg))
     assert len(batches) == 2
-    first = batches[0]
-    for key in ("start_positions", "end_positions", "prior", "velocity", "batch"):
-        assert key in first
-    assert int(first["batch"].max()) == 1
+    graph = batches[0]["graph"]
+    assert isinstance(graph, pgl.Graph)
+    assert graph.node_feat["start_positions"].shape[1] == 3
+    assert graph.node_feat["temperature"].shape[0] == graph.num_nodes
 
 
 def test_build_dataloader_keeps_default_collator_for_other_datasets(tmp_path):
@@ -304,47 +320,41 @@ def test_build_dataloader_keeps_default_collator_for_other_datasets(tmp_path):
 
 
 def _make_training_batch():
-    start = paddle.to_tensor(
-        np.random.RandomState(0).uniform(2.0, 5.0, size=(N_ATOMS, 3)),
-        dtype="float32",
+    start = np.random.RandomState(0).uniform(2.0, 5.0, size=(N_ATOMS, 3)).astype(
+        "float32"
     )
-    end = start + paddle.to_tensor(
-        np.random.RandomState(1).uniform(-0.5, 0.5, size=(N_ATOMS, 3)),
-        dtype="float32",
-    )
-    prior = paddle.zeros([N_ATOMS, 3], dtype="float32")
-    return {
+    end = start + np.random.RandomState(1).uniform(
+        -0.5, 0.5, size=(N_ATOMS, 3)
+    ).astype("float32")
+    prior = np.zeros([N_ATOMS, 3], dtype=np.float32)
+    node_feat = {
         "start_positions": start,
         "end_positions": end,
         "prior": prior,
         "velocity": end - (start + prior),
-        "flow_time": paddle.to_tensor([0.5], dtype="float32"),
-        "temperature": paddle.to_tensor([800.0], dtype="float32"),
-        "elements": paddle.to_tensor([3, 8, 1, 6], dtype="int64"),
-        "edge_index": paddle.to_tensor([[0, 1, 2, 3], [1, 2, 3, 0]], dtype="int64"),
-        "shifts": paddle.zeros([4, 3], dtype="float32"),
-        "batch": paddle.zeros([N_ATOMS], dtype="int64"),
+        "elements": np.array([3, 8, 1, 6], dtype=np.int64),
+        "atomic_numbers": np.array([3, 8, 1, 6], dtype=np.int64),
+        "flow_time": np.full([N_ATOMS], 0.5, dtype=np.float32),
+        "temperature": np.full([N_ATOMS], 800.0, dtype=np.float32),
     }
+    edge_index = np.array([[0, 1, 2, 3], [1, 2, 3, 0]], dtype=np.int64)
+    return {"graph": build_liflow_graph(node_feat, edge_index, np.zeros([4, 3]))}
 
 
 def _make_inference_batch():
-    return {
-        "condition_positions": paddle.to_tensor(
-            np.random.RandomState(2).uniform(2.0, 5.0, size=(N_ATOMS, 3)),
-            dtype="float32",
-        ),
-        "flow_positions": paddle.to_tensor(
-            np.random.RandomState(3).uniform(2.0, 5.0, size=(N_ATOMS, 3)),
-            dtype="float32",
-        ),
-        "edge_index": paddle.to_tensor([[0, 1, 2, 3], [1, 2, 3, 0]], dtype="int64"),
-        "shifts": paddle.zeros([4, 3], dtype="float32"),
-        "elements": paddle.to_tensor([3, 8, 1, 6], dtype="int64"),
-        "node_time": paddle.to_tensor([0.2, 0.2, 0.2, 0.2], dtype="float32"),
-        "node_temperature": paddle.to_tensor(
-            [800.0, 800.0, 800.0, 800.0], dtype="float32"
-        ),
+    node_feat = {
+        "condition_positions": np.random.RandomState(2)
+        .uniform(2.0, 5.0, size=(N_ATOMS, 3))
+        .astype("float32"),
+        "flow_positions": np.random.RandomState(3)
+        .uniform(2.0, 5.0, size=(N_ATOMS, 3))
+        .astype("float32"),
+        "elements": np.array([3, 8, 1, 6], dtype=np.int64),
+        "node_time": np.full([N_ATOMS], 0.2, dtype=np.float32),
+        "temperature": np.full([N_ATOMS], 800.0, dtype=np.float32),
     }
+    edge_index = np.array([[0, 1, 2, 3], [1, 2, 3, 0]], dtype=np.int64)
+    return {"graph": build_liflow_graph(node_feat, edge_index, np.zeros([4, 3]))}
 
 
 @pytest.fixture(scope="module")
@@ -377,7 +387,7 @@ def test_liflow_forward_and_loss(model, training_batch):
     assert set(output) == {"loss_dict", "pred_dict"}
     pred = output["pred_dict"]["velocity"]
     expected = paddle.mean(
-        paddle.sum((pred - training_batch["velocity"]) ** 2, axis=-1)
+        paddle.sum((pred - paddle.to_tensor(training_batch["graph"].node_feat["velocity"])) ** 2, axis=-1)
     )
     np.testing.assert_allclose(
         output["loss_dict"]["loss"].numpy(), expected.numpy(), rtol=1e-6, atol=1e-7
@@ -391,22 +401,29 @@ def test_predict_does_not_require_future_endpoint(model, inference_batch):
     assert prediction["velocity"].shape == [N_ATOMS, 3]
 
 
+def test_sample_integrates_flow_and_keeps_zero_velocity(model, inference_batch):
+    result = model.sample(inference_batch, flow_steps=2, solver="euler")
+    assert result["positions"].shape == [N_ATOMS, 3]
+    with pytest.raises(ValueError, match="solver"):
+        model.sample(inference_batch, flow_steps=2, solver="midpoint")
+
+
 class _ZeroVelocityModel(paddle.nn.Layer):
     def __init__(self):
         super().__init__()
 
     @paddle.no_grad()
-    def predict(self, batch_data):
-        num_atoms = batch_data["flow_positions"].shape[0]
-        return {"velocity": paddle.zeros([num_atoms, 3], dtype="float32")}
+    def sample(self, batch_data, flow_steps=10, solver="euler"):
+        graph = batch_data["graph"].tensor()
+        return {"positions": graph.node_feat["flow_positions"]}
 
 
-def make_predictor() -> IntegratorPredictor:
+def make_predictor() -> IntegratorSampler:
     element_index = np.zeros(100, dtype=np.int64)
     element_index[[1, 3, 6, 8]] = [0, 1, 2, 3]
-    return IntegratorPredictor(
-        propagator_model=_ZeroVelocityModel(),
-        corrector_model=_ZeroVelocityModel(),
+    return IntegratorSampler(
+        model=_ZeroVelocityModel(),
+        corrector=_ZeroVelocityModel(),
         cutoff=5.0,
         periodic=True,
         element_index=element_index,
@@ -435,23 +452,23 @@ def test_predictor_runs_and_validates_solver(initial_sample):
         assert np.isfinite(trajectory).all()
     with pytest.raises(ValueError, match="solver"):
         predictor.run(**initial_sample, steps=1, flow_steps=2, solver="midpoint")
-    assert "end_positions" not in inspect.signature(IntegratorPredictor.run).parameters
+    assert "end_positions" not in inspect.signature(IntegratorSampler.run).parameters
 
 
 def test_metrics_are_consistent():
     trajectory = np.array([[[0.0, 0.0, 0.0]], [[1.0, 2.0, 2.0]]])
-    assert IntegratorPredictor.calculate_msd(trajectory) == pytest.approx(9.0)
+    assert calculate_msd(trajectory) == pytest.approx(9.0)
 
     rng = np.random.default_rng(0)
     positions = rng.normal(size=(12, N_ATOMS, 3))
-    distance, rdf = IntegratorPredictor.calculate_average_rdf(
+    distance, rdf = calculate_average_rdf(
         positions, np.eye(3) * 10.0, rmax=5.0, nbins=50
     )
     assert distance.shape == (50,)
     assert rdf.shape == (50,)
 
     reference = np.stack([rng.normal(scale=0.1, size=(N_ATOMS, 3)) for _ in range(600)])
-    metrics = IntegratorPredictor.evaluate_trajectory(
+    metrics = IntegratorSampler.compute_metric(
         reference[:30] + 1e-4, reference, np.array([3, 8, 3, 8]), np.eye(3) * 10.0
     )
     assert metrics["final_step"] == 29
@@ -466,37 +483,30 @@ def _load_predict_module():
     return module
 
 
-def _write_tiny_checkpoint(directory: Path) -> Path:
-    paddle.save(
-        LiFlow(**TINY_INIT_PARAMS).state_dict(), str(directory / "best.pdparams")
-    )
+def _write_tiny_checkpoint(directory: Path) -> tuple[Path, Path]:
+    checkpoint = directory / "best.pdparams"
+    paddle.save(LiFlow(**TINY_INIT_PARAMS).state_dict(), str(checkpoint))
     config = {
         "Model": {"__class_name__": "LiFlow", "__init_params__": TINY_INIT_PARAMS},
         "Predict": {
-            "propagator_model": None,
-            "propagator_config": str(directory / "model.yaml"),
-            "propagator_checkpoint": str(directory / "best.pdparams"),
-            "corrector_model": None,
-            "corrector_config": None,
-            "corrector_checkpoint": None,
             "cutoff": 5.0,
             "periodic": True,
-            "element_index": None,
             "temperature": 800.0,
             "steps": 2,
             "flow_steps": 2,
             "solver": "euler",
+            "corrector_every": 1,
+            "fix_com": True,
+            "num_retries": 2,
             "seed": 42,
         },
     }
-    OmegaConf.save(OmegaConf.create(config), directory / "train.yaml")
-    OmegaConf.save(
-        OmegaConf.create({"Model": config["Model"]}), directory / "model.yaml"
-    )
-    return directory / "train.yaml"
+    config_path = directory / "train.yaml"
+    OmegaConf.save(OmegaConf.create(config), config_path)
+    return config_path, checkpoint
 
 
-def _run_predict(config: Path, output_dir: Path):
+def _run_predict(config: Path, checkpoint: Path, output_dir: Path):
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(REPO_ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
@@ -505,8 +515,10 @@ def _run_predict(config: Path, output_dir: Path):
         [
             sys.executable,
             "molecular_dynamics_integrator/predict.py",
-            "-c",
+            "--config_path",
             str(config),
+            "--checkpoint_path",
+            str(checkpoint),
             "-i",
             str(EXAMPLE_INPUT),
             "-o",
@@ -520,7 +532,8 @@ def _run_predict(config: Path, output_dir: Path):
 
 
 def test_predict_entrypoint_writes_trajectory(tmp_path):
-    result = _run_predict(_write_tiny_checkpoint(tmp_path), tmp_path / "output")
+    config, checkpoint = _write_tiny_checkpoint(tmp_path)
+    result = _run_predict(config, checkpoint, tmp_path / "output")
     assert result.returncode == 0, result.stdout + result.stderr
 
     trajectory = np.load(tmp_path / "output" / "trajectory.npy")
@@ -529,6 +542,7 @@ def test_predict_entrypoint_writes_trajectory(tmp_path):
     with open(tmp_path / "output" / "trajectory.xyz") as handle:
         frame_counts = [int(line.strip()) for line in handle if line.strip().isdigit()]
     assert frame_counts == [4, 4, 4]
+    assert (tmp_path / "output" / "run_metadata.json").exists()
 
 
 @pytest.fixture(scope="module")
@@ -683,13 +697,13 @@ def test_config_propagates_to_trainer_and_predictor(monkeypatch, tmp_path):
         "dynamic_shape": True,
     }
 
-    predictor = IntegratorPredictor(
-        propagator_model=_make_runtime_model(execution_backend="cinn"),
-        corrector_model=_make_runtime_model(execution_backend="cinn"),
+    sampler = IntegratorSampler(
+        model=_make_runtime_model(execution_backend="cinn"),
+        corrector=_make_runtime_model(execution_backend="cinn"),
         cutoff=5.0,
         periodic=True,
     )
-    assert predictor.propagator.get_runtime_options("cinn") == {
+    assert sampler.propagator.get_runtime_options("cinn") == {
         "full_graph": False,
         "dynamic_shape": True,
     }

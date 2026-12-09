@@ -17,6 +17,7 @@ from ppmat.predictor.base import BasePredictor
 __all__ = [
     "BasePredictor",
     "FieldPredictor",
+    "IntegratorSampler",
     "IntegratorPredictor",
     "PotentialPredictor",
     "PropertyPredictor",
@@ -29,10 +30,10 @@ def __getattr__(name):
         from ppmat.predictor.field_predictor import FieldPredictor
 
         predictor_class = FieldPredictor
-    elif name == "IntegratorPredictor":
-        from ppmat.predictor.integrator_predictor import IntegratorPredictor
+    elif name in {"IntegratorSampler", "IntegratorPredictor"}:
+        from ppmat.predictor.integrator_predictor import IntegratorSampler
 
-        predictor_class = IntegratorPredictor
+        predictor_class = IntegratorSampler
     elif name == "PotentialPredictor":
         from ppmat.predictor.potential_predictor import PotentialPredictor
 

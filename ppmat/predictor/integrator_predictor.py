@@ -12,24 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""LiFlow trajectory simulator.
+"""LiFlow trajectory sampler.
 
-This is a Paddle port of ``liflow.utils.inference.FlowSimulator`` from
-https://github.com/learningmatter-mit/liflow (MIT license).  The integration
-bookkeeping is intentionally kept identical to the reference implementation:
-
-* the neighbour list is built **once** per flow integration (from the condition
-  frame), not rebuilt at every Euler/Heun sub-step;
-* the prior is added to the flow variable for the **propagator only**;
-* :class:`MaxwellBoltzmannPrior` / :class:`AdaptiveMaxwellBoltzmannPrior`
-  sampling uses the atomic masses and the requested temperature;
-* ``corrector_every`` is a period, ``(i_step + 1) % corrector_every == 0``;
-* the centre-of-mass correction removes the COM *displacement* of a step, so
-  the absolute COM of the input frame is preserved;
-* a diverged step is retried ``num_retries`` times before the run stops.
-
-The simulator never receives future positions: only the initial frame, the
-atomic numbers, the cell and the temperature.
+The sampler only orchestrates the public sampling API: it loads the models
+through :class:`BasePredictor`, samples priors, builds one ``pgl.Graph`` per
+flow integration, and calls :meth:`LiFlow.sample` for the ODE steps. The Euler
+and Heun integration itself lives in the model, next to the training forward.
 """
 
 from __future__ import annotations
@@ -41,11 +29,13 @@ import numpy as np
 import paddle
 from ase import data as ase_data
 
-from ppmat.models.liflow.geometry import get_neighbor_list_batch
+from ppmat.metrics.liflow_metric import evaluate_trajectory
+from ppmat.models.common.graph_converter import build_liflow_graph
+from ppmat.models.common.graph_converter import get_neighbor_list_batch
 from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import MaxwellBoltzmannPrior
-from ppmat.models.liflow.prior import NormalPrior
 from ppmat.models.liflow.prior import Prior
+from ppmat.models.liflow.prior import sample_prior
 from ppmat.predictor.base import BasePredictor
 from ppmat.utils import logger
 
@@ -81,387 +71,209 @@ def _load_element_index(element_index) -> np.ndarray | None:
     return array
 
 
-class IntegratorPredictor(BasePredictor):
-    """Iterative LiFlow propagator/corrector simulator.
+class IntegratorSampler(BasePredictor):
+    """Iterative LiFlow propagator/corrector sampler.
 
     Args:
-        propagator_model: Instantiated propagator.  When ``None`` it is built
-            from ``propagator_config`` and loaded from ``propagator_checkpoint``.
-        corrector_model: Optional instantiated corrector.
-        propagator_config: Training YAML of the propagator.
-        propagator_checkpoint: Local propagator checkpoint path.
-        corrector_config: Training YAML of the corrector.
-        corrector_checkpoint: Local corrector checkpoint path.
+        model: Optional instantiated propagator. When ``None`` the model is
+            loaded from ``model_name`` or ``config_path``/``checkpoint_path``.
+        corrector: Optional instantiated corrector.
+        model_name: Registered propagator weight package.
+        weights_name: Weight filename inside the registered package.
+        config_path: Local training YAML of the propagator.
+        checkpoint_path: Local propagator checkpoint.
+        corrector_name: Registered corrector weight package.
+        corrector_weights: Weight filename inside the corrector package.
+        corrector_config_path: Local training YAML of the corrector.
+        corrector_checkpoint_path: Local corrector checkpoint.
+        device: Paddle device, for example ``cpu`` or ``gpu:0``.
+        config_overrides: OmegaConf dot-list overrides.
         cutoff: Neighbour-list cutoff in Angstrom.
         periodic: Whether to use periodic boundary conditions.
         element_index: Array (or ``.npy``/``.npz`` path) mapping atomic number
-            ``Z`` to the element-embedding index used during training.  It is
-            required to run with a real checkpoint.
-        propagator_prior: Prior added before each propagator flow.  Defaults to
-            ``AdaptiveMaxwellBoltzmannPrior(scale=[[1.0, 10.0], [0.316, 3.16]])``.
-        corrector_prior: Prior sampled before each corrector flow.  Defaults to
-            ``MaxwellBoltzmannPrior(scale=0.1)``.
+            ``Z`` to the element-embedding index used during training.
+        vocab: Optional dataset vocabulary. Its
+            ``atom.atomic_number_to_id`` mapping takes precedence over
+            ``element_index``.
+        propagator_prior: Prior added before each propagator flow.
+        corrector_prior: Prior sampled before each corrector flow.
         scale_Li_index: Column index of the adaptive Li prior scale.
         scale_frame_index: Column index of the adaptive frame prior scale.
-        execution_backend: Optional backend override (``"eager"``/``"cinn"``).
-            ``None`` keeps the backend selected by the model itself.
     """
 
     def __init__(
         self,
-        propagator_model: Optional[paddle.nn.Layer] = None,
-        corrector_model: Optional[paddle.nn.Layer] = None,
+        model: Optional[paddle.nn.Layer] = None,
+        corrector: Optional[paddle.nn.Layer] = None,
         *,
-        propagator_name: Optional[str] = None,
-        propagator_weights: Optional[str] = None,
-        propagator_config: Optional[str] = None,
-        propagator_checkpoint: Optional[str] = None,
+        model_name: Optional[str] = None,
+        weights_name: Optional[str] = None,
+        config_path: Optional[str] = None,
+        checkpoint_path: Optional[str] = None,
         corrector_name: Optional[str] = None,
         corrector_weights: Optional[str] = None,
-        corrector_config: Optional[str] = None,
-        corrector_checkpoint: Optional[str] = None,
-        cutoff: float = DEFAULT_CUTOFF,
-        periodic: bool = True,
+        corrector_config_path: Optional[str] = None,
+        corrector_checkpoint_path: Optional[str] = None,
+        device: Optional[str] = None,
+        config_overrides: Optional[list[str]] = None,
+        cutoff: Optional[float] = None,
+        periodic: Optional[bool] = None,
         element_index=None,
+        vocab: Optional[dict] = None,
         propagator_prior: Optional[Prior] = None,
         corrector_prior: Optional[Prior] = None,
         scale_Li_index: int = 0,
         scale_frame_index: int = 0,
-        execution_backend: Optional[str] = None,
     ):
-        propagator_is_instance = propagator_model is not None
-        corrector_is_instance = corrector_model is not None
-        if propagator_model is not None and (
-            propagator_name is not None
-            or propagator_config is not None
-            or propagator_checkpoint is not None
-        ):
-            raise ValueError(
-                "Provide a propagator model instance or a registered/local source, not both."
-            )
-        if corrector_model is not None and (
-            corrector_name is not None
-            or corrector_config is not None
-            or corrector_checkpoint is not None
-        ):
-            raise ValueError(
-                "Provide a corrector model instance or a registered/local source, not both."
-            )
-
-        config_overrides = (
-            [f"Execution.backend={execution_backend}"]
-            if execution_backend is not None
-            else None
-        )
-        if not propagator_is_instance:
-            if (
-                propagator_name is None
-                and propagator_config is not None
-                and propagator_checkpoint is None
-            ):
-                raise ValueError(
-                    "A propagator checkpoint is required with propagator_config."
-                )
+        if model is None:
             super().__init__(
-                model_name=propagator_name,
-                weights_name=propagator_weights,
-                config_path=propagator_config,
-                checkpoint_path=propagator_checkpoint,
+                model_name=model_name,
+                weights_name=weights_name,
+                config_path=config_path,
+                checkpoint_path=checkpoint_path,
+                device=device,
                 config_overrides=config_overrides,
             )
             self.load_inference_model()
-            propagator_model = self.model
-            if execution_backend is None:
-                execution_backend = (self.config.get("Execution") or {}).get("backend")
+            model = self.model
         else:
-            super().__init__()
+            super().__init__(device=device, config_overrides=config_overrides)
+            self.model = model
+            self.config = {}
+            self.vocab = vocab
+            self.predict_config = {}
+            self.execution_backend = None
 
-        if not corrector_is_instance and (
-            corrector_name is not None
-            or corrector_config is not None
-            or corrector_checkpoint is not None
-        ):
-            corrector_loader = BasePredictor(
-                model_name=corrector_name,
-                weights_name=corrector_weights,
-                config_path=corrector_config,
-                checkpoint_path=corrector_checkpoint,
-                config_overrides=config_overrides,
+        self.vocab = vocab if vocab is not None else getattr(self, "vocab", None)
+        predict_cfg = self.predict_config or {}
+
+        if corrector is None:
+            corrector_name = corrector_name or predict_cfg.get("corrector_model")
+            corrector_weights = corrector_weights or predict_cfg.get(
+                "corrector_weights"
             )
-            corrector_loader.load_inference_model()
-            corrector_model = corrector_loader.model
-            if execution_backend is None:
-                execution_backend = (
-                    corrector_loader.config.get("Execution") or {}
-                ).get("backend")
+            corrector_config_path = corrector_config_path or predict_cfg.get(
+                "corrector_config_path"
+            )
+            corrector_checkpoint_path = corrector_checkpoint_path or predict_cfg.get(
+                "corrector_checkpoint_path"
+            )
+            if (
+                corrector_name is not None
+                or corrector_config_path is not None
+                or corrector_checkpoint_path is not None
+            ):
+                corrector_loader = BasePredictor(
+                    model_name=corrector_name,
+                    weights_name=corrector_weights,
+                    config_path=corrector_config_path,
+                    checkpoint_path=corrector_checkpoint_path,
+                    device=device,
+                    config_overrides=config_overrides,
+                )
+                corrector_loader.load_inference_model()
+                corrector = corrector_loader.model
 
-        self.propagator = propagator_model
-        self.corrector = corrector_model
-        self.model = propagator_model
-        self.cutoff = float(cutoff)
-        self.periodic = bool(periodic)
+        self.propagator = model
+        self.corrector = corrector
+        self.cutoff = float(
+            cutoff if cutoff is not None else predict_cfg.get("cutoff", DEFAULT_CUTOFF)
+        )
+        self.periodic = bool(
+            periodic if periodic is not None else predict_cfg.get("periodic", True)
+        )
         self.element_index = _load_element_index(element_index)
-
         self.propagator_prior = propagator_prior or AdaptiveMaxwellBoltzmannPrior(
             scale=DEFAULT_PROPAGATOR_PRIOR
         )
         self.corrector_prior = corrector_prior or MaxwellBoltzmannPrior(
             scale=DEFAULT_CORRECTOR_PRIOR_SCALE
         )
-        self.scale_Li_index = int(scale_Li_index)
-        self.scale_frame_index = int(scale_frame_index)
+        self.scale_Li_index = int(predict_cfg.get("prior_Li", scale_Li_index))
+        self.scale_frame_index = int(
+            predict_cfg.get("prior_frame", scale_frame_index)
+        )
 
-        from ppmat.utils.execution import configure_execution_backend
-
-        for model in (self.propagator, self.corrector):
-            if model is None:
-                continue
-            configure_execution_backend(
-                model,
-                execution_backend,
-                world_size=paddle.distributed.get_world_size(),
-                owner="IntegratorPredictor",
-            )
-            model.eval()
-
-    @staticmethod
-    def calculate_msd(
-        trajectory: np.ndarray,
-        atom_mask: np.ndarray | None = None,
-        final_only: bool = True,
-    ) -> np.ndarray | float:
-        trajectory = np.asarray(trajectory, dtype=np.float64)
-        squared_displacements = np.sum((trajectory - trajectory[0]) ** 2, axis=-1)
-        if atom_mask is not None:
-            squared_displacements = squared_displacements[:, atom_mask]
-        if final_only:
-            return np.mean(squared_displacements[-1])
-        return np.mean(squared_displacements, axis=-1)
-
-    @staticmethod
-    def calculate_average_rdf(
-        trajectory: np.ndarray,
-        lattice: np.ndarray,
-        rmax: float = 5.0,
-        nbins: int = 50,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        from ase import Atoms
-        from ase import neighborlist
-
-        trajectory = np.asarray(trajectory, dtype=np.float64)
-        lattice = np.asarray(lattice, dtype=np.float64)
-        num_atoms = trajectory.shape[1]
-        volume = abs(np.linalg.det(lattice))
-        bins = np.linspace(0, rmax, nbins + 1)
-        centers = (bins[:-1] + bins[1:]) / 2
-        shell_volume = 4 * np.pi * centers**2 * (bins[1] - bins[0])
-        density = num_atoms / volume
-        normalization = shell_volume * density * num_atoms
-
-        frame_rdfs = []
-        for positions in trajectory:
-            atoms = Atoms(
-                numbers=np.ones(num_atoms, dtype=np.int64),
-                positions=positions,
-                cell=lattice,
-                pbc=True,
-            )
-            source, target, image = neighborlist.neighbor_list(
-                "ijS", atoms, rmax, self_interaction=False
-            )
-            vectors = positions[target] - positions[source] + image @ lattice
-            distances = np.linalg.norm(vectors, axis=-1)
-            counts, _ = np.histogram(distances, bins=bins)
-            frame_rdfs.append(counts / normalization)
-        return centers, np.mean(frame_rdfs, axis=0)
+        for module in (self.propagator, self.corrector):
+            if module is not None:
+                module.eval()
 
     @classmethod
-    def evaluate_trajectory(
+    def compute_metric(
         cls,
         prediction: np.ndarray,
         reference: np.ndarray,
         atomic_numbers: np.ndarray,
         lattice: np.ndarray,
-        rmax: float = 5.0,
-        nbins: int = 50,
+        **kwargs,
     ) -> dict:
-        atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64)
-        prediction = np.asarray(prediction, dtype=np.float64)
-        reference = np.asarray(reference, dtype=np.float64)
-        li_mask = atomic_numbers == 3
-        frame_mask = ~li_mask
+        """Compute LiFlow trajectory metrics for a generated trajectory."""
 
-        msd_li = cls.calculate_msd(prediction, li_mask)
-        msd_li_reference = cls.calculate_msd(reference, li_mask)
-        msd_frame = cls.calculate_msd(prediction, frame_mask)
-        msd_frame_reference = cls.calculate_msd(reference, frame_mask)
-        trajectory_for_rdf = prediction[-1:] if prediction.shape[0] <= 5 else prediction[5:]
-        reference_for_rdf = reference[500::100]
-        _, rdf = cls.calculate_average_rdf(
-            trajectory_for_rdf, lattice, rmax=rmax, nbins=nbins
+        return evaluate_trajectory(
+            prediction,
+            reference,
+            atomic_numbers,
+            lattice,
+            **kwargs,
         )
-        _, reference_rdf = cls.calculate_average_rdf(
-            reference_for_rdf, lattice, rmax=rmax, nbins=nbins
-        )
-        return {
-            "msd_Li": float(msd_li),
-            "msd_Li_ref": float(msd_li_reference),
-            "msd_frame": float(msd_frame),
-            "msd_frame_ref": float(msd_frame_reference),
-            "rdf_mae": float(np.mean(np.abs(rdf - reference_rdf))),
-            "final_step": int(prediction.shape[0] - 1),
-        }
 
     def _elements(self, atomic_numbers: np.ndarray) -> np.ndarray:
         """Map atomic numbers ``Z`` to the contiguous element indices."""
-        if self.element_index is None:
+        atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64).reshape([-1])
+        lookup = self.element_index
+        vocab = self.vocab or {}
+        atom_vocab = vocab.get("atom") or {}
+        atomic_number_to_id = atom_vocab.get("atomic_number_to_id")
+        if atomic_number_to_id:
+            lookup = np.full(
+                max(atomic_number_to_id) + 1, -1, dtype=np.int64
+            )
+            for atomic_number, index in atomic_number_to_id.items():
+                lookup[int(atomic_number)] = int(index)
+        if lookup is None:
             raise ValueError(
-                "IntegratorPredictor requires `element_index` to map atomic "
-                "numbers to element-embedding indices.  Pass the training "
-                "`element_index.npy` (or an equivalent array)."
+                "IntegratorSampler requires an element vocabulary or an "
+                "`element_index` array to map atomic numbers to element "
+                "embeddings."
             )
         max_z = int(atomic_numbers.max())
-        if max_z >= self.element_index.size:
+        if max_z >= lookup.size:
             raise ValueError(
-                f"element_index has {self.element_index.size} entries but the "
-                f"input contains Z={max_z}."
+                f"element lookup has {lookup.size} entries but the input "
+                f"contains Z={max_z}."
             )
-        elements = self.element_index[atomic_numbers]
+        elements = lookup[atomic_numbers]
         if np.any(elements < 0):
-            bad_z = np.asarray(atomic_numbers)[elements < 0]
+            bad_z = atomic_numbers[elements < 0]
             raise ValueError(
-                f"element_index has no valid embedding for Z={sorted(set(bad_z.tolist()))}."
+                f"No element embedding for Z={sorted(set(bad_z.tolist()))}."
             )
         return elements
 
-    def _sample_prior(
-        self,
-        prior: Prior,
-        atomic_numbers: np.ndarray,
-        masses: np.ndarray,
-        shape: tuple,
-        temperature: float,
-        rng: np.random.Generator | None,
-    ) -> np.ndarray:
-        if isinstance(prior, AdaptiveMaxwellBoltzmannPrior):
-            return prior.sample(
-                temperature=temperature,
-                atomic_numbers=atomic_numbers,
-                masses=masses,
-                scale_Li_index=self.scale_Li_index,
-                scale_frame_index=self.scale_frame_index,
-                shape=shape,
-                rng=rng,
-            )
-        if isinstance(prior, MaxwellBoltzmannPrior):
-            return prior.sample(
-                temperature=temperature, masses=masses, shape=shape, rng=rng
-            )
-        if isinstance(prior, NormalPrior):
-            return prior.sample(shape=shape, rng=rng)
-        raise NotImplementedError(f"Unsupported prior type: {type(prior).__name__}.")
-
-    def _initialize_batch(
+    def _build_batch(
         self,
         positions: np.ndarray,
-        prior: Prior,
-        atomic_numbers: np.ndarray,
         elements: np.ndarray,
-        masses: np.ndarray,
         lattice: np.ndarray,
         temperature: float,
-        rng: np.random.Generator | None,
+        flow_positions: np.ndarray,
     ) -> dict:
-        """Build the flow state used by one integration.
+        """Build the condition graph used by one flow integration."""
 
-        Mirrors ``FlowSimulator.initialize_batch``: the neighbour list is built
-        once from ``positions`` and is kept fixed during the integration, and
-        the prior is sampled but not yet applied.
-        """
-        positions = np.asarray(positions, dtype=np.float32)
         edge_index, shifts = get_neighbor_list_batch(
             positions_batch=[positions],
             lattice=lattice,
             cutoff=self.cutoff,
             periodic=self.periodic,
         )
-        sampled_prior = self._sample_prior(
-            prior, atomic_numbers, masses, positions.shape, temperature, rng
-        ).astype(np.float32)
-        num_atoms = int(positions.shape[0])
-        return {
-            "condition_positions": paddle.to_tensor(positions.copy()),
-            "flow_positions": paddle.to_tensor(positions.copy()),
-            "prior": paddle.to_tensor(sampled_prior),
-            "edge_index": paddle.to_tensor(edge_index.astype(np.int64)),
-            "shifts": paddle.to_tensor(shifts.astype(np.float32)),
-            "elements": paddle.to_tensor(elements.astype(np.int64)),
-            "node_time": paddle.zeros([num_atoms], dtype="float32"),
-            "node_temperature": paddle.full(
-                [num_atoms], float(temperature), dtype="float32"
-            ),
+        num_nodes = int(positions.shape[0])
+        node_features = {
+            "condition_positions": positions.astype(np.float32),
+            "flow_positions": flow_positions.astype(np.float32),
+            "elements": elements.astype(np.int64),
+            "temperature": np.full([num_nodes], temperature, dtype=np.float32),
         }
-
-    @staticmethod
-    def _prediction_key(model) -> str:
-        mode = getattr(model, "prediction_mode", "velocity")
-        return "velocity" if mode == "velocity" else "displacement"
-
-    def _predict(self, model, batch: dict, flow_positions, time: float):
-        batch_data = dict(batch)
-        batch_data["flow_positions"] = flow_positions
-        batch_data["node_time"] = paddle.full(
-            [int(flow_positions.shape[0])], float(time), dtype="float32"
-        )
-        outputs = model.predict(batch_data)
-        return outputs[self._prediction_key(model)]
-
-    def _propagate_flow(
-        self,
-        model,
-        batch: dict,
-        flow_steps: int,
-        solver: str,
-    ):
-        """Integrate one flow from ``t=0`` to ``t=1`` (reference semantics)."""
-        if solver not in {"euler", "heun"}:
-            raise ValueError(f"solver must be 'euler' or 'heun', got {solver!r}.")
-        if flow_steps <= 0:
-            raise ValueError("flow_steps must be positive.")
-
-        mode = getattr(model, "prediction_mode", "velocity")
-        t_list = np.linspace(0.0, 1.0, int(flow_steps) + 1, dtype=np.float32)
-        step_dt = float(t_list[1] - t_list[0])
-        condition = batch["condition_positions"]
-        flow = batch["flow_positions"]
-
-        for i, time in enumerate(t_list[:-1]):
-            time = float(time)
-            prediction = self._predict(model, batch, flow, time)
-            if mode == "velocity":
-                dx_dt = prediction
-            else:
-                dx_dt = (condition + prediction - flow) / (1.0 - time)
-
-            if solver == "euler":
-                flow = flow + dx_dt * step_dt
-            else:
-                next_time = time + step_dt
-                next_flow = flow + dx_dt * step_dt
-                next_prediction = self._predict(model, batch, next_flow, next_time)
-                if mode == "data" and i == int(flow_steps) - 1:
-                    # ``1 - next_t`` is zero at the last step; the reference
-                    # implementation returns the data prediction directly.
-                    return condition + next_prediction
-                if mode == "velocity":
-                    next_dx_dt = next_prediction
-                else:
-                    next_dx_dt = (condition + next_prediction - next_flow) / (
-                        1.0 - next_time
-                    )
-                flow = flow + 0.5 * (dx_dt + next_dx_dt) * step_dt
-            batch["flow_positions"] = flow
-        return flow
+        return {"graph": build_liflow_graph(node_features, edge_index, shifts)}
 
     def _step(
         self,
@@ -477,39 +289,40 @@ class IntegratorPredictor(BasePredictor):
         rng: np.random.Generator | None,
     ) -> np.ndarray:
         # Propagator: the prior shifts the start of the flow.
-        batch = self._initialize_batch(
-            positions,
+        prior = sample_prior(
             self.propagator_prior,
-            atomic_numbers,
+            atomic_numbers=atomic_numbers,
+            masses=masses,
+            shape=positions.shape,
+            temperature=temperature,
+            rng=rng,
+            scale_Li_index=self.scale_Li_index,
+            scale_frame_index=self.scale_frame_index,
+        ).astype(np.float32)
+        batch = self._build_batch(
+            positions,
             elements,
-            masses,
             lattice,
             temperature,
-            rng,
+            positions + prior,
         )
-        batch["flow_positions"] = batch["flow_positions"] + batch["prior"]
-        new_positions = self._propagate_flow(self.propagator, batch, flow_steps, solver)
-        new_positions = new_positions.numpy()
+        new_positions = self.propagator.sample(
+            batch, flow_steps=flow_steps, solver=solver
+        )["positions"].numpy()
 
         if use_corrector:
-            batch = self._initialize_batch(
+            batch = self._build_batch(
                 new_positions,
-                self.corrector_prior,
-                atomic_numbers,
                 elements,
-                masses,
                 lattice,
                 temperature,
-                rng,
+                new_positions,
             )
-            new_positions = self._propagate_flow(
-                self.corrector, batch, flow_steps, solver
-            ).numpy()
+            new_positions = self.corrector.sample(
+                batch, flow_steps=flow_steps, solver=solver
+            )["positions"].numpy()
         return new_positions.astype(np.float32)
 
-    # ------------------------------------------------------------------
-    # public API
-    # ------------------------------------------------------------------
     def run(
         self,
         positions: np.ndarray,
@@ -538,7 +351,7 @@ class IntegratorPredictor(BasePredictor):
             corrector_every: Run the corrector every ``n`` propagation steps.
             fix_com: Remove the centre-of-mass displacement of each step.
             num_retries: Retries allowed for a diverged step.
-            seed: Seed of the prior sampler.  ``None`` uses the prior's own RNG.
+            seed: Seed of the prior sampler. ``None`` uses the prior's own RNG.
 
         Returns:
             A ``[steps + 1, n_atoms, 3]`` ``float32`` trajectory whose first
@@ -618,3 +431,6 @@ class IntegratorPredictor(BasePredictor):
                 trajectory.append(current.copy())
 
         return np.stack(trajectory, axis=0).astype(np.float32)
+
+
+IntegratorPredictor = IntegratorSampler

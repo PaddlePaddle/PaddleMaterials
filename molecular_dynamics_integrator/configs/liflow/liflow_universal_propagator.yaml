@@ -60,13 +60,11 @@ Dataset:
         cutoff: 5.0
         periodic: true
         seed: 42
-        # The full trajectory archive does not fit in RAM and would also be
-        # pickled into every DataLoader worker; keep the lazy ``npz`` reader.
-        in_memory: false
+        cache_graphs: false
     loader:
       num_workers: 2
       use_shared_memory: false
-      collate_fn: LiFlowCollator
+      collate_fn: DefaultCollator
     sampler:
       __class_name__: BatchSampler
       __init_params__:
@@ -83,13 +81,11 @@ Dataset:
         cutoff: 5.0
         periodic: true
         seed: 42
-        # The full trajectory archive does not fit in RAM and would also be
-        # pickled into every DataLoader worker; keep the lazy ``npz`` reader.
-        in_memory: false
+        cache_graphs: false
     loader:
       num_workers: 2
       use_shared_memory: false
-      collate_fn: LiFlowCollator
+      collate_fn: DefaultCollator
     sampler:
       __class_name__: BatchSampler
       __init_params__:
@@ -106,13 +102,11 @@ Dataset:
         cutoff: 5.0
         periodic: true
         seed: 42
-        # The full trajectory archive does not fit in RAM and would also be
-        # pickled into every DataLoader worker; keep the lazy ``npz`` reader.
-        in_memory: false
+        cache_graphs: false
     loader:
       num_workers: 2
       use_shared_memory: false
-      collate_fn: LiFlowCollator
+      collate_fn: DefaultCollator
     sampler:
       __class_name__: BatchSampler
       __init_params__:

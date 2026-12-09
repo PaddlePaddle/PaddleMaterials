@@ -20,50 +20,259 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+import math
 
 import numpy as np
 import paddle
+import paddle.nn as nn
 
 from ppmat.losses.mse_loss import MSELoss
+from ppmat.models.common.graph_converter import get_unit_vectors_and_lengths
 from ppmat.models.common.runtime import RuntimeMixin
 from ppmat.models.common.runtime import runtime_boundary
-from ppmat.models.liflow.dual_painn import DualPaiNN
+from ppmat.utils.scatter import scatter_sum
 
 
-def _as_tensor(value: Any) -> paddle.Tensor:
-    if isinstance(value, paddle.Tensor):
-        return value
-    if isinstance(value, np.ndarray):
-        return paddle.to_tensor(value)
-    return value
+class GaussianFourierBasis(nn.Layer):
+    def __init__(self, num_basis: int):
+        super().__init__()
+        assert num_basis % 2 == 0
+        self.num_basis = num_basis
+        freqs = paddle.randn([num_basis // 2]) * 2 * math.pi
+        self.register_buffer(name="freqs", tensor=freqs)
+
+    def forward(self, x):
+        args = self.freqs * x[..., None]
+        emb = paddle.concat((paddle.sin(args), paddle.cos(args)), axis=-1)
+        return emb
 
 
-def _get_field(batch_data: Any, key: str, default: Any = None) -> Any:
-    """Read ``key`` from a ``Data``/``Batch`` object or a plain mapping."""
-    if isinstance(batch_data, Mapping):
-        return batch_data.get(key, default)
-    value = batch_data[key]
-    return default if value is None else value
+class BesselBasis(nn.Layer):
+    def __init__(self, num_basis: int, r_max: float):
+        super().__init__()
+        self.num_basis = num_basis
+        freqs = paddle.arange(1, num_basis + 1, dtype=paddle.float32) * math.pi / r_max
+        prefactor = paddle.to_tensor(math.sqrt(2.0 / r_max), dtype=paddle.float32)
+        self.register_buffer(name="freqs", tensor=freqs)
+        self.register_buffer(name="prefactor", tensor=prefactor)
+
+    def forward(self, x):
+        args = self.freqs * x[..., None]
+        rbf = self.prefactor * paddle.sin(args) / x[..., None]
+        return rbf
 
 
-def _expand_to_nodes(value: Any, batch_index: paddle.Tensor, num_nodes: int):
-    """Broadcast a per-graph (or already per-node) field to ``num_nodes``."""
-    value = _as_tensor(value).reshape([-1])
-    if value.numel() == num_nodes:
-        return value
-    if value.numel() == 1:
-        return value.expand([num_nodes])
-    return value[batch_index]
+class CosineCutoff(nn.Layer):
+    def __init__(self, r_max: float):
+        super().__init__()
+        self.register_buffer(
+            name="r_max", tensor=paddle.to_tensor(r_max, dtype=paddle.float32)
+        )
+
+    def forward(self, x):
+        x_cut = 0.5 * (1.0 + paddle.cos(x * math.pi / self.r_max))
+        x_cut = x_cut * (x < self.r_max).astype("float32")
+        return x_cut
+
+
+class DualMessageBlock(nn.Layer):
+    def __init__(self, num_features: int, num_radial_basis: int):
+        super().__init__()
+        self.num_features = num_features
+
+        self.mlp_phi = nn.Sequential(
+            nn.Linear(num_features, num_features),
+            nn.Silu(),
+            nn.Linear(num_features, num_features * 4),
+        )
+        self.linear_W = nn.Linear(num_radial_basis, num_features * 4)
+
+    def forward(
+        self,
+        s,
+        v,
+        radial_embeddings_1,
+        radial_embeddings_2,
+        f_cut_1,
+        f_cut_2,
+        unit_vectors_1,
+        unit_vectors_2,
+        edge_index,
+    ):
+        idx_i, idx_j = edge_index[0], edge_index[1]
+        n_nodes = s.shape[0]
+        phi = self.mlp_phi(s)
+        W = (
+            self.linear_W(radial_embeddings_1) * f_cut_1[..., None]
+            + self.linear_W(radial_embeddings_2) * f_cut_2[..., None]
+        )
+        x = phi[idx_j] * W
+        x_s, x_vv, x_vs_1, x_vs_2 = paddle.chunk(x, 4, axis=-1)
+        ds = scatter_sum(x_s, idx_i, dim=0, dim_size=n_nodes)
+        x_v = (
+            v[idx_j] * x_vv
+            + x_vs_1 * unit_vectors_1[..., None]
+            + x_vs_2 * unit_vectors_2[..., None]
+        )
+        dv = scatter_sum(x_v, idx_i, dim=0, dim_size=n_nodes)
+        return s + ds, v + dv
+
+
+class UpdateBlock(nn.Layer):
+    def __init__(self, num_features: int):
+        super().__init__()
+        self.num_features = num_features
+        self.mlp_a = nn.Sequential(
+            nn.Linear(num_features * 2, num_features),
+            nn.Silu(),
+            nn.Linear(num_features, num_features * 3),
+        )
+        self.linear_UV = nn.Linear(num_features, num_features * 2, bias_attr=False)
+
+    def forward(self, s, v):
+        U_v, V_v = paddle.chunk(self.linear_UV(v), 2, axis=-1)
+        a = self.mlp_a(
+            paddle.concat(
+                (s, V_v.norm(p=2, axis=-2, keepdim=True)),
+                axis=-1,
+            )
+        )
+        a_vv, a_sv, a_ss = paddle.chunk(a, 3, axis=-1)
+        dv = a_vv * U_v
+        ds = a_ss + a_sv * paddle.sum(U_v * V_v, axis=-2, keepdim=True)
+        return s + ds, v + dv
+
+
+class GatedEquivariantBlock(nn.Layer):
+    def __init__(
+        self,
+        num_scalar_inputs: int,
+        num_vector_inputs: int,
+    ):
+        super().__init__()
+        self.num_scalar_inputs = num_scalar_inputs
+        self.num_vector_inputs = num_vector_inputs
+        self.linear_v = nn.Linear(num_vector_inputs, 2, bias_attr=False)
+        self.mlp_s = nn.Sequential(
+            nn.Linear(num_scalar_inputs + 1, num_scalar_inputs + 1),
+            nn.Silu(),
+            nn.Linear(num_scalar_inputs + 1, 1),
+        )
+
+    def forward(self, s, v):
+        W_v1, W_v2 = paddle.chunk(self.linear_v(v), 2, axis=-1)
+        s_out = self.mlp_s(
+            paddle.concat((s, W_v2.norm(axis=-2, keepdim=True)), axis=-1)
+        )
+        v_out = W_v1 * s_out
+        return v_out
+
+
+class DualPaiNN(nn.Layer):
+    def __init__(
+        self,
+        num_features: int,
+        num_radial_basis: int,
+        num_layers: int,
+        num_elements: int,
+        r_max: float,
+        r_offset: float = 0.0,
+        ref_temp: float = 1000.0,
+    ):
+        super().__init__()
+        self.num_features = num_features
+        self.num_radial_basis = num_radial_basis
+        self.num_layers = num_layers
+        self.r_max = r_max
+        self.r_offset = r_offset
+        self.ref_temp = ref_temp
+
+        assert num_features % 2 == 0, "Number of features must be even"
+        self.atom_embedding = nn.Embedding(num_elements, num_features)
+        self.time_embedding = GaussianFourierBasis(num_basis=num_features // 2)
+        self.temp_embedding = GaussianFourierBasis(num_basis=num_features // 2)
+        self.radial_embedding = BesselBasis(num_basis=num_radial_basis, r_max=r_max)
+        self.cutoff_fn = CosineCutoff(r_max=r_max)
+        self.linear_v = nn.Linear(1, num_features, bias_attr=False)
+
+        messages, updates = [], []
+        for _ in range(num_layers):
+            messages.append(DualMessageBlock(num_features, num_radial_basis))
+            updates.append(UpdateBlock(num_features))
+        self.messages = nn.LayerList(messages)
+        self.updates = nn.LayerList(updates)
+        self.output_block = GatedEquivariantBlock(
+            num_scalar_inputs=num_features,
+            num_vector_inputs=num_features,
+        )
+
+    def forward(
+        self,
+        condition_positions,
+        flow_positions,
+        edge_index,
+        shifts,
+        elements,
+        node_time,
+        node_temperature,
+    ):
+        unit_vectors_1, lengths_1 = get_unit_vectors_and_lengths(
+            condition_positions, edge_index, shifts
+        )
+        unit_vectors_2, lengths_2 = get_unit_vectors_and_lengths(
+            flow_positions, edge_index, shifts
+        )
+
+        lengths_1 = (lengths_1 + self.r_offset).clip(max=self.r_max)
+        lengths_2 = (lengths_2 + self.r_offset).clip(max=self.r_max)
+        radial_embeddings_1 = self.radial_embedding(lengths_1)
+        radial_embeddings_2 = self.radial_embedding(lengths_2)
+        f_cut_1 = self.cutoff_fn(lengths_1)
+        f_cut_2 = self.cutoff_fn(lengths_2)
+
+        s_atom = self.atom_embedding(elements)
+        s_time = self.time_embedding(node_time)
+        s_temp = self.temp_embedding(node_temperature / self.ref_temp)
+        s = s_atom + paddle.concat([s_time, s_temp], axis=-1)
+        s = s[:, None, :]
+        positions_diff = flow_positions - condition_positions
+        v = self.linear_v(positions_diff[..., None])
+
+        for message, update in zip(self.messages, self.updates):
+            s, v = message(
+                s,
+                v,
+                radial_embeddings_1,
+                radial_embeddings_2,
+                f_cut_1,
+                f_cut_2,
+                unit_vectors_1,
+                unit_vectors_2,
+                edge_index,
+            )
+            s, v = update(s, v)
+        v_out = self.output_block(s, v).squeeze(-1)
+        return v_out
 
 
 class LiFlow(RuntimeMixin, DualPaiNN):
     """DualPaiNN flow-matching model.
 
-    The network parameters live directly on this layer (no ``network``
-    sub-module) so that the state dict matches the released ``best.pdparams``
-    checkpoints.
+    The dataset returns a ``pgl.Graph`` holding numpy node/edge features; this
+    layer calls ``graph.tensor()`` so the whole graph is converted to Paddle
+    tensors exactly once per batch.
+
+    Args:
+        num_features (int): Node feature width.
+        num_radial_basis (int): Number of Bessel radial basis functions.
+        num_layers (int): Number of message-passing layers.
+        num_elements (int): Number of element embeddings.
+        r_max (float): Cutoff radius in Angstrom.
+        r_offset (float): Offset added to edge lengths before the cutoff.
+        ref_temp (float): Reference temperature of the temperature embedding.
+        prediction_mode (str): ``"velocity"`` or ``"data"``.
+        execution_backend (str): ``"eager"`` or ``"cinn"``.
+        runtime_options (Optional[dict]): Backend-specific options.
     """
 
     def __init__(
@@ -94,6 +303,11 @@ class LiFlow(RuntimeMixin, DualPaiNN):
             raise ValueError("prediction_mode must be 'velocity' or 'data'")
         self.prediction_mode = prediction_mode
 
+    def _graph_tensors(self, batch_data):
+        graph = batch_data["graph"].tensor()
+        edge_index = paddle.transpose(graph.edges, [1, 0]).astype("int64")
+        return graph, edge_index
+
     @runtime_boundary("forward")
     def _runtime_forward(
         self,
@@ -116,34 +330,24 @@ class LiFlow(RuntimeMixin, DualPaiNN):
             node_temperature,
         )
 
-    def _forward(self, batch_data: Any):
-        start_positions = _as_tensor(_get_field(batch_data, "start_positions"))
-        end_positions = _as_tensor(_get_field(batch_data, "end_positions"))
-        prior = _as_tensor(_get_field(batch_data, "prior"))
+    def _forward(self, batch_data):
+        graph, edge_index = self._graph_tensors(batch_data)
+        node_feat = graph.node_feat
+        shifts = graph.edge_feat["shifts"]
+
+        start_positions = node_feat["start_positions"]
+        end_positions = node_feat["end_positions"]
+        prior = node_feat["prior"]
+        elements = node_feat["elements"].astype("int64")
         num_nodes = int(start_positions.shape[0])
-
-        # ``Batch.from_data_list`` exposes the node -> graph mapping as
-        # ``batch``; a plain ``Data`` (or dict without it) is a single graph.
-        batch_index = _get_field(batch_data, "batch")
-        if batch_index is None:
-            batch_index = paddle.zeros([num_nodes], dtype="int64")
-        else:
-            batch_index = _as_tensor(batch_index).astype("int64")
-
-        flow_time = _get_field(batch_data, "flow_time")
-        temperature = _get_field(batch_data, "temperature")
-        node_time = _expand_to_nodes(flow_time, batch_index, num_nodes)
-        node_temperature = _expand_to_nodes(temperature, batch_index, num_nodes)
+        node_time = node_feat["flow_time"].reshape([num_nodes])
+        node_temperature = node_feat["temperature"].reshape([num_nodes])
 
         # ``x_0`` uses the shifted start frame; the network conditions on the
         # unshifted frame, exactly as in the reference ``training_step``.
         source = start_positions + prior
         t_node = node_time[:, None]
         flow_positions = (1.0 - t_node) * source + t_node * end_positions
-
-        edge_index = _as_tensor(_get_field(batch_data, "edge_index")).astype("int64")
-        shifts = _as_tensor(_get_field(batch_data, "shifts"))
-        elements = _as_tensor(_get_field(batch_data, "elements")).astype("int64")
 
         prediction = self._runtime_forward(
             start_positions,
@@ -165,10 +369,10 @@ class LiFlow(RuntimeMixin, DualPaiNN):
 
     def forward(
         self,
-        batch_data: Any,
+        batch_data,
         return_loss: bool = True,
         return_prediction: bool = True,
-    ) -> dict[str, dict[str, Any]]:
+    ) -> dict[str, dict]:
         assert (
             return_loss or return_prediction
         ), "At least one of return_loss or return_prediction must be True."
@@ -184,21 +388,17 @@ class LiFlow(RuntimeMixin, DualPaiNN):
         return result
 
     @paddle.no_grad()
-    def predict(self, batch_data: Any) -> dict[str, paddle.Tensor]:
-        condition_positions = _as_tensor(_get_field(batch_data, "condition_positions"))
-        flow_positions = _as_tensor(_get_field(batch_data, "flow_positions"))
-        edge_index = _as_tensor(_get_field(batch_data, "edge_index")).astype("int64")
-        shifts = _as_tensor(_get_field(batch_data, "shifts"))
-        elements = _as_tensor(_get_field(batch_data, "elements")).astype("int64")
+    def predict(self, batch_data) -> dict[str, paddle.Tensor]:
+        graph, edge_index = self._graph_tensors(batch_data)
+        node_feat = graph.node_feat
+        condition_positions = node_feat["condition_positions"]
+        flow_positions = node_feat["flow_positions"]
+        elements = node_feat["elements"].astype("int64")
+        shifts = graph.edge_feat["shifts"]
         num_nodes = int(condition_positions.shape[0])
-        node_time = _as_tensor(_get_field(batch_data, "node_time")).reshape([-1])
-        node_temperature = _as_tensor(
-            _get_field(batch_data, "node_temperature")
-        ).reshape([-1])
-        if node_time.numel() == 1:
-            node_time = node_time.expand([num_nodes])
-        if node_temperature.numel() == 1:
-            node_temperature = node_temperature.expand([num_nodes])
+        node_time = node_feat["node_time"].reshape([num_nodes])
+        node_temperature = node_feat["temperature"].reshape([num_nodes])
+
         prediction = self._runtime_forward(
             condition_positions,
             flow_positions,
@@ -210,3 +410,102 @@ class LiFlow(RuntimeMixin, DualPaiNN):
         )
         pred_key = "velocity" if self.prediction_mode == "velocity" else "displacement"
         return {pred_key: prediction}
+
+    @paddle.no_grad()
+    def sample(
+        self,
+        batch_data,
+        flow_steps: int = 10,
+        solver: str = "euler",
+        return_trajectory: bool = False,
+    ) -> dict:
+        """Integrate one flow from ``t=0`` to ``t=1``.
+
+        This follows the ODE integration used by the reference LiFlow
+        propagator/corrector: the network is evaluated at every Euler/Heun
+        sub-step, and ``data`` predictions are converted to a velocity through
+        ``(condition + prediction - flow) / (1 - t)``.
+
+        Args:
+            batch_data: Batch dictionary holding a ``pgl.Graph`` whose node
+                features are ``condition_positions``, ``flow_positions``,
+                ``elements`` and ``temperature``.
+            flow_steps (int): Number of Euler/Heun sub-steps.
+            solver (str): ``"euler"`` or ``"heun"``.
+            return_trajectory (bool): Also return the intermediate frames.
+
+        Returns:
+            A dictionary with the final ``positions`` and, optionally, the
+            ``trajectory`` of every sub-step.
+        """
+        if solver not in {"euler", "heun"}:
+            raise ValueError(f"solver must be 'euler' or 'heun', got {solver!r}.")
+        if flow_steps <= 0:
+            raise ValueError("flow_steps must be positive.")
+
+        graph, edge_index = self._graph_tensors(batch_data)
+        node_feat = graph.node_feat
+        condition_positions = node_feat["condition_positions"]
+        flow_positions = node_feat["flow_positions"]
+        elements = node_feat["elements"].astype("int64")
+        shifts = graph.edge_feat["shifts"]
+        num_nodes = int(condition_positions.shape[0])
+        node_temperature = node_feat["temperature"].reshape([num_nodes])
+
+        mode = self.prediction_mode
+        t_list = np.linspace(0.0, 1.0, int(flow_steps) + 1, dtype=np.float32)
+        step_dt = float(t_list[1] - t_list[0])
+        flow = flow_positions
+        trajectory = [flow.numpy()]
+
+        for i, time in enumerate(t_list[:-1]):
+            time = float(time)
+            node_time = paddle.full([num_nodes], time, dtype="float32")
+            prediction = self._runtime_forward(
+                condition_positions,
+                flow,
+                edge_index,
+                shifts,
+                elements,
+                node_time,
+                node_temperature,
+            )
+            if mode == "velocity":
+                dx_dt = prediction
+            else:
+                dx_dt = (condition_positions + prediction - flow) / (1.0 - time)
+
+            if solver == "euler":
+                flow = flow + dx_dt * step_dt
+            else:
+                next_time = time + step_dt
+                next_flow = flow + dx_dt * step_dt
+                next_node_time = paddle.full(
+                    [num_nodes], next_time, dtype="float32"
+                )
+                next_prediction = self._runtime_forward(
+                    condition_positions,
+                    next_flow,
+                    edge_index,
+                    shifts,
+                    elements,
+                    next_node_time,
+                    node_temperature,
+                )
+                if mode == "data" and i == int(flow_steps) - 1:
+                    # ``1 - next_t`` is zero at the last step; the reference
+                    # implementation returns the data prediction directly.
+                    flow = condition_positions + next_prediction
+                elif mode == "velocity":
+                    flow = flow + 0.5 * (dx_dt + next_prediction) * step_dt
+                else:
+                    next_dx_dt = (
+                        condition_positions + next_prediction - next_flow
+                    ) / (1.0 - next_time)
+                    flow = flow + 0.5 * (dx_dt + next_dx_dt) * step_dt
+            trajectory.append(flow.numpy())
+
+        result = {"positions": flow}
+        if return_trajectory:
+            result["trajectory"] = np.stack(trajectory, axis=0)
+        return result

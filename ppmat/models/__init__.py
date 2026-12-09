@@ -37,7 +37,6 @@ from ppmat.models.diffnmr.diffnmr import MolecularGraphFormer
 from ppmat.models.diffnmr.diffnmr import NMRNetCLIP
 from ppmat.models.dimenetpp.dimenetpp import DimeNetPlusPlus
 from ppmat.models.infgcn.infgcn import InfGCN
-from ppmat.models.liflow.dual_painn import DualPaiNN
 from ppmat.models.liflow.liflow import LiFlow
 from ppmat.models.mattergen.mattergen import MatterGen
 from ppmat.models.mattergen.mattergen import MatterGenWithCondition
@@ -77,7 +76,6 @@ __all__ = [
     "InfGCN",
     "SFIN",
     "SphereNet",
-    "DualPaiNN",
     "LiFlow",
 ]
 

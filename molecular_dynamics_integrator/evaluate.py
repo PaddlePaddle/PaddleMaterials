@@ -12,29 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# This code is ported from https://github.com/learningmatter-mit/liflow
-#
-# Copyright (c) 2024 Learning Matter @ MIT
-# Licensed under the MIT License:
-#     https://github.com/learningmatter-mit/liflow/blob/main/LICENSE
-
-from __future__ import annotations
-
 import argparse
 import json
-from pathlib import Path
 
 import numpy as np
 
-from ppmat.predictor.integrator_predictor import IntegratorPredictor
+from ppmat.predictor import IntegratorSampler
 
 
 def _structure_from_npz(path: str):
-    data = np.load(path)
-    return (
-        np.asarray(data["atomic_numbers"], dtype=np.int64),
-        np.asarray(data["lattice"], dtype=np.float64),
-    )
+    with np.load(path) as data:
+        return (
+            np.asarray(data["atomic_numbers"], dtype=np.int64),
+            np.asarray(data["lattice"], dtype=np.float64),
+        )
 
 
 def build_parser():
@@ -49,15 +40,13 @@ def build_parser():
 def main() -> None:
     args = build_parser().parse_args()
     atomic_numbers, lattice = _structure_from_npz(args.structure)
-    metrics = IntegratorPredictor.evaluate_trajectory(
+    metrics = IntegratorSampler.compute_metric(
         np.load(args.prediction),
         np.load(args.reference),
         atomic_numbers,
         lattice,
     )
-    output_path = Path(args.output)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w") as handle:
+    with open(args.output, "w") as handle:
         json.dump(metrics, handle, indent=2)
     print(json.dumps(metrics, indent=2))
 

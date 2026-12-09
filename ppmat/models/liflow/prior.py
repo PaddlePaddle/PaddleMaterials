@@ -31,6 +31,7 @@ __all__ = [
     "UniformScaleNormalPrior",
     "MaxwellBoltzmannPrior",
     "AdaptiveMaxwellBoltzmannPrior",
+    "sample_prior",
 ]
 
 
@@ -110,3 +111,35 @@ class AdaptiveMaxwellBoltzmannPrior(Prior):
         prefactor = np.where(atomic_numbers == 3, li_scale, frame_scale)
         scale = prefactor * np.sqrt(units.kB * float(temperature) / masses)
         return rng.normal(scale=scale[:, None], size=shape)
+
+
+def sample_prior(
+    prior: Prior,
+    *,
+    atomic_numbers: np.ndarray,
+    masses: np.ndarray,
+    shape: tuple,
+    temperature: float,
+    rng=None,
+    scale_Li_index: int = 0,
+    scale_frame_index: int = 0,
+) -> np.ndarray:
+    """Draw one prior sample with the arguments required by ``prior``."""
+
+    if isinstance(prior, AdaptiveMaxwellBoltzmannPrior):
+        return prior.sample(
+            temperature=temperature,
+            atomic_numbers=atomic_numbers,
+            masses=masses,
+            scale_Li_index=scale_Li_index,
+            scale_frame_index=scale_frame_index,
+            shape=shape,
+            rng=rng,
+        )
+    if isinstance(prior, MaxwellBoltzmannPrior):
+        return prior.sample(
+            temperature=temperature, masses=masses, shape=shape, rng=rng
+        )
+    if isinstance(prior, NormalPrior):
+        return prior.sample(shape=shape, rng=rng)
+    raise NotImplementedError(f"Unsupported prior type: {type(prior).__name__}.")

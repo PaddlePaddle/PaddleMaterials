@@ -12,195 +12,186 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# This code is ported from https://github.com/learningmatter-mit/liflow
-#
-# Copyright (c) 2024 Learning Matter @ MIT
-# Licensed under the MIT License:
-#     https://github.com/learningmatter-mit/liflow/blob/main/LICENSE
-
 import argparse
-import json
 import os
 import os.path as osp
 from datetime import datetime
 
 import numpy as np
-from omegaconf import OmegaConf
+
+from ppmat.predictor import IntegratorSampler
+from ppmat.predictor.integrator_predictor import _load_element_index
+from ppmat.utils.io import write_json
+from ppmat.utils.io import write_xyz
+
+DEFAULT_TEMPERATURE = 800.0
+DEFAULT_STEPS = 25
+DEFAULT_FLOW_STEPS = 10
+DEFAULT_SOLVER = "euler"
+DEFAULT_SEED = 42
 
 
-def _write_xyz(path: str, trajectory: np.ndarray, atomic_numbers: np.ndarray):
-    from ase import Atoms
-    from ase.io import write as ase_write
-
-    frames = [
-        Atoms(numbers=atomic_numbers, positions=positions, pbc=False)
-        for positions in trajectory
-    ]
-    ase_write(path, frames, format="xyz")
-
-
-def _build_registered(model_name: str):
-    from ppmat.models import build_model_from_name
-
-    model, _ = build_model_from_name(model_name)
-    return model
-
-
-def _build_side(predict_cfg: dict, prefix: str):
-    """Build one model side from the registry or return ``None``.
-
-    ``<prefix>_model`` names a registered weight package (auto-downloaded and
-    loaded).  ``<prefix>_config`` + ``<prefix>_checkpoint`` point at a local
-    training output and are forwarded to ``IntegratorPredictor``.  Exactly one
-    form may be configured; omitting both disables that model side.
-    """
-    model_name = predict_cfg.get(f"{prefix}_model", None)
-    config_path = predict_cfg.get(f"{prefix}_config", None)
-    checkpoint_path = predict_cfg.get(f"{prefix}_checkpoint", None)
-    has_local = config_path is not None or checkpoint_path is not None
-    if model_name is not None and has_local:
-        raise ValueError(
-            f"Predict.{prefix}_model and Predict.{prefix}_config/"
-            f"{prefix}_checkpoint are mutually exclusive."
-        )
-    if model_name is not None:
-        return _build_registered(model_name)
-    return None
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--config", "-c", type=str, required=True)
-    parser.add_argument("--input", "-i", type=str, required=True)
+def build_parser():
+    parser = argparse.ArgumentParser(description="LiFlow trajectory sampling")
+    model_source = parser.add_mutually_exclusive_group(required=True)
+    model_source.add_argument("--model_name", help="Registered model name.")
+    model_source.add_argument("--config_path", help="Path to a local config file.")
     parser.add_argument(
-        "--output_dir", "-o", type=str, default="output/liflow_prediction"
+        "--weights_name",
+        help="Weight filename in a registered model package.",
     )
-    parser.add_argument("--temperature", type=float, default=None)
-    parser.add_argument("--steps", type=int, default=None)
-    parser.add_argument("--flow_steps", type=int, default=None)
-    parser.add_argument("--solver", type=str, default=None)
-    parser.add_argument("--seed", type=int, default=None)
-    args = parser.parse_args()
+    parser.add_argument(
+        "--checkpoint_path",
+        help="Checkpoint path or URL; defaults to Predict.checkpoint_path in config.",
+    )
+    parser.add_argument("--device", help="Paddle device, for example cpu or gpu:0.")
+    parser.add_argument(
+        "--input_path",
+        "-i",
+        required=True,
+        help="Initial structure .npz with positions, atomic_numbers and lattice.",
+    )
+    parser.add_argument(
+        "--output_path",
+        "-o",
+        default="results",
+        help="Directory used to save the generated trajectory.",
+    )
+    parser.add_argument("--temperature", type=float)
+    parser.add_argument("--steps", type=int)
+    parser.add_argument("--flow_steps", type=int)
+    parser.add_argument("--solver")
+    parser.add_argument("--seed", type=int)
+    return parser
 
-    config = OmegaConf.load(args.config)
-    config = OmegaConf.to_container(config, resolve=True)
-    predict_cfg = config.get("Predict", {}) or {}
-    overrides = {
-        "temperature": args.temperature,
-        "steps": args.steps,
-        "flow_steps": args.flow_steps,
-        "solver": args.solver,
-        "seed": args.seed,
-    }
-    for key, value in overrides.items():
-        if value is None:
-            overrides[key] = predict_cfg.get(key, default_by_key(key))
-    temperature = float(overrides["temperature"])
 
-    data = np.load(args.input)
-    positions = np.asarray(data["positions"], dtype=np.float32)
-    atomic_numbers = np.asarray(data["atomic_numbers"], dtype=np.int64)
-    lattice = np.asarray(data["lattice"], dtype=np.float32)
+def parse_args(argv=None):
+    parser = build_parser()
+    args, config_overrides = parser.parse_known_args(argv)
+    if args.model_name is not None and args.checkpoint_path is not None:
+        parser.error("--checkpoint_path cannot be combined with --model_name")
+    if args.config_path is not None and args.weights_name is not None:
+        parser.error("--weights_name can only be used with --model_name")
+    if args.config_path is not None and args.checkpoint_path is None:
+        parser.error("--checkpoint_path is required with --config_path")
+    if any(value.startswith("-") or "=" not in value for value in config_overrides):
+        parser.error("unrecognized arguments: " + " ".join(config_overrides))
+    return args, config_overrides
 
-    # ``element_index`` maps atomic numbers to the contiguous embedding indices
-    # used during training.  It may live in the input archive, in the configured
-    # dataset directory, or be passed next to the input file.
+
+def _resolve_element_index(data, predict_cfg, input_path):
     element_index = data["element_index"] if "element_index" in data else None
     if element_index is None:
-        element_index = predict_cfg.get("element_index", None)
-        if element_index is None:
-            candidate = osp.join(
-                osp.dirname(osp.abspath(args.input)), "element_index.npy"
-            )
-            if osp.exists(candidate):
-                element_index = candidate
+        element_index = predict_cfg.get("element_index")
     if element_index is None:
+        candidate = osp.join(osp.dirname(osp.abspath(input_path)), "element_index.npy")
+        if osp.exists(candidate):
+            element_index = candidate
+    return element_index
+
+
+def main():
+    args, config_overrides = parse_args()
+    sampler = IntegratorSampler(
+        model_name=args.model_name,
+        weights_name=args.weights_name,
+        config_path=args.config_path,
+        checkpoint_path=args.checkpoint_path,
+        device=args.device,
+        config_overrides=config_overrides,
+    )
+    predict_cfg = sampler.predict_config or {}
+
+    temperature = (
+        args.temperature
+        if args.temperature is not None
+        else float(predict_cfg.get("temperature", DEFAULT_TEMPERATURE))
+    )
+    steps = (
+        args.steps
+        if args.steps is not None
+        else int(predict_cfg.get("steps", DEFAULT_STEPS))
+    )
+    flow_steps = (
+        args.flow_steps
+        if args.flow_steps is not None
+        else int(predict_cfg.get("flow_steps", DEFAULT_FLOW_STEPS))
+    )
+    solver = (
+        args.solver
+        if args.solver is not None
+        else predict_cfg.get("solver", DEFAULT_SOLVER)
+    )
+    seed = (
+        args.seed
+        if args.seed is not None
+        else int(predict_cfg.get("seed", DEFAULT_SEED))
+    )
+
+    with np.load(args.input_path) as data:
+        positions = np.asarray(data["positions"], dtype=np.float32)
+        atomic_numbers = np.asarray(data["atomic_numbers"], dtype=np.int64)
+        lattice = np.asarray(data["lattice"], dtype=np.float32)
+        element_index = _resolve_element_index(data, predict_cfg, args.input_path)
+        prior_Li = int(data["prior_Li"]) if "prior_Li" in data else None
+        prior_frame = int(data["prior_frame"]) if "prior_frame" in data else None
+
+    sampler.scale_Li_index = (
+        prior_Li
+        if prior_Li is not None
+        else int(predict_cfg.get("prior_Li", sampler.scale_Li_index))
+    )
+    sampler.scale_frame_index = (
+        prior_frame
+        if prior_frame is not None
+        else int(predict_cfg.get("prior_frame", sampler.scale_frame_index))
+    )
+    if sampler.element_index is None:
+        sampler.element_index = _load_element_index(element_index)
+    if sampler.element_index is None:
         raise ValueError(
-            "An `element_index` array is required to map atomic numbers to "
-            "element embeddings.  Add it to the input .npz or set "
-            "`Predict.element_index` in the config."
+            "An `element_index` array or an atom vocabulary is required to map "
+            "atomic numbers to element embeddings. Add it to the input .npz, "
+            "set `Predict.element_index`, or pass a model config with a "
+            "`Vocabulary`."
         )
 
-    prior_Li = (
-        int(data["prior_Li"])
-        if "prior_Li" in data
-        else int(predict_cfg.get("prior_Li", 0))
-    )
-    prior_frame = (
-        int(data["prior_frame"])
-        if "prior_frame" in data
-        else int(predict_cfg.get("prior_frame", 0))
-    )
-
-    from ppmat.predictor import IntegratorPredictor
-
-    propagator_model = _build_side(predict_cfg, "propagator")
-    corrector_model = _build_side(predict_cfg, "corrector")
-    propagator_config = predict_cfg.get("propagator_config", None)
-    propagator_checkpoint = predict_cfg.get("propagator_checkpoint", None)
-    if propagator_model is None and (
-        propagator_config is None or propagator_checkpoint is None
-    ):
-        raise ValueError(
-            "Set either Predict.propagator_model (registered weights) or both "
-            "Predict.propagator_config and Predict.propagator_checkpoint."
-        )
-
-    predictor = IntegratorPredictor(
-        propagator_model=propagator_model,
-        corrector_model=corrector_model,
-        propagator_config=propagator_config,
-        propagator_checkpoint=propagator_checkpoint,
-        corrector_config=predict_cfg.get("corrector_config", None),
-        corrector_checkpoint=predict_cfg.get("corrector_checkpoint", None),
-        cutoff=predict_cfg.get("cutoff", 5.0),
-        periodic=predict_cfg.get("periodic", True),
-        element_index=element_index,
-        scale_Li_index=prior_Li,
-        scale_frame_index=prior_frame,
-        execution_backend=(config.get("Execution") or {}).get("backend"),
-    )
-
-    trajectory = predictor.run(
+    trajectory = sampler.run(
         positions,
         atomic_numbers,
         lattice,
         temperature,
-        steps=int(overrides["steps"]),
-        flow_steps=int(overrides["flow_steps"]),
-        solver=overrides["solver"],
+        steps=steps,
+        flow_steps=flow_steps,
+        solver=solver,
         corrector_every=int(predict_cfg.get("corrector_every", 1)),
         fix_com=bool(predict_cfg.get("fix_com", True)),
         num_retries=int(predict_cfg.get("num_retries", 2)),
-        seed=int(overrides["seed"]),
+        seed=seed,
     )
 
-    os.makedirs(args.output_dir, exist_ok=True)
-    np.save(osp.join(args.output_dir, "trajectory.npy"), trajectory)
-    _write_xyz(osp.join(args.output_dir, "trajectory.xyz"), trajectory, atomic_numbers)
-    metadata = {
-        "input": args.input,
-        "temperature": temperature,
-        "steps": int(overrides["steps"]),
-        "flow_steps": int(overrides["flow_steps"]),
-        "solver": overrides["solver"],
-        "seed": int(overrides["seed"]),
-        "trajectory_shape": list(trajectory.shape),
-        "generated_at_utc": datetime.utcnow().isoformat() + "Z",
-    }
-    with open(osp.join(args.output_dir, "run_metadata.json"), "w") as f:
-        json.dump(metadata, f, indent=2)
-    print(f"Saved trajectory to {osp.join(args.output_dir, 'trajectory.npy')}")
-
-
-def default_by_key(key: str):
-    return {
-        "temperature": 800.0,
-        "steps": 25,
-        "flow_steps": 10,
-        "solver": "euler",
-        "seed": 42,
-    }[key]
+    os.makedirs(args.output_path, exist_ok=True)
+    trajectory_path = osp.join(args.output_path, "trajectory.npy")
+    np.save(trajectory_path, trajectory)
+    write_xyz(
+        osp.join(args.output_path, "trajectory.xyz"),
+        trajectory,
+        atomic_numbers,
+    )
+    write_json(
+        osp.join(args.output_path, "run_metadata.json"),
+        {
+            "input": args.input_path,
+            "temperature": temperature,
+            "steps": steps,
+            "flow_steps": flow_steps,
+            "solver": solver,
+            "seed": seed,
+            "trajectory_shape": list(trajectory.shape),
+            "generated_at_utc": datetime.utcnow().isoformat() + "Z",
+        },
+    )
+    print(f"Saved trajectory to {trajectory_path}")
 
 
 if __name__ == "__main__":
