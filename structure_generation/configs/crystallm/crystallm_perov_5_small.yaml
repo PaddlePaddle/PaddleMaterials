@@ -1,0 +1,164 @@
+Global:
+  # Whether to train, evaluate or test
+  do_train: True
+  do_eval: False
+  do_test: False
+  # Context length of one window, shared by the model and the datasets
+  block_size: 1024
+
+Trainer:
+  # Max epochs to train, one epoch is 32000 / 32 = 1000 micro-batches
+  max_epochs: 7
+  # Max updates to train
+  max_iter: 1750
+  # Random seed
+  seed: 1337
+  # Save path for checkpoints and logs
+  output_dir: ./output/crystallm_perov_5_small
+  # Save frequency [epoch], for example, save_freq=10 means save checkpoints every 10 epochs
+  save_freq: 7
+  # Logging frequency [step], for example, log_freq=10 means log every 10 steps
+  log_freq: 1
+
+  # Start evaluation epoch, for example, start_eval_epoch=10 means start
+  # evaluation from epoch 10
+  start_eval_epoch: 1
+  # Evaluation frequency [step], for example, eval_freq_steps=250 means evaluate every 250 steps
+  eval_freq: 1
+  eval_freq_steps: 250
+  # Pretrained model path, if null, no pretrained model will be loaded
+  pretrained_model_path: null
+  # Resume from checkpoint path, useful for resuming training
+  resume_from_checkpoint: null
+  # whether use automatic mixed precision
+  use_amp: True
+  # automatic mixed precision level
+  amp_level: 'O1'
+  # whether run a model on no_grad mode during evaluation, useful for saving memory
+  eval_with_no_grad: True
+  # gradient accumulation steps, one update is 4 micro-batches of 32 windows
+  gradient_accumulation_steps: 4
+
+  # best metric indicator, you can choose from "train_loss", "eval_loss",
+  # "train_metric", "eval_metric"
+  best_metric_indicator: 'eval_loss'
+  # The name of the best metric, since you may have multiple metrics, such as "mae", "rmse", "mape"
+  name_for_best_metric: "loss"
+  # The metric whether is better when it is greater
+  greater_is_better: False
+
+  # compute metric during training or evaluation
+  compute_metric_during_train: False
+
+Vocabulary: crystallm_cif
+
+# The attention dropout is handed to the attention operator itself, so it
+# follows `Model.dropout` in eval mode as well as in training. Validation and
+# sampling are therefore not dropout-free; set `dropout: 0` to change that.
+Model:
+  __class_name__: CrystaLLM
+  __init_params__:
+    n_layer: 8
+    n_head: 8
+    n_embd: 512
+    block_size: ${Global.block_size}
+    vocab_size: 371
+    dropout: 0.1
+    bias: False
+
+Optimizer:
+  clip_norm_global: 1.0
+  __class_name__: AdamW
+  __init_params__:
+    beta1: 0.9
+    beta2: 0.99
+    # weight decay
+    weight_decay: 0.1
+    # Name fragments of the parameters that skip weight decay: the token
+    # embedding, the position embedding and the layer norms
+    no_weight_decay_name: "wte wpe ln"
+    lr:
+      __class_name__: Cosine
+      __init_params__:
+        learning_rate: 1.0e-3
+        eta_min: 1.0e-4
+        warmup_start_lr: 0.0
+        by_epoch: False
+        # Warmup length in epochs, counted in micro-batches: 0.1 epoch is
+        # 100 updates of 4 micro-batches
+        warmup_epoch: 0.1
+        # Length of the cosine stage in updates
+        T_max: 1650
+
+Dataset:
+  train:
+    dataset:
+      __class_name__: CIFTokenDataset
+      __init_params__:
+        # Training token stream
+        path: ./data/perov_5_tokens/train.bin
+        block_size: ${Global.block_size}
+        # Number of windows per epoch
+        length: 32000
+        # Each window starts at the first token of a CIF
+        start_mode: cif
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: True
+        drop_last: True
+        batch_size: 32
+    loader:
+      num_workers: 0
+      use_shared_memory: False
+  val:
+    dataset:
+      __class_name__: CIFTokenDataset
+      __init_params__:
+        # Validation token stream
+        path: ./data/perov_5_tokens/val.bin
+        block_size: ${Global.block_size}
+        # Number of windows per evaluation
+        length: 6400
+        # A window may start at any position of the stream
+        start_mode: uniform
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: False
+        drop_last: True
+        batch_size: 32
+    loader:
+      num_workers: 0
+      use_shared_memory: False
+
+Sample:
+  data:
+    dataset:
+      __class_name__: CIFPromptDataset
+      __init_params__:
+        # Prompt file, a CSV with the columns ``material_id`` and ``cif``
+        path: ./data/perov_5_tokens/test.csv
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: False
+        drop_last: False
+        batch_size: 8
+    loader:
+      num_workers: 0
+      use_shared_memory: False
+  # The model returns CIF text, which is stored as is
+  post_transforms:
+    - __class_name__: CIFPostProcess
+      __init_params__: {}
+  metrics:
+    __class_name__: CrystaLLMMetric
+    __init_params__:
+      # Ground truth of the match rate, a CSV with the columns ``material_id`` and ``cif``
+      gt_file_path: ./data/perov_5_tokens/test.csv
+
+  model_sample_params:
+    max_new_tokens: 3000
+    temperature: 1.0
+    top_k: 10

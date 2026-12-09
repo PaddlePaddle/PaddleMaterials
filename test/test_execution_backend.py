@@ -175,6 +175,7 @@ def test_models_accepting_a_backend_implement_the_protocol():
     ("model_name", "method_name"),
     [
         ("CHGNet", "_runtime_forward"),
+        ("CrystaLLM", "_runtime_forward"),
         ("M3GNet", "_runtime_forward"),
         ("SphereNet", "_runtime_forward"),
         ("DiffCSP", "_runtime_decode"),

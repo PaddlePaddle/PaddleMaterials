@@ -91,6 +91,7 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 | `DiffPrior` | `denoise_step` | SOT | 无独立注册流程 |
 | `DiffNMR` | `spectrum_encoder`、`denoise_step` | SOT | 反向扩散 |
 | `InfGCN` | 无 | 仅 eager | CINN 不可用 |
+| `CrystaLLM` | `forward` | AST | 训练、验证和采样 |
 
 ## 接入 CINN
 
