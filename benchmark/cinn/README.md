@@ -353,6 +353,31 @@ CHGNet 和 MatterSim M3GNet 的某一属性在整批没有标签时，生产模�
 双方缺测数和单方缺测数；单方缺测判为精度失败。总 loss 每批都必须有有限数值。
 `comparison.csv` 给出整轮 loss、超限 batch 数、最大差所在的 batch（从 1 开始）和有效加速比。
 
+## 生成 Excel 汇总报告
+
+`build_report.py` 将批测输出汇总为单表工作簿（「最新覆盖」），每个注册权重一行：
+训练整轮 loss 对照、推理 loss 与全部生产 metric 的逐字段对照、原始采样输出一致性
+（ML2DDB）以及固定 batch 计时与加速比。metric 列按 metric1、metric2…位置展开，
+每组的「名称」列写出该权重实际使用的字段；推理加速比在 loss 或任意一个
+metric／原始输出通过时采纳，没有任何通过项时保留「精度未通过，倍率不采用」。
+
+```bash
+python -m pip install -r benchmark/cinn/requirements-report.txt
+python benchmark/cinn/build_report.py \
+  --manifest "$CINN_WORK/epoch/full_epoch_cases.json" \
+  --output-dir "$CINN_WORK/accuracy" \
+  --full-epoch-dir "$CINN_WORK/full_train_epoch" \
+  --xlsx "$CINN_WORK/cinn_report.xlsx"
+```
+
+`--output-dir` 读取固定 batch 的 `comparison.json`，`--full-epoch-dir` 读取整轮
+`comparison.json`（训练精度列优先使用整轮结果）。两个入口都会自动读取目录中的
+`selection.json` 补充模型家族与任务分组；未登记的新模型按模型名前缀推断并排在已知
+权重之后。只有固定 batch 结果时可省略 `--full-epoch-dir`，此时训练精度列退回固定
+batch 判定。`--retest-dir` 可选，用于让后续复测结果覆盖固定 batch 的判定与计时。
+`--output-dir` 也会扫描其中的逐案例 `comparison.json`，因此直接指向导出的结果目录
+即可。
+
 ## 输出与本地保存
 
 ```text

@@ -1,0 +1,2 @@
+# Excel report generation for benchmark/cinn/build_report.py
+openpyxl==3.1.5
