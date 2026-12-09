@@ -91,6 +91,7 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 | `DiffPrior` | `denoise_step` | SOT | 无独立注册流程 |
 | `DiffNMR` | `spectrum_encoder`、`denoise_step` | SOT | 反向扩散 |
 | `InfGCN` | 无 | 仅 eager | CINN 不可用 |
+| `GPWNO` | `forward` | SOT（频谱卷积使用 eager） | 采样网格推理和小规模训练 |
 
 ## 接入 CINN
 

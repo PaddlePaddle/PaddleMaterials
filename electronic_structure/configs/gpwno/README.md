@@ -206,6 +206,11 @@ python electronic_structure/predict.py \
   --output_path ./results
 ```
 
+For experimental CINN on a single CUDA GPU, append
+`Execution.backend=cinn Execution.__init_params__.full_graph=false` to a training
+or prediction command. See the [CINN guide](../../../docs/cinn.md) for requirements
+and limitations.
+
 ---
 
 ## Citation
