@@ -19,8 +19,6 @@ import paddle
 from ppmat.models.common.activation import GateActivation
 
 from .nn.layer_norm import EquivariantRMSNorm
-from .nn.native_training import Linear
-from .nn.native_training import SiLU
 from .nn.so2_layers import SO2_Convolution
 from .nn.so3_layers import SO3_Linear
 
@@ -101,12 +99,12 @@ class SpectralAtomwise(paddle.nn.Layer):
     ) -> None:
         super().__init__()
         self.scalar_mlp = paddle.nn.Sequential(
-            Linear(
+            paddle.nn.Linear(
                 sphere_channels,
                 lmax * hidden_channels,
                 bias_attr=True,
             ),
-            SiLU(),
+            paddle.nn.SiLU(),
         )
         self.linear_1 = SO3_Linear(sphere_channels, hidden_channels, lmax=lmax)
         self.activation = GateActivation(

@@ -23,7 +23,6 @@ from __future__ import annotations
 import math
 
 import paddle
-from paddle.jit.sot import psdb
 
 
 class SO3_Linear(paddle.nn.Layer):
@@ -46,8 +45,6 @@ class SO3_Linear(paddle.nn.Layer):
         self.register_buffer("expand_index", expand_index, persistable=False)
 
     def forward(self, input_embedding):
-        if self.training:
-            psdb.fallback(recursive=True)
         weight = paddle.index_select(self.weight, self.expand_index, axis=0)
         out = paddle.einsum("bmi,moi->bmo", input_embedding, weight)
         bias = self.bias.reshape([1, 1, self.out_features])

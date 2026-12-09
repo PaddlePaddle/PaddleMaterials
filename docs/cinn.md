@@ -101,7 +101,6 @@ and timings.
 | `NMRNetCLIP` | `graph_encoder`, `spectrum_encoder` | SOT | no standalone registered workflow |
 | `DiffPrior` | `denoise_step` | SOT | no standalone registered workflow |
 | `DiffNMR` | `spectrum_encoder`, `denoise_step` | SOT | reverse diffusion |
-| `UMA` | `forward` | SOT | full-checkpoint fixed-sample FP32 SGD training and energy/force inference; see [benchmark](../benchmark/cinn/UMA.md) |
 | `InfGCN` | none | eager only | CINN unavailable |
 
 ## Adding CINN support

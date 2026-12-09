@@ -90,7 +90,6 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 | `NMRNetCLIP` | `graph_encoder`、`spectrum_encoder` | SOT | 无独立注册流程 |
 | `DiffPrior` | `denoise_step` | SOT | 无独立注册流程 |
 | `DiffNMR` | `spectrum_encoder`、`denoise_step` | SOT | 反向扩散 |
-| `UMA` | `forward` | SOT | 完整checkpoint、固定真实样本的FP32 SGD训练及能量/力推理；见[测试说明](../benchmark/cinn/UMA.md) |
 | `InfGCN` | 无 | 仅 eager | CINN 不可用 |
 
 ## 接入 CINN

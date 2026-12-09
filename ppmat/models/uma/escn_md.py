@@ -27,16 +27,12 @@ import paddle
 
 from ppmat.models.common.radial_basis import GaussianSmearing
 from ppmat.models.common.radial_basis import PolynomialEnvelope
-from ppmat.models.common.runtime import RuntimeMixin
-from ppmat.models.common.runtime import runtime_boundary
 
 from .common.rotation import eulers_to_wigner
 from .common.rotation import init_edge_rot_euler_angles
 from .common.so3 import CoefficientMapping
 from .escn_md_block import ESCNMDInteractionBlock
 from .nn.layer_norm import EquivariantRMSNorm
-from .nn.native_training import Linear
-from .nn.native_training import SiLU
 from .nn.radial import RadialMLP
 from .nn.so3_layers import SO3_Linear
 
@@ -79,7 +75,7 @@ class EdgeDegreeEmbedding(paddle.nn.Layer):
         )
 
 
-class UMA(RuntimeMixin, paddle.nn.Layer):
+class UMA(paddle.nn.Layer):
     """Single-task UMA model for direct energy and force prediction."""
 
     def __init__(
@@ -94,11 +90,8 @@ class UMA(RuntimeMixin, paddle.nn.Layer):
         mmax: int = 2,
         cutoff: float = 6.0,
         loss_weights_dict: dict[str, float] | None = None,
-        execution_backend: str = "eager",
-        runtime_options: dict | None = None,
     ) -> None:
         super().__init__()
-        self._init_runtime(execution_backend, runtime_options)
         if lmax < 1:
             raise ValueError("Direct force prediction requires lmax >= 1.")
 
@@ -157,11 +150,11 @@ class UMA(RuntimeMixin, paddle.nn.Layer):
         )
         self.norm = EquivariantRMSNorm(lmax, sphere_channels)
         self.energy_head = paddle.nn.Sequential(
-            Linear(sphere_channels, hidden_channels, bias_attr=True),
-            SiLU(),
-            Linear(hidden_channels, hidden_channels, bias_attr=True),
-            SiLU(),
-            Linear(hidden_channels, 1, bias_attr=True),
+            paddle.nn.Linear(sphere_channels, hidden_channels, bias_attr=True),
+            paddle.nn.SiLU(),
+            paddle.nn.Linear(hidden_channels, hidden_channels, bias_attr=True),
+            paddle.nn.SiLU(),
+            paddle.nn.Linear(hidden_channels, 1, bias_attr=True),
         )
         self.force_head = SO3_Linear(sphere_channels, 1, lmax=1)
 
@@ -201,30 +194,7 @@ class UMA(RuntimeMixin, paddle.nn.Layer):
         edge_vectors = edge_feat["bond_vec"]
         edge_distances = edge_feat["bond_dist"].reshape([-1])
 
-        # PGL conversion and stochastic frame construction stay eager. The
-        # tensor boundary compiles message passing and both prediction heads.
         wigner, wigner_inv = self._wigner(edge_vectors)
-        return self._runtime_forward(
-            atomic_numbers,
-            natoms,
-            batch,
-            edge_index,
-            edge_distances,
-            wigner,
-            wigner_inv,
-        )
-
-    @runtime_boundary("forward")
-    def _runtime_forward(
-        self,
-        atomic_numbers,
-        natoms,
-        batch,
-        edge_index,
-        edge_distances,
-        wigner,
-        wigner_inv,
-    ):
         envelope = self.envelope(edge_distances / self.cutoff).reshape([-1, 1, 1])
         wigner_inv = wigner_inv * envelope
 
@@ -235,7 +205,7 @@ class UMA(RuntimeMixin, paddle.nn.Layer):
                 (self.lmax + 1) ** 2,
                 self.sphere_channels,
             ],
-            dtype=edge_distances.dtype,
+            dtype=edge_vectors.dtype,
         )
         x = paddle.concat(
             [self.atom_embedding(atomic_numbers).unsqueeze(1), x[:, 1:, :]],

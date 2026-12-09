@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import paddle
-from paddle.jit.sot import psdb
 
 
 class EquivariantRMSNorm(paddle.nn.Layer):
@@ -50,10 +49,6 @@ class EquivariantRMSNorm(paddle.nn.Layer):
         self.register_buffer("degree_weight", degree_weight, persistable=False)
 
     def forward(self, features: paddle.Tensor) -> paddle.Tensor:
-        if self.training:
-            # Preserve native reduction/backward ordering near zero gradients.
-            # Message passing and adjacent tensor subgraphs still use CINN.
-            psdb.fallback(recursive=True)
         scalar = features[:, :1, :]
         scalar = scalar - scalar.mean(axis=2, keepdim=True)
         features = paddle.concat([scalar, features[:, 1:, :]], axis=1)
