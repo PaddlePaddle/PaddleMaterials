@@ -40,7 +40,8 @@ A prepared dataset directory contains:
   window with the columns `name`, `temp`, `t_start`, `t_end`, `prior_Li`,
   `prior_frame` and optionally `comp`.
 - `positions_<temp>K.npz` (or one `{name}/{name}.npz` per sample). Each archive
-  stores `name -> float32 [num_frames, num_atoms, 3]` Cartesian positions.
+  stores `name -> [num_frames, num_atoms, 3]` Cartesian positions (`float64`
+  in the released files; trajectories are converted to `float32` in the cache).
 - `element_index.npy`, `atomic_numbers.npy` and `lattice.npy`. The lookup
   tables map a sample name to its atomic numbers and `[3, 3]` cell.
 

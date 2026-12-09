@@ -493,7 +493,7 @@ class NoisedFrameDataset(LiFlowDataset):
         build_trajectory_cfg: Optional[Dict] = None,
         cache_path: Optional[str] = None,
         overwrite: bool = False,
-        cache_graphs: bool = True,
+        cache_graphs: bool = False,
         url: Optional[str] = None,
         md5: Optional[str] = None,
         **kwargs,
