@@ -380,6 +380,20 @@ batch 判定。`--retest-dir` 可选，用于让后续复测结果覆盖固定 b
 `--output-dir` 也会扫描其中的逐案例 `comparison.json`，因此直接指向导出的结果目录
 即可。
 
+### 一键复现脚本
+
+`reproduce_report.sh` 按顺序执行上述准备、固定 batch、整轮训练与报告生成步骤，适合在
+新机器上直接复现完整表格：
+
+```bash
+./benchmark/cinn/reproduce_report.sh --work-dir "$CINN_WORK" --gpus 0
+```
+
+`--models`/`--dataset` 只测选定权重（如只跑单个 MEGNet 冒烟验证），`--skip-epoch` 只跑
+固定 batch，`--resume` 断点续测，`--skip-prepare` 复用已准备好的输入与清单，
+`--setup-venv` 在工作目录创建并安装虚拟环境，`--dry-run` 只打印将要执行的命令。
+注意精度超限时批测入口按设计返回退出码 1，脚本会容忍该退出码并继续生成报告。
+
 ## 输出与本地保存
 
 ```text
