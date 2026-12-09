@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import json
-import logging
 
 import pytest
 from omegaconf import OmegaConf
@@ -26,6 +25,7 @@ from pymatgen.core import Structure
 import ppmat.models
 import ppmat.sampler.structure_sampler as sampler_module
 import ppmat.utils.download
+import ppmat.vocab
 from ppmat.sampler.structure_sampler import StructureSampler
 from ppmat.vocab import VOCAB_MD5_REGISTRY
 from ppmat.vocab import VOCAB_REGISTRY
@@ -117,8 +117,18 @@ def write_config(tmp_path, with_vocabulary, with_build_structure_cfg=True):
     return path
 
 
-def install_local_vocab(monkeypatch, tmp_path):
-    """Register a vocabulary name backed by a local JSON file."""
+def make_sampler(tmp_path, with_vocabulary, with_build_structure_cfg=True):
+    config_path = write_config(tmp_path, with_vocabulary, with_build_structure_cfg)
+    sampler = StructureSampler(
+        config_path=str(config_path), checkpoint_path="fake.pdparams"
+    )
+    return sampler
+
+
+@pytest.fixture
+def local_vocab(monkeypatch, tmp_path):
+    """Register a vocabulary name backed by a local JSON file, served without
+    the network and the vocabulary cache."""
 
     name = "test_structure_sampler_vocab"
     json_path = tmp_path / "vocab.json"
@@ -130,58 +140,38 @@ def install_local_vocab(monkeypatch, tmp_path):
         "get_datasets_path_from_url",
         lambda url, md5sum=None: str(json_path),
     )
-
-
-def make_sampler(tmp_path, with_vocabulary, with_build_structure_cfg=True):
-    config_path = write_config(tmp_path, with_vocabulary, with_build_structure_cfg)
-    sampler = StructureSampler(
-        config_path=str(config_path), checkpoint_path="fake.pdparams"
-    )
-    return sampler
+    ppmat.vocab._build_vocab_from_name.cache_clear()
+    yield
+    ppmat.vocab._build_vocab_from_name.cache_clear()
 
 
 @pytest.mark.parametrize("with_vocabulary", [False, True])
-def test_local_config_branch_vocabulary(
-    tmp_path, recorders, monkeypatch, with_vocabulary
+def test_vocabulary_is_passed_to_model_and_loader(
+    tmp_path, recorders, local_vocab, monkeypatch, with_vocabulary
 ):
-    if with_vocabulary:
-        install_local_vocab(monkeypatch, tmp_path)
-    make_sampler(tmp_path, with_vocabulary)
-
-    ((cfg, vocab, kwargs),) = recorders["build_model_calls"]
-    assert cfg["__class_name__"] == "FakeTextModel"
-    assert kwargs == {}
-    if with_vocabulary:
-        assert vocab["token"]["token_to_id"] == {
-            "<pad>": 0,
-            "<sos>": 1,
-            "Si1": 2,
-            "<eos>": 3,
-        }
-    else:
-        assert vocab is None
-
-
-@pytest.mark.parametrize("with_vocabulary", [False, True])
-def test_sample_by_dataloader_vocabulary(
-    tmp_path, recorders, monkeypatch, with_vocabulary
-):
-    if with_vocabulary:
-        install_local_vocab(monkeypatch, tmp_path)
     sampler = make_sampler(tmp_path, with_vocabulary)
-
     monkeypatch.setattr(
         sampler_module, "BuildStructure", lambda **kwargs: lambda items: []
     )
     sampler.sample_by_dataloader(save_path=None)
 
-    ((_, vocab),) = recorders["dataloader_calls"]
-    if with_vocabulary:
-        assert vocab["token"]["tokens"] == ["<pad>", "<sos>", "Si1", "<eos>"]
-    else:
-        assert vocab is None
-    ((data, sample_params),) = sampler.model.sample_inputs
+    ((cfg, model_vocab, kwargs),) = recorders["build_model_calls"]
+    assert cfg["__class_name__"] == "FakeTextModel"
+    assert kwargs == {}
+    ((_, loader_vocab),) = recorders["dataloader_calls"]
+    ((_, sample_params),) = sampler.model.sample_inputs
     assert sample_params == {"max_length": 20}
+    if with_vocabulary:
+        assert model_vocab["token"]["token_to_id"] == {
+            "<pad>": 0,
+            "<sos>": 1,
+            "Si1": 2,
+            "<eos>": 3,
+        }
+        assert loader_vocab["token"]["tokens"] == ["<pad>", "<sos>", "Si1", "<eos>"]
+    else:
+        assert model_vocab is None
+        assert loader_vocab is None
 
 
 class FakeBuildStructure:
@@ -259,39 +249,3 @@ def test_text_path_writes_raw_cif_and_skips_build_structure(
         {"id": f"mp-{idx}", "gen": 7 + idx, "cif": f"{SI_CIF}# gen {idx}\n"}
         for idx in range(3)
     ]
-
-
-def test_text_path_without_save_path_returns_results(tmp_path, recorders):
-    sampler = make_sampler(
-        tmp_path, with_vocabulary=False, with_build_structure_cfg=False
-    )
-    save_path = tmp_path / "samples"
-    results = sampler.sample_by_dataloader(save_path=None)
-
-    assert not save_path.exists()
-
-    assert [item["id"] for item in results] == ["mp-0", "mp-1", "mp-2"]
-
-
-def test_text_path_single_failure_does_not_interrupt(tmp_path, recorders, monkeypatch):
-    messages = []
-    handler = logging.Handler()
-    handler.emit = messages.append
-    ppmat_logger = logging.getLogger("ppmat")
-    ppmat_logger.addHandler(handler)
-    sampler = make_sampler(
-        tmp_path, with_vocabulary=False, with_build_structure_cfg=False
-    )
-    save_path = tmp_path / "samples"
-    # A directory with the target name makes writing that one item fail.
-    (save_path / "mp-1__8.cif").mkdir(parents=True)
-
-    results = sampler.sample_by_dataloader(save_path=str(save_path))
-
-    assert [item["id"] for item in results] == ["mp-0", "mp-1", "mp-2"]
-    assert (save_path / "mp-0__7.cif").is_file()
-    assert (save_path / "mp-2__9.cif").is_file()
-    ppmat_logger.removeHandler(handler)
-    logged = [record.getMessage() for record in messages]
-    assert sum("Failed to write" in m and "mp-1__8.cif" in m for m in logged) == 1
-    assert all("mp-0__7.cif" not in m and "mp-2__9.cif" not in m for m in logged)

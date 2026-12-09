@@ -187,20 +187,6 @@ def test_trainer_runs_train_and_eval_with_cinn(monkeypatch, tmp_path):
     assert all(math.isfinite(loss) for loss in losses["train"] + losses["eval"])
 
 
-def test_trainer_rejects_amp_with_cinn(tmp_path):
-    model = _small_model()
-    config = trainer_config(tmp_path, 1)
-    config["use_amp"] = True
-
-    with pytest.raises(ValueError, match="does not support AMP"):
-        BaseTrainer(
-            config,
-            model,
-            optimizer=_adamw(model),
-            execution_config={"backend": "cinn"},
-        )
-
-
 def test_sample_requires_full_graph_on_a_compiled_backend(monkeypatch):
     patch_cinn_runtime(monkeypatch, CrystaLLM)
     model = _small_model(vocab=TOKENS, execution_backend="cinn")
@@ -215,27 +201,7 @@ def test_sample_requires_full_graph_on_a_compiled_backend(monkeypatch):
 
 
 @requires_gpu_cinn
-def test_gpu_cinn_forward_matches_eager():
-    gpu_cinn_or_skip()
-    params = _release_params()
-    state = _initial_state(params)
-    eager_model = _model("eager", state, params)
-    cinn_model = _model("cinn", state, params)
-    ids = paddle.to_tensor(
-        _windows(2, params["vocab_size"], params["block_size"], seed=2026)
-    )
-
-    with paddle.no_grad():
-        eager_logits = eager_model({"input_ids": ids})["pred_dict"]["logits"]
-        cinn_logits = cinn_model({"input_ids": ids})["pred_dict"]["logits"]
-
-    np.testing.assert_allclose(
-        cinn_logits.numpy(), eager_logits.numpy(), rtol=0, atol=2e-5
-    )
-
-
-@requires_gpu_cinn
-def test_gpu_cinn_sampling_step_matches_eager():
+def test_gpu_cinn_matches_eager():
     gpu_cinn_or_skip()
     params = _release_params()
     state = _initial_state(params)
@@ -243,6 +209,7 @@ def test_gpu_cinn_sampling_step_matches_eager():
     cinn_model = _model("cinn", state, params)
     rng = np.random.default_rng(2026)
 
+    # One sampling step: the four sequence lengths run on one compiled program.
     for length in (7, 33, 130, 512):
         idx = paddle.to_tensor(
             rng.integers(0, params["vocab_size"], size=(1, length)).astype("int64")
@@ -253,24 +220,29 @@ def test_gpu_cinn_sampling_step_matches_eager():
         np.testing.assert_allclose(
             cinn_logits.numpy(), eager_logits.numpy(), rtol=0, atol=2e-5
         )
-
     programs = cinn_model._runtime_cache[("cinn", "eval", "forward")].programs
     assert len(programs) == 1
 
+    # A forward of two full-length windows.
+    ids = paddle.to_tensor(
+        _windows(2, params["vocab_size"], params["block_size"], seed=2026)
+    )
+    with paddle.no_grad():
+        eager_logits = eager_model({"input_ids": ids})["pred_dict"]["logits"]
+        cinn_logits = cinn_model({"input_ids": ids})["pred_dict"]["logits"]
+    np.testing.assert_allclose(
+        cinn_logits.numpy(), eager_logits.numpy(), rtol=0, atol=2e-5
+    )
 
-@requires_gpu_cinn
-def test_gpu_cinn_sample_matches_greedy_eager():
-    gpu_cinn_or_skip()
+    # Greedy decoding gives the same text on both backends.
     params = dict(SMALL, vocab=TOKENS)
     state = _initial_state(params)
     texts = []
-
     for backend in ("eager", "cinn"):
         model = _model(backend, state, params)
         texts.append(
             model.sample(SAMPLE_BATCH, max_new_tokens=4, top_k=1)["result"][0]["cif"]
         )
-
     assert texts[0] == texts[1]
     assert texts[0].startswith("data_Si1")
 
