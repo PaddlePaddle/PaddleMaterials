@@ -44,7 +44,7 @@ DEFAULT_PROPAGATOR_PRIOR = [[1.0, 10.0], [0.316, 3.16]]
 DEFAULT_CORRECTOR_PRIOR_SCALE = 0.1
 
 
-def _load_element_index(element_index) -> np.ndarray | None:
+def load_element_index(element_index) -> np.ndarray | None:
     """Normalise ``element_index`` into a ``(max(Z) + 1,)`` lookup table.
 
     Accepts an array, a path to ``.npy``, or a path to ``.npz`` containing the
@@ -182,7 +182,7 @@ class IntegratorSampler(BasePredictor):
         self.periodic = bool(
             periodic if periodic is not None else predict_cfg.get("periodic", True)
         )
-        self.element_index = _load_element_index(element_index)
+        self.element_index = load_element_index(element_index)
         self.propagator_prior = propagator_prior or AdaptiveMaxwellBoltzmannPrior(
             scale=DEFAULT_PROPAGATOR_PRIOR
         )
@@ -225,8 +225,9 @@ class IntegratorSampler(BasePredictor):
         atom_vocab = vocab.get("atom") or {}
         atomic_number_to_id = atom_vocab.get("atomic_number_to_id")
         if atomic_number_to_id:
+            atomic_numbers_in_vocab = [int(key) for key in atomic_number_to_id]
             lookup = np.full(
-                max(atomic_number_to_id) + 1, -1, dtype=np.int64
+                max(atomic_numbers_in_vocab) + 1, -1, dtype=np.int64
             )
             for atomic_number, index in atomic_number_to_id.items():
                 lookup[int(atomic_number)] = int(index)
@@ -311,12 +312,22 @@ class IntegratorSampler(BasePredictor):
         )["positions"].numpy()
 
         if use_corrector:
+            prior = sample_prior(
+                self.corrector_prior,
+                atomic_numbers=atomic_numbers,
+                masses=masses,
+                shape=new_positions.shape,
+                temperature=temperature,
+                rng=rng,
+                scale_Li_index=self.scale_Li_index,
+                scale_frame_index=self.scale_frame_index,
+            ).astype(np.float32)
             batch = self._build_batch(
                 new_positions,
                 elements,
                 lattice,
                 temperature,
-                new_positions,
+                new_positions + prior,
             )
             new_positions = self.corrector.sample(
                 batch, flow_steps=flow_steps, solver=solver

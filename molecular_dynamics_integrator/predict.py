@@ -20,15 +20,11 @@ from datetime import datetime
 import numpy as np
 
 from ppmat.predictor import IntegratorSampler
-from ppmat.predictor.integrator_predictor import _load_element_index
+from ppmat.predictor.integrator_predictor import load_element_index
 from ppmat.utils.io import write_json
 from ppmat.utils.io import write_xyz
 
-DEFAULT_TEMPERATURE = 800.0
-DEFAULT_STEPS = 25
-DEFAULT_FLOW_STEPS = 10
-DEFAULT_SOLVER = "euler"
-DEFAULT_SEED = 42
+__all__ = ["build_parser", "main"]
 
 
 def build_parser():
@@ -115,27 +111,27 @@ def main():
     temperature = (
         args.temperature
         if args.temperature is not None
-        else float(predict_cfg.get("temperature", DEFAULT_TEMPERATURE))
+        else float(predict_cfg.get("temperature", 800.0))
     )
     steps = (
         args.steps
         if args.steps is not None
-        else int(predict_cfg.get("steps", DEFAULT_STEPS))
+        else int(predict_cfg.get("steps", 25))
     )
     flow_steps = (
         args.flow_steps
         if args.flow_steps is not None
-        else int(predict_cfg.get("flow_steps", DEFAULT_FLOW_STEPS))
+        else int(predict_cfg.get("flow_steps", 10))
     )
     solver = (
         args.solver
         if args.solver is not None
-        else predict_cfg.get("solver", DEFAULT_SOLVER)
+        else predict_cfg.get("solver", "euler")
     )
     seed = (
         args.seed
         if args.seed is not None
-        else int(predict_cfg.get("seed", DEFAULT_SEED))
+        else int(predict_cfg.get("seed", 42))
     )
 
     with np.load(args.input_path) as data:
@@ -157,7 +153,7 @@ def main():
         else int(predict_cfg.get("prior_frame", sampler.scale_frame_index))
     )
     if sampler.element_index is None:
-        sampler.element_index = _load_element_index(element_index)
+        sampler.element_index = load_element_index(element_index)
     if sampler.element_index is None:
         raise ValueError(
             "An `element_index` array or an atom vocabulary is required to map "

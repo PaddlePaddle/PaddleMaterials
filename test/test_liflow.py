@@ -43,6 +43,7 @@ from ppmat.models import build_model
 from ppmat.models import build_model_from_name
 from ppmat.models.common.graph_converter import build_liflow_graph
 from ppmat.models.liflow.liflow import LiFlow
+from ppmat.models.liflow.prior import NormalPrior
 from ppmat.predictor import IntegratorSampler
 from ppmat.utils import download as download_mod
 
@@ -159,6 +160,50 @@ def test_corrector_uses_clean_frame_and_noise(mini_dataset_path):
         -(noise + node_feat["prior"]),
         atol=1e-5,
     )
+
+
+def test_noised_dataset_builds_graph_from_noisy_frame(monkeypatch, mini_dataset_path):
+    import ppmat.datasets.liflow_dataset as liflow_dataset_module
+
+    captured = {}
+    real_get_neighbor_list_batch = liflow_dataset_module.get_neighbor_list_batch
+
+    def capture(positions_batch, *args, **kwargs):
+        captured["positions"] = np.asarray(positions_batch[0], dtype=np.float32)
+        return real_get_neighbor_list_batch(positions_batch, *args, **kwargs)
+
+    monkeypatch.setattr(
+        liflow_dataset_module, "get_neighbor_list_batch", capture
+    )
+    dataset = NoisedFrameDataset(
+        path=mini_dataset_path, split="train", seed=3, time_delay_steps=100
+    )
+    sample = dataset[0]
+    np.testing.assert_allclose(
+        captured["positions"], _node_feat(sample)["start_positions"], atol=1e-6
+    )
+
+
+def test_dataset_cache_is_reused(tmp_path, mini_dataset_path):
+    cache_path = tmp_path / "cache"
+    kwargs = {
+        "path": mini_dataset_path,
+        "split": "train",
+        "cache_path": str(cache_path),
+        "cache_graphs": False,
+    }
+    first = LiFlowDataset(**kwargs)
+    trajectory_files = sorted((cache_path / "trajectories").glob("*.pkl"))
+    assert trajectory_files
+    mtimes = {path.name: path.stat().st_mtime_ns for path in trajectory_files}
+
+    second = LiFlowDataset(**kwargs)
+    assert second.cache_exists
+    assert {
+        path.name: path.stat().st_mtime_ns
+        for path in sorted((cache_path / "trajectories").glob("*.pkl"))
+    } == mtimes
+    assert first[0]["graph"].num_nodes == second[0]["graph"].num_nodes
 
 
 def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
@@ -351,7 +396,7 @@ def _make_inference_batch():
         .uniform(2.0, 5.0, size=(N_ATOMS, 3))
         .astype("float32"),
         "elements": np.array([3, 8, 1, 6], dtype=np.int64),
-        "node_time": np.full([N_ATOMS], 0.2, dtype=np.float32),
+        "flow_time": np.full([N_ATOMS], 0.2, dtype=np.float32),
         "temperature": np.full([N_ATOMS], 800.0, dtype=np.float32),
     }
     edge_index = np.array([[0, 1, 2, 3], [1, 2, 3, 0]], dtype=np.int64)
@@ -419,6 +464,20 @@ class _ZeroVelocityModel(paddle.nn.Layer):
         return {"positions": graph.node_feat["flow_positions"]}
 
 
+class _RecordingModel(paddle.nn.Layer):
+    def __init__(self):
+        super().__init__()
+        self.condition = None
+        self.flow = None
+
+    @paddle.no_grad()
+    def sample(self, batch_data, flow_steps=10, solver="euler"):
+        graph = batch_data["graph"].tensor()
+        self.condition = graph.node_feat["condition_positions"].numpy().copy()
+        self.flow = graph.node_feat["flow_positions"].numpy().copy()
+        return {"positions": graph.node_feat["flow_positions"]}
+
+
 def make_predictor() -> IntegratorSampler:
     element_index = np.zeros(100, dtype=np.int64)
     element_index[[1, 3, 6, 8]] = [0, 1, 2, 3]
@@ -454,6 +513,38 @@ def test_predictor_runs_and_validates_solver(initial_sample):
     with pytest.raises(ValueError, match="solver"):
         predictor.run(**initial_sample, steps=1, flow_steps=2, solver="midpoint")
     assert "end_positions" not in inspect.signature(IntegratorSampler.run).parameters
+
+
+def test_corrector_flow_starts_from_prior(initial_sample):
+    corrector = _RecordingModel()
+    element_index = np.zeros(100, dtype=np.int64)
+    element_index[[1, 3, 6, 8]] = [0, 1, 2, 3]
+    predictor = IntegratorSampler(
+        model=_ZeroVelocityModel(),
+        corrector=corrector,
+        corrector_prior=NormalPrior(scale=1.0),
+        cutoff=5.0,
+        periodic=True,
+        element_index=element_index,
+    )
+    predictor.run(
+        **initial_sample,
+        steps=1,
+        flow_steps=1,
+        corrector_every=1,
+        fix_com=False,
+        seed=0,
+    )
+    assert corrector.flow is not None
+    assert np.abs(corrector.flow - corrector.condition).max() > 0
+
+
+def test_elements_uses_vocab_with_string_keys():
+    predictor = object.__new__(IntegratorSampler)
+    predictor.element_index = None
+    predictor.vocab = {"atom": {"atomic_number_to_id": {"3": 0, "8": 1}}}
+    elements = predictor._elements(np.array([3, 8, 3], dtype=np.int64))
+    np.testing.assert_array_equal(elements, [0, 1, 0])
 
 
 def test_metrics_are_consistent():

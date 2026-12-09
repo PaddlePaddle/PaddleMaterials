@@ -396,7 +396,7 @@ class LiFlow(RuntimeMixin, DualPaiNN):
         elements = node_feat["elements"].astype("int64")
         shifts = graph.edge_feat["shifts"]
         num_nodes = int(condition_positions.shape[0])
-        node_time = node_feat["node_time"].reshape([num_nodes])
+        node_time = node_feat["flow_time"].reshape([num_nodes])
         node_temperature = node_feat["temperature"].reshape([num_nodes])
 
         prediction = self._runtime_forward(

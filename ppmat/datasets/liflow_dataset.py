@@ -317,11 +317,18 @@ class LiFlowDataset(Dataset):
             return pickle.load(handle)
 
     def _load_connectivity(
-        self, index: int, frames, positions: np.ndarray, lattice: np.ndarray
+        self,
+        index: int,
+        frames,
+        positions: np.ndarray,
+        lattice: np.ndarray,
+        neighbor_positions=None,
     ) -> tuple[np.ndarray, np.ndarray]:
         if not self.cache_graphs:
+            if neighbor_positions is None:
+                neighbor_positions = [positions[frame] for frame in frames]
             return get_neighbor_list_batch(
-                [positions[frame] for frame in frames],
+                neighbor_positions,
                 lattice,
                 cutoff=self.cutoff,
                 periodic=self.periodic,
@@ -381,7 +388,11 @@ class LiFlowDataset(Dataset):
         end_positions = pair["end_positions"]
         prior = pair["prior"]
         edge_index, shifts = self._load_connectivity(
-            row_idx, pair["graph_frames"], trajectory_positions, lattice
+            row_idx,
+            pair["graph_frames"],
+            trajectory_positions,
+            lattice,
+            neighbor_positions=pair.get("neighbor_positions"),
         )
         velocity = (end_positions - (start_positions + prior)).astype(np.float32)
         num_nodes = int(elements.shape[0])
@@ -488,6 +499,12 @@ class NoisedFrameDataset(LiFlowDataset):
         **kwargs,
     ):
         self.noise = noise if noise is not None else UniformScaleNormalPrior(scale=0.25)
+        if cache_graphs:
+            logger.warning(
+                "NoisedFrameDataset builds connectivity from the noised frame; "
+                "disabling the clean-frame graph cache."
+            )
+            cache_graphs = False
         super().__init__(
             path=path,
             split=split,
@@ -537,4 +554,5 @@ class NoisedFrameDataset(LiFlowDataset):
             "end_positions": clean_positions,
             "prior": np.asarray(prior, dtype=np.float32),
             "graph_frames": [time],
+            "neighbor_positions": [start_positions],
         }
