@@ -399,13 +399,16 @@ def radius_graph_pbc_wrapper(
 
 
 def frac_to_cart_coords(
-    frac_coords, num_atoms, lengths=None, angles=None, lattices=None
+    frac_coords, num_atoms, lengths=None, angles=None, lattices=None, sot_training=False
 ):
     assert (lengths is not None and angles is not None) or lattices is not None
     if lattices is None:
         lattices = lattice_params_to_matrix_paddle(lengths, angles)
     lattice_nodes = paddle.repeat_interleave(x=lattices, repeats=num_atoms, axis=0)
-    pos = paddle.bmm(frac_coords.unsqueeze(1), lattice_nodes).squeeze(1)
+    if sot_training:
+        pos = (frac_coords.unsqueeze(-1) * lattice_nodes).sum(axis=-2)
+    else:
+        pos = paddle.bmm(frac_coords.unsqueeze(1), lattice_nodes).squeeze(1)
     return pos
 
 

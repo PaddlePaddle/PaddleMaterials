@@ -30,6 +30,7 @@ from ppmat.models.common.runtime import register_runtime_backend
 from ppmat.models.common.runtime import runtime_boundary
 from ppmat.predictor import BasePredictor
 from ppmat.trainer.base_trainer import BaseTrainer
+from ppmat.trainer.trainer_state import TrainerState
 from ppmat.utils.execution import configure_execution_backend
 
 RUNTIME_BOUNDARY_NAMES = {
@@ -188,6 +189,91 @@ def test_split_runtime_boundaries_use_standard_private_names(model_name, method_
     # functools.wraps on @runtime_boundary exposes the eager implementation.
     assert callable(method)
     assert hasattr(method, "__wrapped__")
+
+
+def test_complete_training_epoch_streams_the_tail_and_verifies_indices(
+    tmp_path, monkeypatch
+):
+    scripts = Path(__file__).resolve().parents[1] / "benchmark" / "cinn"
+    monkeypatch.syspath_prepend(str(scripts))
+    from benchmark_config import train_full_epoch
+
+    samples = [
+        {"x": paddle.to_tensor([i / 10]), "y": paddle.to_tensor([i / 5])}
+        for i in range(7)
+    ]
+    loader = paddle.io.DataLoader(samples, batch_size=3, shuffle=False)
+    sampler = loader.batch_sampler
+    model = _HookedModel()
+    config = dict(_trainer_config(tmp_path), gradient_accumulation_steps=2)
+    trainer = BaseTrainer(
+        config,
+        model,
+        train_dataloader=loader,
+        optimizer=paddle.optimizer.Adam(parameters=model.parameters()),
+    )
+    trainer.state = TrainerState(epoch=1)
+    result = train_full_epoch(trainer, loader, 7, lambda: None, {})
+    assert (result["samples_seen"], result["steps"], result["optimizer_steps"]) == (
+        7,
+        3,
+        2,
+    )
+    assert len(result["batch_loss"]["loss"]) == 3
+    assert loader.batch_sampler is sampler
+    with pytest.raises(ValueError, match="Expected 8 train samples"):
+        train_full_epoch(trainer, loader, 8, lambda: None, {})
+
+
+def test_full_epoch_accepts_only_verified_unlabelled_mlip_losses(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[1] / "benchmark" / "cinn")
+    )
+    from benchmark_config import train_full_epoch
+
+    class MaskedModel(_HookedModel):
+        def forward(self, batch):
+            result = super().forward(batch)
+            if not self.omit_labelled and not bool(batch["magmom"].isnan().all()):
+                result["loss_dict"]["magmom"] = result["loss_dict"]["loss"]
+            return result
+
+    labels = [float("nan"), 0.25, float("nan")]
+    dataset = [
+        {
+            "x": paddle.to_tensor([1.0]),
+            "y": paddle.to_tensor([2.0]),
+            "magmom": paddle.to_tensor([label]),
+        }
+        for label in labels
+    ]
+    loader = paddle.io.DataLoader(dataset, batch_size=1, shuffle=False)
+    model = MaskedModel()
+    trainer = BaseTrainer(
+        _trainer_config(tmp_path),
+        model,
+        train_dataloader=loader,
+        optimizer=paddle.optimizer.Adam(parameters=model.parameters()),
+    )
+    config = {
+        "__class_name__": "CHGNet",
+        "__init_params__": {"property_names": ["magmom"]},
+    }
+    trainer.state = TrainerState(epoch=1)
+    model.omit_labelled = False
+    result = train_full_epoch(trainer, loader, 3, lambda: None, {}, config)
+    history = result["batch_loss"]["magmom"]
+    assert (
+        history[0] is None
+        and history[1] == result["loss"]["magmom"][0]
+        and history[2] is None
+    )
+    trainer.state = TrainerState(epoch=1)
+    model.omit_labelled = True
+    with pytest.raises(
+        ValueError, match="Missing magmom loss for labelled training batch 2"
+    ):
+        train_full_epoch(trainer, loader, 3, lambda: None, {}, config)
 
 
 def test_execution_backend_protocol_is_generic_for_trainer_and_predictor(tmp_path):

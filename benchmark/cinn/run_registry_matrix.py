@@ -27,23 +27,18 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import as_completed
 from pathlib import Path
 
-from ppmat.models import MODEL_REGISTRY
+try:
+    import common as cinn_common
+except ModuleNotFoundError as error:
+    if error.name != "common":
+        raise
+    from benchmark.cinn import common as cinn_common
 
 ROOT = Path(__file__).resolve().parents[2]
+MODEL_REGISTRY = cinn_common.load_model_registry(ROOT)
 BENCHMARK_ONE = Path(__file__).with_name("benchmark_registered.py")
 COMPARE_BACKENDS = Path(__file__).with_name("compare_backends.py")
-CINN_SUPPORTED_PREFIXES = (
-    "chgnet_",
-    "comformer_",
-    "diffcsp_",
-    "diffnmr_",
-    "dimenetpp_",
-    "mattergen_",
-    "mattersim_",
-    "megnet_",
-    "sfin_",
-    "spherenet_",
-)
+CINN_SUPPORTED_PREFIXES = cinn_common.CINN_SUPPORTED_PREFIXES
 
 
 def model_timeout(model_name: str) -> int:
@@ -57,11 +52,7 @@ def model_timeout(model_name: str) -> int:
 def supported_models() -> list[str]:
     """Return registered weights with a qualified CINN workflow."""
 
-    return sorted(
-        model_name
-        for model_name in MODEL_REGISTRY
-        if model_name.startswith(CINN_SUPPORTED_PREFIXES)
-    )
+    return cinn_common.supported_models(MODEL_REGISTRY)
 
 
 def valid_result(path: Path, model_name: str, backend: str) -> bool:
@@ -85,6 +76,8 @@ def run_one(
     gpu_queue: queue.Queue,
     repeats: int,
     resume: bool = False,
+    cache_root: str | None = None,
+    diffnmr_train_csv: Path | None = None,
 ) -> dict:
     """Run one registered weight and return its launcher result."""
 
@@ -123,6 +116,10 @@ def run_one(
         "--output",
         str(result_path),
     ]
+    if cache_root is not None:
+        command.extend(["--cache-root", cache_root])
+    if model_name == "diffnmr_msdnmr_nless15" and diffnmr_train_csv is not None:
+        command.extend(["--diffnmr-train-csv", str(diffnmr_train_csv)])
     timeout = model_timeout(model_name)
 
     env = os.environ.copy()
@@ -175,6 +172,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--gpus", default="0")
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument(
+        "--diffnmr-train-csv",
+        type=Path,
+        help="Full MSD-NMR training split for sampler statistics",
+    )
+    parser.add_argument("--cache-root", help="Private per-case package extraction root")
+    parser.add_argument(
         "--models",
         nargs="+",
         help="Optional registered-weight names; the default is all supported weights.",
@@ -207,6 +210,8 @@ def run_backend(
     gpus: list[str],
     repeats: int,
     resume: bool,
+    cache_root: str | None = None,
+    diffnmr_train_csv: Path | None = None,
 ) -> dict:
     """Run one backend over *models* and write its launcher summary."""
 
@@ -225,6 +230,8 @@ def run_backend(
                 gpu_queue,
                 repeats,
                 resume,
+                cache_root,
+                diffnmr_train_csv,
             ): model
             for model in models
         }
@@ -290,6 +297,10 @@ def main() -> None:
             gpus,
             args.repeats,
             args.resume,
+            args.cache_root,
+            args.diffnmr_train_csv.resolve(strict=True)
+            if args.diffnmr_train_csv
+            else None,
         )
         for backend in backends
     ]
