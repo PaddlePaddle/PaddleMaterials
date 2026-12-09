@@ -30,30 +30,11 @@ from paddle.io import Dataset
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.datasets.geometric_data_type.data import Data
 from ppmat.models import build_graph_converter
-from ppmat.models.deeph.lcmp import build_lcmp_subgraph
 from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils.io import open_text
 from ppmat.utils.io import read_json
 from ppmat.utils.misc import is_equal
-
-
-class DeepHData(Data):
-    """Graph sample with DeepH-specific batching increments."""
-
-    def __cat_dim__(self, key, value):
-        if key in {"sub_atom_idx", "sub_edge_idx", "sub_edge_ang", "sub_index"}:
-            return 0
-        return super().__cat_dim__(key, value)
-
-    def __inc__(self, key, value):
-        if key == "sub_atom_idx":
-            return self.num_nodes
-        if key == "sub_edge_idx":
-            return self.num_edges
-        if key == "sub_index":
-            return self.num_edges * 2
-        return super().__inc__(key, value)
 
 
 class HamiltonianDataset(Dataset):
@@ -66,9 +47,8 @@ class HamiltonianDataset(Dataset):
     Args:
         path: Directory containing sample folders with geometry and rc.npz.
         build_graph_cfg: Common graph-converter factory configuration.
-        species: Atomic numbers in checkpoint embedding order.
-        num_l: Number of spherical-harmonic degrees for LCMP features.
-        orbital: Species-pair orbital entries to predict.
+        hamiltonian_cfg: Hamiltonian target selection. ``orbital`` selects output
+            channels; omit it for all blocks defined by orbital_types.dat.
         build_structure_cfg: BuildStructure configuration; preserve coordinates.
         nums: Optional maximum number of structures.
         cache_path: Directory for per-sample graph caches.
@@ -90,9 +70,7 @@ class HamiltonianDataset(Dataset):
         self,
         path: str,
         build_graph_cfg: Dict,
-        species,
-        num_l: int,
-        orbital=None,
+        hamiltonian_cfg: Dict | None = None,
         build_structure_cfg: Dict | None = None,
         nums: int | None = None,
         cache_path: str | None = None,
@@ -102,6 +80,7 @@ class HamiltonianDataset(Dataset):
         split: str | None = None,
         split_file: str | None = None,
         include_hamiltonian: bool = True,
+        transforms=None,
     ):
         super().__init__()
         if not osp.exists(path):
@@ -110,12 +89,10 @@ class HamiltonianDataset(Dataset):
             )
             path = osp.join(root_path, "processed")
         self.path = path
-        self.species = list(species)
-        self.num_l = num_l
-        self.orbital = orbital
+        self.hamiltonian_cfg = dict(hamiltonian_cfg or {})
+        self.orbital = self.hamiltonian_cfg.get("orbital")
+        self.transforms = transforms
         self.include_hamiltonian = include_hamiltonian
-        if include_hamiltonian and not orbital:
-            raise ValueError("Configure orbital entries for Hamiltonian labels.")
         self.build_structure_cfg = build_structure_cfg or {
             "format": "ase_atoms",
             "primitive": False,
@@ -151,6 +128,11 @@ class HamiltonianDataset(Dataset):
             raise ValueError(
                 f"No Hamiltonian samples containing rc.npz found in {path}."
             )
+        # Match the suite's read/build/cache flow; raw geometry never includes labels.
+        self.raw_data = [self.read_data(folder) for folder in self.folder_list]
+        if self.orbital is None:
+            self.orbital = self.build_orbital_mapping(self.raw_data)
+        self.hamiltonian_cfg["orbital"] = self.orbital
         self.sample_ids = list(range(self.num_samples))
         if split is not None:
             if split not in {"train", "val", "test"}:
@@ -181,53 +163,122 @@ class HamiltonianDataset(Dataset):
                 raise ValueError("The split manifest must cover all dataset samples.")
             self.sample_ids = [folder_ids[str(entry)] for entry in split_data[split]]
         self.cache_path = cache_path or path.rstrip(os.sep) + "_cache"
+        self.structures = [
+            osp.join(self.cache_path, "structures", f"{index:010d}.pkl")
+            for index in range(self.num_samples)
+        ]
         self.graphs = [
             osp.join(self.cache_path, "graphs", f"{index:010d}.pkl")
             for index in range(self.num_samples)
         ]
-        cfg_cache_path = osp.join(self.cache_path, "dataset_cfg.pkl")
-        cache_cfg = {
-            "cache_version": 6,
+        self.properties = [
+            osp.join(self.cache_path, "properties", f"{index:010d}.pkl")
+            for index in range(self.num_samples)
+        ]
+        structure_cfg = {
+            "version": 1,
             "folders": self.folder_list,
             "build_structure_cfg": self.build_structure_cfg,
-            "build_graph_cfg": self.build_graph_cfg,
-            "species": self.species,
-            "num_l": num_l,
-            "orbital": orbital,
-            "include_hamiltonian": include_hamiltonian,
         }
-        if all(osp.isfile(path) for path in self.graphs) and not overwrite:
+        graph_cfg = {"version": 1, "build_graph_cfg": self.build_graph_cfg}
+        rebuild_structure = overwrite or not all(
+            osp.isfile(item) for item in self.structures
+        )
+        rebuild_graph = overwrite or not all(osp.isfile(item) for item in self.graphs)
+        for filename, expected, kind in (
+            ("build_structure_cfg.pkl", structure_cfg, "structure"),
+            ("build_graph_cfg.pkl", graph_cfg, "graph"),
+        ):
             try:
-                overwrite = not is_equal(
-                    self.load_from_cache(cfg_cache_path), cache_cfg
+                different = not is_equal(
+                    self.load_from_cache(osp.join(self.cache_path, filename)), expected
                 )
             except (OSError, EOFError, pickle.UnpicklingError):
-                overwrite = True
-        else:
-            overwrite = True
-        if overwrite and dist.get_rank() == 0:
-            structure_builder = BuildStructure(**self.build_structure_cfg)
-            converter = build_graph_converter(build_graph_cfg)
-            for index, folder in enumerate(self.folder_list):
-                raw = self.read_data(folder)
-                structure = structure_builder(raw["structure"])
-                graph = converter(structure, raw["local_rotations"])
-                sample = self.assemble_input(
-                    graph, structure, folder, raw["orbital_counts"]
+                different = True
+            if kind == "structure":
+                rebuild_structure = rebuild_structure or different
+            else:
+                rebuild_graph = rebuild_graph or different
+        rebuild_graph = rebuild_graph or rebuild_structure
+        property_cfg = {
+            "version": 1,
+            "structure": structure_cfg,
+            "graph": graph_cfg,
+            "hamiltonian_cfg": self.hamiltonian_cfg,
+        }
+        rebuild_property = rebuild_graph or not all(
+            osp.isfile(item) for item in self.properties
+        )
+        if include_hamiltonian and not rebuild_property:
+            try:
+                rebuild_property = not is_equal(
+                    self.load_from_cache(
+                        osp.join(self.cache_path, "hamiltonian_cfg.pkl")
+                    ),
+                    property_cfg,
                 )
-                if include_hamiltonian:
-                    for key, value in self.read_property_data(
-                        folder, graph, structure
-                    ).items():
-                        sample[key] = value
-                self.save_to_cache(self.graphs[index], sample)
-                if (index + 1) % 25 == 0 or index + 1 == self.num_samples:
-                    logger.info(
-                        f"Cached {index + 1}/{self.num_samples} Hamiltonian graphs"
+            except (OSError, EOFError, pickle.UnpicklingError):
+                rebuild_property = True
+        if dist.get_rank() == 0:
+            if rebuild_structure:
+                builder = BuildStructure(**self.build_structure_cfg)
+                structures = builder([raw["structure"] for raw in self.raw_data])
+                for filename, structure in zip(self.structures, structures):
+                    self.save_to_cache(filename, structure)
+                self.save_to_cache(
+                    osp.join(self.cache_path, "build_structure_cfg.pkl"), structure_cfg
+                )
+            if rebuild_graph:
+                converter = build_graph_converter(build_graph_cfg)
+                for index, raw in enumerate(self.raw_data):
+                    structure = self.load_from_cache(self.structures[index])
+                    graph = converter(structure, raw["local_rotations"])
+                    self.save_to_cache(self.graphs[index], graph)
+                self.save_to_cache(
+                    osp.join(self.cache_path, "build_graph_cfg.pkl"), graph_cfg
+                )
+                logger.info(
+                    f"Cached {self.num_samples} Hamiltonian graphs and LCMP features"
+                )
+            if include_hamiltonian and rebuild_property:
+                for index, folder in enumerate(self.folder_list):
+                    labels = self.read_property_data(
+                        folder,
+                        self.load_from_cache(self.graphs[index]),
+                        self.load_from_cache(self.structures[index]),
                     )
-            self.save_to_cache(cfg_cache_path, cache_cfg)
+                    self.save_to_cache(self.properties[index], labels)
+                self.save_to_cache(
+                    osp.join(self.cache_path, "hamiltonian_cfg.pkl"), property_cfg
+                )
         if dist.is_initialized():
             dist.barrier()
+
+    @staticmethod
+    def build_orbital_mapping(raw_data):
+        """Use per-atom basis metadata as the source of full-block dimensions."""
+        counts_by_species = {}
+        for raw in raw_data:
+            for number, count in zip(raw["structure"].numbers, raw["orbital_counts"]):
+                number, count = int(number), int(count)
+                if number in counts_by_species and counts_by_species[number] != count:
+                    raise ValueError(
+                        "Different basis sizes for one species; "
+                        "configure target orbitals explicitly."
+                    )
+                counts_by_species[number] = count
+        # Columns follow row-major orbital pairs; masks handle mixed basis sizes.
+        maximum = max(counts_by_species.values())
+        return [
+            {
+                f"{a} {b}": [i, j]
+                for a, na in sorted(counts_by_species.items())
+                for b, nb in sorted(counts_by_species.items())
+                if i < na and j < nb
+            }
+            for i in range(maximum)
+            for j in range(maximum)
+        ]
 
     def read_data(self, folder):
         """Read geometry, orbital metadata and local frames, without labels."""
@@ -262,42 +313,27 @@ class HamiltonianDataset(Dataset):
             "orbital_counts": np.asarray(orbital_counts, dtype=np.int64),
         }
 
-    def assemble_input(self, graph, structure, folder, orbital_counts):
+    @staticmethod
+    def assemble_input(graph, structure, folder, orbital_counts):
         """Assemble model arrays in the dataset before tensor collation."""
         numbers = np.asarray(structure.atomic_numbers, dtype=np.int64)
-        species_to_index = {
-            int(number): index for index, number in enumerate(self.species)
-        }
-        unknown = set(numbers) - set(species_to_index)
-        if unknown:
-            raise ValueError(
-                f"Structure contains species missing from the model: {sorted(unknown)}"
-            )
-        subgraph = build_lcmp_subgraph(
-            graph.edge_index,
-            graph.edge_attr,
-            graph.local_rotations,
-            graph.connected_atoms,
-            graph.connected_edges,
-            self.num_l,
-        )
-        return DeepHData(
+        return Data(
             num_nodes=len(structure),
-            x=np.asarray(
-                [species_to_index[int(number)] for number in numbers], dtype=np.int64
+            x=numbers,
+            edge_index=graph.edges.T,
+            edge_attr=graph.edge_feat["edge_attr"],
+            pos=np.asarray(
+                structure.cart_coords, dtype=graph.edge_feat["edge_attr"].dtype
             ),
-            edge_index=graph.edge_index,
-            edge_attr=graph.edge_attr,
-            pos=np.asarray(structure.cart_coords, dtype=self.default_dtype),
-            sub_atom_idx=subgraph["subgraph_atom_idx"],
-            sub_edge_idx=subgraph["subgraph_edge_idx"],
-            sub_edge_ang=subgraph["subgraph_edge_ang"],
-            sub_index=subgraph["subgraph_index"],
+            sub_atom_idx=graph.edge_feat["subgraph_atom_idx"],
+            sub_edge_idx=graph.edge_feat["subgraph_edge_idx"],
+            sub_edge_ang=graph.edge_feat["subgraph_edge_ang"],
+            sub_index=graph.edge_feat["subgraph_index"],
             structure_lattice=np.asarray(
-                structure.lattice.matrix, dtype=self.default_dtype
+                structure.lattice.matrix, dtype=graph.edge_feat["edge_attr"].dtype
             ).reshape(1, 3, 3),
             structure_frac_coords=np.asarray(
-                structure.frac_coords, dtype=self.default_dtype
+                structure.frac_coords, dtype=graph.edge_feat["edge_attr"].dtype
             ),
             structure_atomic_numbers=numbers,
             structure_folder=osp.abspath(folder),
@@ -307,14 +343,17 @@ class HamiltonianDataset(Dataset):
     def read_property_data(self, folder, graph, structure):
         """Read rh.npz supervision and select the configured orbital entries."""
         shifts = np.rint(
-            (graph.edge_attr[:, 4:7] - graph.edge_attr[:, 7:10])
+            (
+                graph.edge_feat["edge_attr"][:, 4:7]
+                - graph.edge_feat["edge_attr"][:, 7:10]
+            )
             @ np.linalg.inv(
                 np.asarray(structure.lattice.matrix, dtype=self.default_dtype)
             )
         ).astype(int)
         keys = [
             json.dumps([*(int(value) for value in shift), int(i) + 1, int(j) + 1])
-            for shift, (i, j) in zip(shifts, graph.edge_index.T)
+            for shift, (i, j) in zip(shifts, graph.edges)
         ]
         label = np.zeros((len(keys), len(self.orbital)), dtype=self.default_dtype)
         mask = np.zeros(label.shape, dtype=bool)
@@ -328,7 +367,7 @@ class HamiltonianDataset(Dataset):
                 if source is None:
                     raise ValueError("Graph contains edges without Hamiltonian labels.")
                 blocks.append(matrices[source])
-        numbers_i, numbers_j = numbers[graph.edge_index]
+        numbers_i, numbers_j = numbers[graph.edges.T]
         for column, entries in enumerate(self.orbital):
             for pair, (orbital_i, orbital_j) in entries.items():
                 number_i, number_j = map(int, pair.split())
@@ -341,39 +380,6 @@ class HamiltonianDataset(Dataset):
                 mask[selected, column] = True
         return {"label": label, "mask": mask}
 
-    @staticmethod
-    def restore_hamiltonian(prediction, model_input, orbital):
-        """Restore edge outputs to matrix blocks using sample metadata."""
-
-        def to_numpy(value):
-            return value.numpy() if hasattr(value, "numpy") else np.asarray(value)
-
-        lattice = to_numpy(model_input["structure_lattice"])
-        if lattice.reshape(-1, 3, 3).shape[0] != 1:
-            raise ValueError("Hamiltonian export expects batch_size=1.")
-        prediction = to_numpy(prediction)
-        edges = to_numpy(model_input["edge_index"])
-        features = to_numpy(model_input["edge_attr"])
-        numbers = to_numpy(model_input["structure_atomic_numbers"])
-        counts = to_numpy(model_input["orbital_counts"])
-        shifts = np.rint(
-            (features[:, 4:7] - features[:, 7:10])
-            @ np.linalg.inv(lattice.reshape(3, 3))
-        ).astype(int)
-        blocks = {}
-        for edge, (i, j) in enumerate(edges.T):
-            block = np.zeros((counts[i], counts[j]), dtype=prediction.dtype)
-            for column, entries in enumerate(orbital):
-                for pair, (orbital_i, orbital_j) in entries.items():
-                    number_i, number_j = map(int, pair.split())
-                    if numbers[i] == number_i and numbers[j] == number_j:
-                        block[orbital_i, orbital_j] = prediction[edge, column]
-            key = json.dumps(
-                [*(int(value) for value in shifts[edge]), int(i) + 1, int(j) + 1]
-            )
-            blocks[key] = block
-        return blocks
-
     def save_to_cache(self, cache_path: str, data: Any):
         os.makedirs(osp.dirname(cache_path), exist_ok=True)
         with open(cache_path, "wb") as stream:
@@ -384,7 +390,19 @@ class HamiltonianDataset(Dataset):
             return pickle.load(stream)
 
     def __getitem__(self, index: int):
-        return self.load_from_cache(self.graphs[self.sample_ids[index]])
+        index = self.sample_ids[index]
+        structure = self.load_from_cache(self.structures[index])
+        graph = self.load_from_cache(self.graphs[index])
+        sample = self.assemble_input(
+            graph,
+            structure,
+            self.folder_list[index],
+            self.raw_data[index]["orbital_counts"],
+        )
+        if self.include_hamiltonian:
+            for key, value in self.load_from_cache(self.properties[index]).items():
+                sample[key] = value
+        return self.transforms(sample) if self.transforms is not None else sample
 
     def __len__(self):
         return len(self.sample_ids)

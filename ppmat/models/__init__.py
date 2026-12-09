@@ -21,12 +21,12 @@ from typing import Optional
 
 from omegaconf import OmegaConf
 
-from ppmat.datasets.graph_utils.deeph_graph_converter import DeepHGraphConverter
 from ppmat.models.chgnet.chgnet import CHGNet
 from ppmat.models.chgnet.chgnet_graph_converter import CHGNetGraphConverter
 from ppmat.models.comformer.comformer import iComformer
 from ppmat.models.comformer.comformer_graph_converter import ComformerGraphConverter
 from ppmat.models.common.graph_converter import CrystalNN
+from ppmat.models.common.graph_converter import DeepHGraphConverter
 from ppmat.models.common.graph_converter import FindPointsInSpheres
 from ppmat.models.common.graph_converter import MolecularGraphConverter
 from ppmat.models.common.graph_converter import RadiusGraphConverter

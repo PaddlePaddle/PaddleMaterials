@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+from itertools import product
 from typing import Dict
 from typing import List
 from typing import Optional
@@ -29,6 +30,7 @@ from p_tqdm import p_map
 from pymatgen.analysis import local_env
 from pymatgen.analysis.graphs import StructureGraph
 from pymatgen.core.structure import Structure
+from pymatgen.io.ase import AseAtomsAdaptor
 from pymatgen.optimization.neighbors import find_points_in_spheres
 from rdkit import Chem
 
@@ -92,6 +94,151 @@ def _build_crystal_pgl_graph(
         node_feat=node_feat,
         edge_feat=edge_feat,
     )
+
+
+class DeepHGraphConverter:
+    """Periodic Hamiltonian graphs using the common PGL crystal representation.
+
+    Accepts a structure or a list of structures. Parsed local frames may be
+    supplied by the dataset; otherwise frames are constructed from the radius
+    graph for structure-only inference. No files or supervision are read here.
+    LCMP features are computed by the model's implementation and cached with
+    the graph. ``create_from_DFT`` preserves the supplied overlap edge order.
+    """
+
+    def __init__(
+        self,
+        radius=6.0,
+        max_num_nbr=0,
+        default_dtype="float32",
+        create_from_DFT=False,
+        neighbor_cfg=None,
+        num_l=5,
+    ):
+        self.radius = radius
+        self.default_dtype = np.dtype(default_dtype).type
+        self.create_from_DFT = create_from_DFT
+        self.num_l = num_l
+        self.neighbor_converter = FindPointsInSpheres(
+            **(neighbor_cfg or {"cutoff": radius})
+        )
+        if max_num_nbr > 0:
+            raise NotImplementedError("Hamiltonian graphs expect max_num_nbr=0.")
+
+    def __call__(self, structures, local_rotations=None, only_periodic_images=False):
+        if isinstance(structures, list):
+            frames = (
+                local_rotations
+                if local_rotations is not None
+                else [None] * len(structures)
+            )
+            if len(frames) != len(structures):
+                raise ValueError("Supply one local-frame dictionary per structure.")
+            return [
+                self(structure, frame, only_periodic_images=only_periodic_images)
+                for structure, frame in zip(structures, frames)
+            ]
+        structure = (
+            structures
+            if isinstance(structures, Structure)
+            else AseAtomsAdaptor.get_structure(structures)
+        )
+        if only_periodic_images:
+            reciprocal_lengths = np.linalg.norm(
+                structure.lattice.reciprocal_lattice.matrix, axis=1
+            )
+            max_images = np.ceil(
+                (self.radius + 0.15) * reciprocal_lengths / (2 * np.pi)
+            )
+            minimum = np.floor(np.min(structure.frac_coords, axis=0)) - max_images
+            maximum = np.ceil(np.max(structure.frac_coords, axis=0)) + max_images
+            ranges = [
+                np.arange(start, stop, dtype=np.int64)
+                for start, stop in zip(minimum, maximum)
+            ]
+            return np.asarray(list(product(*ranges)), dtype=self.default_dtype)
+        if self.create_from_DFT:
+            if not local_rotations:
+                raise ValueError("Overlap-derived graphs require parsed local frames.")
+            keys = list(local_rotations)
+            edge_indices = np.asarray(
+                [[key[3], key[4]] for key in keys], dtype=np.int64
+            )
+            images = np.asarray([key[:3] for key in keys], dtype=self.default_dtype)
+            graph = self.build_pgl_graph(structure, edge_indices, images)
+        else:
+            neighbors = self.neighbor_converter(structure)
+            if neighbors is None:
+                raise ValueError("No neighbors found for a Hamiltonian graph.")
+            onsite = np.arange(len(structure), dtype=np.int64)
+            edge_indices = np.concatenate(
+                [neighbors.edges, np.stack([onsite, onsite], axis=1)]
+            )
+            images = np.concatenate(
+                [neighbors.edge_feat["pbc_offset"], np.zeros((len(structure), 3))]
+            )
+            graph = self.build_pgl_graph(structure, edge_indices, images)
+        return self.build_lcmp_graph(graph, local_rotations)
+
+    def build_pgl_graph(
+        self,
+        structure,
+        edge_indices,
+        to_jimages,
+        node_features=None,
+        edge_features=None,
+    ):
+        graph = _build_crystal_pgl_graph(
+            structure, edge_indices, to_jimages, node_features, edge_features
+        )
+        coords = np.asarray(structure.cart_coords, dtype=self.default_dtype)
+        lattice = np.asarray(structure.lattice.matrix, dtype=self.default_dtype)
+        src, dst = graph.edges.T
+        periodic = (
+            coords[dst] + np.asarray(to_jimages, dtype=self.default_dtype) @ lattice
+        )
+        distance = np.linalg.norm(periodic - coords[src], axis=1, keepdims=True)
+        # Radius-neighbor distances retain the common converter's FP32 convention.
+        if not self.create_from_DFT:
+            distance = np.asarray(
+                graph.edge_feat["bond_dist"], dtype=self.default_dtype
+            ).reshape(-1, 1)
+        graph.edge_feat["edge_attr"] = np.concatenate(
+            [distance, coords[src], periodic, coords[dst]], axis=-1
+        ).astype(self.default_dtype)
+        return graph
+
+    def build_lcmp_graph(self, graph, local_rotations):
+        from ppmat.models.deeph.lcmp import build_lcmp_subgraph
+        from ppmat.models.deeph.lcmp import build_local_coordinates
+
+        edges = graph.edges.T
+        features = graph.edge_feat["edge_attr"]
+        shifts = np.rint(graph.edge_feat["pbc_offset"]).astype(int)
+        keys = [(*shift, int(i), int(j)) for shift, (i, j) in zip(shifts, edges.T)]
+        if local_rotations is None:
+            local_rotations = build_local_coordinates(
+                keys,
+                graph.node_feat["cart_coords"],
+                graph.node_feat["lattice"].reshape(3, 3),
+            )
+        if set(keys) - set(local_rotations):
+            raise ValueError("Graph contains edges without local rotation matrices.")
+        rotations = np.stack([local_rotations[key] for key in keys]).astype(
+            self.default_dtype
+        )
+        connected_edges = [
+            np.flatnonzero(edges[0] == atom) for atom in range(graph.num_nodes)
+        ]
+        if any(len(indices) == 0 for indices in connected_edges):
+            raise ValueError("Each atom requires outgoing Hamiltonian edges.")
+        connected_atoms = [edges[1, indices] for indices in connected_edges]
+        subgraph = build_lcmp_subgraph(
+            edges, features, rotations, connected_atoms, connected_edges, self.num_l
+        )
+        graph.edge_feat.update(subgraph)
+        graph.edge_feat["local_rotations"] = rotations
+        return graph
 
 
 class FindPointsInSpheres:

@@ -19,6 +19,46 @@ from scipy.special import gammaln
 from scipy.special import lpmv
 
 
+def build_local_coordinates(edge_keys, cart_coords, lattice, tolerance=1e-8):
+    """Construct DeepH local frames from ordered zero-based periodic edges."""
+    neighbours = {index: [] for index in range(len(cart_coords))}
+    vectors = {}
+    for key in edge_keys:
+        vector = (
+            cart_coords[key[4]] + np.asarray(key[:3]) @ lattice - cart_coords[key[3]]
+        )
+        vectors[key] = vector
+        neighbours[key[3]].append((float(np.linalg.norm(vector)), vector))
+    for atom, entries in neighbours.items():
+        entries.sort(key=lambda item: item[0])
+        if not entries or entries[0][0] > tolerance:
+            raise ValueError(f"Atom {atom} has no onsite overlap block.")
+    rotations = {}
+    for key, vector in vectors.items():
+        entries = neighbours[key[3]]
+        nonzero = [candidate for distance, candidate in entries if distance > tolerance]
+        if not nonzero:
+            raise ValueError(f"Atom {key[3]} has no non-onsite overlap blocks.")
+        axis_source = vector if np.linalg.norm(vector) > tolerance else nonzero[0]
+        second = next(
+            (
+                candidate
+                for _, candidate in entries
+                if np.linalg.norm(np.cross(axis_source, candidate)) > tolerance
+            ),
+            None,
+        )
+        if second is None:
+            raise ValueError(
+                "There is no linearly independent bond for DeepH local coordinates."
+            )
+        axis_1 = axis_source / np.linalg.norm(axis_source)
+        cross = np.cross(axis_source, second)
+        axis_2 = cross / np.linalg.norm(cross)
+        rotations[key] = np.stack([axis_1, axis_2, np.cross(axis_1, axis_2)], axis=-1)
+    return rotations
+
+
 def build_lcmp_subgraph(
     edge_index,
     edge_features,

@@ -225,11 +225,15 @@ class DeepHHamiltonian(RuntimeMixin, nn.Layer):
         target_name="label",
         execution_backend="eager",
         runtime_options=None,
+        species=None,
         **kwargs,
     ):
         super().__init__()
         self._init_runtime(execution_backend, runtime_options)
         self.num_species = num_species
+        self.species = list(species) if species is not None else None
+        if self.species is not None and len(self.species) != num_species:
+            raise ValueError("species must match the embedding order and num_species.")
         self.num_orbital = num_orbital
         self.num_l = num_l
         self.target_name = target_name
@@ -315,8 +319,19 @@ class DeepHHamiltonian(RuntimeMixin, nn.Layer):
 
     def forward(self, batch, return_loss=True, return_prediction=True):
         assert return_loss or return_prediction
+        atom_attr = batch["x"]
+        if self.species is not None:
+            numbers = batch["structure_atomic_numbers"]
+            atom_attr = paddle.full_like(numbers, -1)
+            for index, number in enumerate(self.species):
+                atom_attr = paddle.where(
+                    numbers == number, paddle.full_like(numbers, index), atom_attr
+                )
+            # An unsupported species must not silently use another embedding.
+            if bool(paddle.any(atom_attr < 0)):
+                raise ValueError("Structure contains species missing from the model.")
         pred = self._forward(
-            batch["x"],
+            atom_attr,
             batch["edge_index"],
             batch["edge_attr"],
             batch["batch"],

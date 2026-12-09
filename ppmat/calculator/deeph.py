@@ -29,6 +29,7 @@ from ase.io import write
 from omegaconf import OmegaConf
 from pymatgen.io.ase import AseAtomsAdaptor
 
+from ppmat.models.deeph.lcmp import build_local_coordinates
 from ppmat.utils import logger
 
 
@@ -137,58 +138,12 @@ def _read_openmx_overlaps(raw_dir, overlap_pattern):
 
 
 def _build_local_coordinates(overlap_keys, cart_coords, lattice, tolerance=1e-8):
-    neighbours = {index: [] for index in range(cart_coords.shape[0])}
-    parsed_keys = []
-    for key_str in overlap_keys:
-        key = json.loads(key_str)
-        if len(key) != 5:
-            raise ValueError(f"Invalid DeepH overlap key: {key_str}")
-        shift = np.asarray(key[:3], dtype=np.int64)
-        atom_i = int(key[3]) - 1
-        atom_j = int(key[4]) - 1
-        vector = cart_coords[atom_j] + shift @ lattice - cart_coords[atom_i]
-        distance = float(np.linalg.norm(vector))
-        item = (distance, atom_j, shift, vector, key)
-        neighbours.setdefault(atom_i, []).append(item)
-        parsed_keys.append((key_str, item))
-
-    for atom_i, atom_neighbours in neighbours.items():
-        if not atom_neighbours:
-            raise ValueError(f"Atom {atom_i} has no OpenMX overlap blocks.")
-        atom_neighbours.sort(key=lambda item: item[0])
-        if atom_neighbours[0][0] > tolerance:
-            raise ValueError(f"Atom {atom_i} has no onsite overlap block.")
-
-    rotations = {}
-    for key_str, (_, _, _, vector_ij, key) in parsed_keys:
-        atom_i = int(key[3]) - 1
-        atom_neighbours = neighbours[atom_i]
-        if np.linalg.norm(vector_ij) > tolerance:
-            axis_source = vector_ij
-        else:
-            nonzero = [item[3] for item in atom_neighbours if item[0] > tolerance]
-            if not nonzero:
-                raise ValueError(f"Atom {atom_i} has no non-onsite overlap blocks.")
-            axis_source = nonzero[0]
-
-        second_axis_source = None
-        for _, _, _, candidate, _ in atom_neighbours:
-            cross = np.cross(axis_source, candidate)
-            if np.linalg.norm(cross) > tolerance:
-                second_axis_source = candidate
-                break
-        if second_axis_source is None:
-            raise ValueError(
-                "There is no linearly independent bond for DeepH local "
-                f"coordinates around atom {atom_i}."
-            )
-
-        axis_1 = axis_source / np.linalg.norm(axis_source)
-        cross = np.cross(axis_source, second_axis_source)
-        axis_2 = cross / np.linalg.norm(cross)
-        axis_3 = np.cross(axis_1, axis_2)
-        rotations[key_str] = np.stack([axis_1, axis_2, axis_3], axis=-1)
-    return rotations
+    keys = [
+        tuple(json.loads(key)[:3]) + (json.loads(key)[3] - 1, json.loads(key)[4] - 1)
+        for key in overlap_keys
+    ]
+    frames = build_local_coordinates(keys, cart_coords, lattice, tolerance)
+    return {original: frames[key] for original, key in zip(overlap_keys, keys)}
 
 
 def preprocess_openmx_overlap(
@@ -230,19 +185,17 @@ def preprocess_openmx_overlap(
 class DeepHDFTInferenceTask:
     def __init__(
         self,
-        species,
-        num_l,
         build_graph_cfg,
-        orbital=None,
+        hamiltonian_cfg=None,
         output_dir="deeph_dft_results",
         run_dft=True,
         processed_dirs=None,
     ):
-        if orbital is not None and OmegaConf.is_config(orbital):
-            orbital = OmegaConf.to_container(orbital, resolve=True)
-        self.orbital = orbital
-        self.species = list(species)
-        self.num_l = num_l
+        self.hamiltonian_cfg = (
+            OmegaConf.to_container(hamiltonian_cfg, resolve=True)
+            if OmegaConf.is_config(hamiltonian_cfg)
+            else hamiltonian_cfg
+        )
         self.build_graph_cfg = (
             OmegaConf.to_container(build_graph_cfg, resolve=True)
             if OmegaConf.is_config(build_graph_cfg)
@@ -256,9 +209,7 @@ class DeepHDFTInferenceTask:
         logger.info("Run OpenMX overlap calculation and Paddle DeepH inference.")
         interface_obj.run_deeph_inference(
             structures=structures,
-            orbital=self.orbital,
-            species=self.species,
-            num_l=self.num_l,
+            hamiltonian_cfg=self.hamiltonian_cfg,
             build_graph_cfg=self.build_graph_cfg,
             output_dir=self.output_dir,
             run_dft=self.run_dft,
@@ -323,21 +274,17 @@ class DeepHDFTCalculator:
     def run_deeph_inference(
         self,
         structures,
-        species,
-        num_l,
         build_graph_cfg,
         output_dir,
         run_dft,
         processed_dirs,
-        orbital=None,
+        hamiltonian_cfg=None,
     ):
         if not run_dft and processed_dirs is None:
             raise ValueError("processed_dirs is required when run_dft=False.")
         if processed_dirs is not None and len(processed_dirs) != len(structures):
             raise ValueError("processed_dirs and structures must have the same length.")
 
-        if orbital is None:
-            raise ValueError("Configure the orbital mapping in the inference task.")
         os.makedirs(output_dir, exist_ok=True)
         for index, structure in enumerate(structures):
             sample_dir = os.path.join(output_dir, f"{index:06d}")
@@ -375,8 +322,6 @@ class DeepHDFTCalculator:
             self.predictor.predict_hamiltonian(
                 processed_dir=processed_dir,
                 output_path=os.path.join(sample_dir, "rh_pred.npz"),
-                orbital=orbital,
-                species=species,
-                num_l=num_l,
+                hamiltonian_cfg=hamiltonian_cfg,
                 build_graph_cfg=build_graph_cfg,
             )

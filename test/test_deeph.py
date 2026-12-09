@@ -22,15 +22,15 @@ import numpy as np
 import paddle
 from ase import Atoms
 from omegaconf import OmegaConf
-from pymatgen.core.structure import Structure
 
 from ppmat.datasets.collate_fn import DeepHCollator
-from ppmat.datasets.graph_utils.deeph_graph_converter import DeepHGraphConverter
-from ppmat.datasets.hamiltonian_dataset import DeepHData
+from ppmat.datasets.geometric_data_type.data import Data
 from ppmat.datasets.hamiltonian_dataset import HamiltonianDataset
+from ppmat.models.common.graph_converter import DeepHGraphConverter
 from ppmat.models.deeph import DeepHHamiltonian
 from ppmat.models.deeph.lcmp import build_lcmp_subgraph
-from ppmat.predictor.deeph import DeepHPredictor
+from ppmat.models.deeph.utils import restore_hamiltonian
+from ppmat.predictor.hamiltonian_predictor import HamiltonianPredictor
 
 
 class TestDeepH(unittest.TestCase):
@@ -70,9 +70,11 @@ class TestDeepH(unittest.TestCase):
         init_params = config["Dataset"]["train"]["dataset"]["__init_params__"]
         self.assertNotIn("DeepH", config)
         self.assertNotIn("config", init_params)
-        self.assertEqual(len(init_params["orbital"]), 169)
+        self.assertEqual(init_params["hamiltonian_cfg"], {})
+        self.assertNotIn("species", init_params)
         self.assertEqual(
-            init_params["num_l"], config["Model"]["__init_params__"]["num_l"]
+            init_params["build_graph_cfg"]["__init_params__"]["num_l"],
+            config["Model"]["__init_params__"]["num_l"],
         )
         self.assertIsNone(init_params["split_file"])
         for split in ("train", "val", "test"):
@@ -137,11 +139,22 @@ class TestDeepH(unittest.TestCase):
             rtol=1e-6,
             atol=1e-6,
         )
+        reference = model.predict(label_free)["label"].numpy()
+        model.species = [6]
+        label_free["structure_atomic_numbers"] = paddle.full(
+            [num_nodes], 6, dtype="int64"
+        )
+        np.testing.assert_array_equal(
+            model.predict(label_free)["label"].numpy(), reference
+        )
+        label_free["structure_atomic_numbers"][0] = 8
+        with self.assertRaisesRegex(ValueError, "species missing"):
+            model.predict(label_free)
 
     def test_deeph_data_batches_through_paddle_loader(self):
         def sample(num_nodes, edge_index, sub_atom_idx, sub_edge_idx, sub_index):
             num_edges = edge_index.shape[1]
-            return DeepHData(
+            return Data(
                 num_nodes=num_nodes,
                 x=np.zeros([num_nodes], dtype=np.int64),
                 edge_index=edge_index,
@@ -193,6 +206,12 @@ class TestDeepH(unittest.TestCase):
         )
         self.assertEqual(collated["sub_edge_idx"].tolist(), [0, 1, 2, 3, 4])
         self.assertEqual(collated["sub_index"].tolist(), [0, 1, 4, 6, 9])
+        self.assertIs(type(first), Data)
+        self.assertEqual(second["sub_index"].tolist(), [0, 2, 5])
+        np.testing.assert_array_equal(
+            DeepHCollator()([first, second])["sub_index"].numpy(),
+            collated["sub_index"].numpy(),
+        )
 
         model = DeepHHamiltonian(
             num_species=1,
@@ -225,7 +244,7 @@ class TestDeepH(unittest.TestCase):
             }
             pred = np.asarray([[0.25]], dtype=np.float32)
             orbital = [{"6 6": [0, 1]}]
-            hamiltonian = HamiltonianDataset.restore_hamiltonian(pred, batch, orbital)
+            hamiltonian = restore_hamiltonian(pred, batch, orbital)
 
             self.assertEqual(list(hamiltonian.keys()), ["[0, 0, 0, 1, 2]"])
             self.assertEqual(hamiltonian["[0, 0, 0, 1, 2]"].shape, (4, 4))
@@ -238,7 +257,7 @@ class TestDeepH(unittest.TestCase):
             output_path = os.path.join(tmpdir, "rh_pred.npz")
             np.savez(
                 output_path,
-                **HamiltonianDataset.restore_hamiltonian(pred, batch, orbital),
+                **restore_hamiltonian(pred, batch, orbital),
             )
             loaded = np.load(output_path)
             self.assertIn("[0, 0, 0, 1, 2]", loaded.files)
@@ -255,10 +274,11 @@ class TestDeepH(unittest.TestCase):
             cell=np.eye(3) * 4.0,
             pbc=True,
         )
-        structure = DeepHGraphConverter._to_structure(atoms)
-
-        self.assertIsInstance(structure, Structure)
-        self.assertEqual(len(structure), 2)
+        converter = DeepHGraphConverter(radius=2.0)
+        images = converter(atoms, only_periodic_images=True)
+        self.assertEqual(images.shape[1], 3)
+        for item in converter([atoms, atoms], only_periodic_images=True):
+            np.testing.assert_array_equal(item, images)
 
     def test_deeph_graph_converter_returns_periodic_image_ranges(self):
         atoms = Atoms(
@@ -295,10 +315,14 @@ class TestDeepH(unittest.TestCase):
             "numpy.load", side_effect=AssertionError("Graph must not read files")
         ):
             graph = converter(atoms, rotations)
-        self.assertEqual(graph.edge_index.tolist(), [[0, 1], [1, 0]])
-        np.testing.assert_array_equal(graph.local_rotations, list(rotations.values()))
+        self.assertEqual(graph.edges.T.tolist(), [[0, 1], [1, 0]])
+        np.testing.assert_array_equal(
+            graph.edge_feat["local_rotations"], list(rotations.values())
+        )
         self.assertFalse(hasattr(graph, "label"))
         self.assertFalse(hasattr(graph, "subgraph_dict"))
+        graphs = converter([atoms, atoms], [rotations, rotations])
+        self.assertEqual([item.num_edges for item in graphs], [2, 2])
 
     def test_deeph_dataset_builds_and_reuses_cache(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -338,13 +362,12 @@ class TestDeepH(unittest.TestCase):
                     "canocial": False,
                     "num_cpus": 1,
                 },
-                "species": [6],
-                "num_l": 2,
-                "orbital": [{"6 6": [0, 0]}],
+                "hamiltonian_cfg": {},
                 "build_graph_cfg": {
                     "__class_name__": "DeepHGraphConverter",
                     "__init_params__": {
                         "radius": 6.0,
+                        "num_l": 2,
                         "max_num_nbr": 0,
                         "default_dtype": "float32",
                         "create_from_DFT": True,
@@ -361,6 +384,16 @@ class TestDeepH(unittest.TestCase):
 
             self.assertEqual(len(dataset), 1)
             self.assertEqual(dataset[0]["label"].shape, (2, 1))
+            with mock.patch(
+                "ppmat.datasets.hamiltonian_dataset.build_graph_converter"
+            ) as graph_builder:
+                retargeted = HamiltonianDataset(
+                    **{**config, "hamiltonian_cfg": {"orbital": [{"6 6": [0, 0]}]}}
+                )
+                graph_builder.assert_not_called()
+                np.testing.assert_array_equal(
+                    retargeted[0]["label"], dataset[0]["label"]
+                )
             np.testing.assert_allclose(
                 dataset[0]["structure_lattice"], raw_lattice.T[None]
             )
@@ -422,15 +455,24 @@ class TestDeepH(unittest.TestCase):
                     "https://example.invalid/fixture.zip", "fixture"
                 )
                 self.assertEqual(len(downloaded), 1)
-            config["num_l"] = 3
-            rebuilt_dataset = HamiltonianDataset(**config)
+            config["build_graph_cfg"]["__init_params__"]["num_l"] = 3
+            # Inference may rebuild graphs while leaving old label caches intact.
+            HamiltonianDataset(**config, include_hamiltonian=False)
+            with mock.patch.object(
+                HamiltonianDataset,
+                "read_property_data",
+                autospec=True,
+                side_effect=HamiltonianDataset.read_property_data,
+            ) as property_reader:
+                rebuilt_dataset = HamiltonianDataset(**config)
+                property_reader.assert_called_once()
             self.assertEqual(rebuilt_dataset[0]["sub_edge_ang"].shape[-1], 9)
             config["build_structure_cfg"]["niggli"] = True
             with self.assertRaisesRegex(ValueError, "preserve the original"):
                 HamiltonianDataset(**config)
 
     def test_deeph_predictor_accepts_dft_interface(self):
-        predictor = DeepHPredictor()
+        predictor = HamiltonianPredictor()
         model_config = {"__class_name__": "DeepHHamiltonian"}
 
         self.assertIs(

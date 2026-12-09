@@ -19,4 +19,4 @@ hydra:
     dir: ./out_${hydra:job.name}/${now:%Y%m%d_%H%M%S}
 
 Predictor:
-  _target_: ppmat.predictor.DeepHPredictor
+  _target_: ppmat.predictor.HamiltonianPredictor

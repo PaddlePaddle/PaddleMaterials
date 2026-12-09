@@ -37,43 +37,65 @@ passing. The edge decoder predicts selected orbital entries of each
 Hamiltonian block using masked mean-squared error:
 
 $$
-\\mathcal{L} =
-\\frac{\\sum_{(i,j),k} M_{ij,k}(\\hat{H}_{ij,k}-H_{ij,k})^2}
-{\\sum_{(i,j),k} M_{ij,k}}.
+\mathcal{L} =
+\frac{\sum_{(i,j),k} M_{ij,k}(\hat{H}_{ij,k}-H_{ij,k})^2}
+{\sum_{(i,j),k} M_{ij,k}}.
 $$
 
 ## Results
 
-| Model | Dataset | Test MSE | Config | Checkpoint |
-| --- | --- | --- | --- | --- |
-| DeepH | Graphene | 0.01068 | [deeph_graphene](deeph_graphene.yaml) | [checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/Hamiltonian/graphene.zip) |
+<table>
+    <thead>
+        <tr>
+            <th>Model Name</th><th>Dataset</th><th>Property</th>
+            <th>MSE (Test dataset)</th><th>Config</th><th>Checkpoint</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>deeph_graphene</td><td>Graphene</td><td>Hamiltonian</td>
+            <td>0.01068</td>
+            <td><a href="deeph_graphene.yaml">deeph_graphene</a></td>
+            <td><a href="https://paddle-org.bj.bcebos.com/paddlematerials/datasets/Hamiltonian/graphene.zip">checkpoint</a></td>
+        </tr>
+    </tbody>
+</table>
 
-## Training
-
-Run from the repository root after [installing PaddleMaterials](../../../README.md):
+### Training
 
 ```bash
-python electronic_structure/train.py \\
-  -c electronic_structure/configs/deeph/deeph_graphene.yaml
+python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph_graphene.yaml
 ```
 
-## Evaluation
-
-Download and extract the checkpoint package, then run:
+### Validation
 
 ```bash
-python electronic_structure/train.py \\
-  -c electronic_structure/configs/deeph/deeph_graphene.yaml \\
-  Global.do_train=False Global.do_eval=False Global.do_test=True \\
-  Trainer.pretrained_model_path=deeph_graphene/checkpoints/best.pdparams
+python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph_graphene.yaml Global.do_train=False Global.do_eval=True Global.do_test=False Trainer.pretrained_model_path=deeph_graphene/checkpoints/best.pdparams
 ```
 
-For CINN evaluation, add `Execution.backend=cinn` to the evaluation command.
+### Testing
 
-For Hamiltonian export and OpenMX inference, see
-[the inference example](../../../ppmatSim/configs/deeph/README.md).
-A single-structure tutorial is available on
-[AI Studio](https://aistudio.baidu.com/projectdetail/10658921).
+```bash
+python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph_graphene.yaml Global.do_train=False Global.do_eval=False Global.do_test=True Trainer.pretrained_model_path=deeph_graphene/checkpoints/best.pdparams
+```
+
+Add `Execution.backend=static` or `Execution.backend=cinn` for static or CINN evaluation.
+
+### Prediction
+
+```bash
+# Registered model: automatically downloads the checkpoint package.
+python electronic_structure/predict_hamiltonian.py --model_name deeph_graphene --input_path electronic_structure/example_data/graphene.cif --input_format cif --orbital_counts 13,13 --output_path rh_pred.npz
+
+# Custom checkpoint with processed geometry and DFT local frames.
+python electronic_structure/predict_hamiltonian.py --config_path electronic_structure/configs/deeph/deeph_graphene.yaml --checkpoint_path deeph_graphene/checkpoints/best.pdparams --input_path data/deeph/graphene/processed/1000 --input_format processed --output_path rh_pred.npz
+```
+
+CIF prediction builds periodic radius edges and local frames from geometry.
+The example uses the checkpoint's carbon `C6.0-s2p2d1` basis (13 orbitals per atom).
+Processed inputs read basis information from `orbital_types.dat` and retain
+the supplied local frames; `rh.npz` labels are not required.
+OpenMX integration is described in [the inference example](../../../ppmatSim/configs/deeph/README.md).
 
 ## Citation
 

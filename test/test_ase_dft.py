@@ -27,7 +27,7 @@ from ppmat.calculator.deeph import preprocess_openmx_overlap
 from ppmat.datasets.collate_fn import DeepHCollator
 from ppmat.datasets.hamiltonian_dataset import HamiltonianDataset
 from ppmat.models.deeph import DeepHHamiltonian
-from ppmat.predictor.deeph import DeepHPredictor
+from ppmat.predictor.hamiltonian_predictor import HamiltonianPredictor
 
 
 class TestASEDFT(unittest.TestCase):
@@ -84,15 +84,17 @@ index element x y z
             self._write_openmx_overlap_fixture(raw_dir)
 
             preprocess_openmx_overlap(raw_dir, processed_dir)
-            predictor = DeepHPredictor()
+            predictor = HamiltonianPredictor()
             graph_cfg = {
                 "__class_name__": "DeepHGraphConverter",
-                "__init_params__": {"radius": -1.0, "create_from_DFT": True},
+                "__init_params__": {
+                    "radius": -1.0,
+                    "create_from_DFT": True,
+                    "num_l": 2,
+                },
             }
             dataset = HamiltonianDataset(
                 path=processed_dir,
-                species=[6],
-                num_l=2,
                 build_graph_cfg=graph_cfg,
                 include_hamiltonian=False,
             )
@@ -108,6 +110,7 @@ index element x y z
 
             model = DeepHHamiltonian(
                 num_species=1,
+                species=[6],
                 in_atom_fea_len=16,
                 in_edge_fea_len=32,
                 num_orbital=16,
@@ -123,9 +126,7 @@ index element x y z
             calculator = DeepHDFTCalculator(predictor=predictor)
             calculator.run_deeph_inference(
                 structures=[Atoms("C3")],
-                orbital=orbital,
-                species=[6],
-                num_l=2,
+                hamiltonian_cfg={"orbital": orbital},
                 output_dir=os.path.join(tmpdir, "result"),
                 build_graph_cfg=graph_cfg,
                 run_dft=False,

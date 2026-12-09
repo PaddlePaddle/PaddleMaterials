@@ -6,24 +6,21 @@ and `rc.npz`. Hamiltonian labels (`rh.npz`) are not required.
 
 ```python
 from omegaconf import OmegaConf
-from ppmat.predictor.deeph import DeepHPredictor
+from ppmat.predictor.hamiltonian_predictor import HamiltonianPredictor
 
 task = OmegaConf.to_container(
     OmegaConf.load("ppmatSim/configs/Task/deeph_dft_inference.yaml"),
     resolve=True,
 )
-predictor = DeepHPredictor(
+predictor = HamiltonianPredictor(
     config_path="electronic_structure/configs/deeph/deeph_graphene.yaml",
     checkpoint_path="data/deeph/graphene/best.pdparams",
     device="gpu:0",
 )
-predictor.load_inference_model(interface_type="deeph_dft")
 predictor.predict_hamiltonian(
     processed_dir="data/deeph/graphene/processed/1000",
     output_path="rh_pred.npz",
-    orbital=task["orbital"],
-    species=task["species"],
-    num_l=task["num_l"],
+    hamiltonian_cfg=task["hamiltonian_cfg"],
     build_graph_cfg=task["build_graph_cfg"],
 )
 ```
