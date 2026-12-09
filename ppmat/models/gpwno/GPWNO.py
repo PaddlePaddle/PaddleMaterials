@@ -16,7 +16,6 @@ import json
 
 import numpy as np
 import paddle
-from paddle.jit.marker import force_dynamic
 
 from ppmat.datasets.graph_utils.infgcn_graph_utils import radius
 from ppmat.models.common.activation import NormActivation
@@ -25,8 +24,6 @@ from ppmat.models.common.e3nn import o3
 from ppmat.models.common.e3nn.math import soft_one_hot_linspace
 from ppmat.models.common.e3nn.nn import FullyConnectedNet
 from ppmat.models.common.orbital import GaussianOrbital
-from ppmat.models.common.runtime import RuntimeMixin
-from ppmat.models.common.runtime import runtime_boundary
 from ppmat.utils.crystal import pbc_vec
 from ppmat.utils.scatter import scatter
 
@@ -133,9 +130,6 @@ class GCNLayer(paddle.nn.Layer):
         return out
 
 
-# CINN's complex FFT backward currently fails in cinn_op.concat. Keep spectral
-# convolutions eager while SOT compiles the surrounding real-valued operators.
-@force_dynamic
 class SpectralConv3d(paddle.nn.Layer):
     """Apply a learned spectral transform to a three-dimensional real field."""
 
@@ -191,7 +185,6 @@ class SpectralConv3d(paddle.nn.Layer):
         return x
 
 
-@force_dynamic
 class SpectralConv3d_FFNO(paddle.nn.Layer):
     """Sum learned one-dimensional spectral transforms along the three axes."""
 
@@ -320,7 +313,7 @@ class PWNO(paddle.nn.Layer):
         return x
 
 
-class GPWNO(RuntimeMixin, paddle.nn.Layer):
+class GPWNO(paddle.nn.Layer):
     def __init__(
         self,
         n_atom_type,
@@ -362,8 +355,6 @@ class GPWNO(RuntimeMixin, paddle.nn.Layer):
         vocab=None,
         target_name="density",
         loss_eps=1e-8,
-        execution_backend="eager",
-        runtime_options=None,
         **kwargs,
     ):
         """
@@ -391,15 +382,12 @@ class GPWNO(RuntimeMixin, paddle.nn.Layer):
             coefficient network; defaults to 3
         :param input_local_density: append the Gaussian density evaluated at
             Fourier probes to the plane-wave input; defaults to False
-        :param execution_backend: "eager" or experimental "cinn" execution
-        :param runtime_options: per-backend runtime options; CINN uses SOT
 
         The local Gaussian branch uses InfGCN-style equivariant message passing,
         but does not instantiate the standalone InfGCN model. Legacy configuration
         keys ``num_infgcn_layer`` and ``input_infgcn`` remain supported.
         """
         super().__init__()
-        self._init_runtime(execution_backend, runtime_options)
         legacy_layers = kwargs.pop("num_infgcn_layer", None)
         if num_local_gcn_layers is None:
             num_local_gcn_layers = 3 if legacy_layers is None else legacy_layers
@@ -571,17 +559,6 @@ class GPWNO(RuntimeMixin, paddle.nn.Layer):
                 [info["radius"] for info in atom_info], dtype="float32"
             )
 
-    def validate_execution_backend(self, *, use_amp=False, world_size=1):
-        if (
-            self.execution_backend == "cinn"
-            and self.get_runtime_options("cinn")["full_graph"]
-        ):
-            raise ValueError(
-                "GPWNO CINN requires SOT capture with full_graph=False; "
-                "its spectral convolutions execute eagerly."
-            )
-        super().validate_execution_backend(use_amp=use_amp, world_size=world_size)
-
     def _forward(self, data):
         grid = data["grid_coord"]
         graph = data["graph"].tensor()
@@ -692,7 +669,6 @@ class GPWNO(RuntimeMixin, paddle.nn.Layer):
             )
         return loss, mae
 
-    @runtime_boundary("forward")
     def _forward_density(
         self, atom_types, atom_coord, grid, batch_idx, info, edge_index, fourier_grid
     ):

@@ -26,12 +26,10 @@ from ppmat.datasets.build_grid import BuildGrid
 from ppmat.datasets.collate_fn import DensityCollator
 from ppmat.datasets.density_dataset import DensityDataset
 from ppmat.models import MODEL_REGISTRY
-from ppmat.models.common import cinn as cinn_module
 from ppmat.models.gpwno.GPWNO import GPWNO
 from ppmat.models.gpwno.graph_converter import GPWNOGraphConverter
 from ppmat.predictor import FieldPredictor
 from ppmat.predictor import base as predictor_base
-from ppmat.utils.execution import configure_execution_backend
 from ppmat.utils.io import write_cube
 
 
@@ -70,55 +68,6 @@ def small_model_params(**overrides):
 
 def build_small_model(**overrides):
     return GPWNO(**small_model_params(**overrides))
-
-
-def test_cinn_dispatch_caches_modes_without_changing_checkpoint(monkeypatch):
-    """Check runtime wiring on CPU; actual compilation is tested on a GPU."""
-    model = build_small_model()
-    keys = tuple(model.state_dict())
-    atoms = paddle.to_tensor([[0.2, 0.3, 0.4], [1.1, 0.3, 0.4]])
-    data = prepare_density_inputs(
-        model,
-        paddle.to_tensor([0, 1], dtype="int64"),
-        atoms,
-        paddle.to_tensor([[[0.5, 0.6, 0.7], [0.8, 0.9, 1.0]]]),
-        paddle.zeros([2], dtype="int64"),
-    )
-    compiles = []
-
-    def compile_boundary(function, *, full_graph=False):
-        compiles.append((model.training, full_graph))
-        return function
-
-    monkeypatch.setattr(cinn_module, "compile_cinn", compile_boundary)
-    monkeypatch.setattr(model, "validate_execution_backend", lambda **kwargs: None)
-    with paddle.no_grad():
-        expected, _ = model._forward(data)
-        assert not model._runtime_cache
-        configure_execution_backend(
-            model, "cinn", init_params={"full_graph": False}, owner="Test"
-        )
-        for training in (True, False):
-            model.train() if training else model.eval()
-            for _ in range(2):
-                actual, _ = model._forward(data)
-                np.testing.assert_allclose(actual.numpy(), expected.numpy(), atol=1e-6)
-    assert compiles == [(True, False), (False, False)]
-    assert set(model._runtime_cache) == {
-        ("cinn", "train", "forward"),
-        ("cinn", "eval", "forward"),
-    }
-    assert tuple(model.state_dict()) == keys
-    model.set_execution_backend("eager")
-    assert not model._runtime_cache
-
-
-def test_cinn_rejects_full_graph_capture():
-    model = build_small_model(
-        execution_backend="cinn", runtime_options={"cinn": {"full_graph": True}}
-    )
-    with pytest.raises(ValueError, match="requires SOT capture"):
-        model.validate_execution_backend()
 
 
 @pytest.mark.parametrize("size", [1, 4, 20, 40])

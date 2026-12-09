@@ -27,7 +27,6 @@ from ppmat.datasets.build_field import BuildField
 from ppmat.datasets.build_grid import BuildGrid
 from ppmat.datasets.build_molecule import BuildMolecule
 from ppmat.datasets.build_structure import BuildStructure
-from ppmat.datasets.transform import build_transforms
 from ppmat.predictor.base import BasePredictor
 from ppmat.utils import logger
 from ppmat.utils.crystal import atomic_number_from_symbol
@@ -88,12 +87,6 @@ class FieldPredictor(BasePredictor):
             config_overrides=config_overrides,
         )
         self.load_inference_model()
-        self.transforms = build_transforms(self.predict_config.get("transforms"))
-
-    def _run_model(self, data):
-        if self.transforms is not None:
-            data = self.transforms(data)
-        return super()._run_model(data)
 
     def from_structures(
         self,
