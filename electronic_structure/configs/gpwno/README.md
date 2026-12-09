@@ -107,9 +107,9 @@ $$
             <td nowrap="nowrap">gpwno_md17_benzene</td>
             <td nowrap="nowrap">MD17_EC_Benzene</td>
             <td nowrap="nowrap">3.5567%</td>
-            <td nowrap="nowrap">-</td>
+            <td nowrap="nowrap">4.3219%</td>
             <td nowrap="nowrap">2.45%</td>
-            <td nowrap="nowrap">Validation only (10 epochs)</td>
+            <td nowrap="nowrap">Validation and full-grid test (10 epochs)</td>
             <td nowrap="nowrap">1</td>
             <td nowrap="nowrap">15hour33min</td>
             <td nowrap="nowrap"><a href="gpwno_md17_benzene.yaml">gpwno_md17_benzene</a></td>
@@ -154,6 +154,8 @@ $$
     </tbody>
 </table>
 
+Benzene test evaluates all 200 structures on their complete 50³ grids and averages NMAE per structure. Validation uses the same structures with 2,048 sampled points each.
+
 ## Command
 
 ### Training
@@ -178,7 +180,7 @@ python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno
 ### Testing
 
 ```bash
-python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno_md17_ethane.yaml Global.do_train=False Global.do_eval=False Global.do_test=True Trainer.pretrained_model_path='path/to/model.pdparams'
+python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno_md17_benzene.yaml Global.do_train=False Global.do_eval=False Global.do_test=True Trainer.pretrained_model_path='path/to/best.pdparams'
 ```
 
 ### Prediction
