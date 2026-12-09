@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import json
 import os
 import subprocess
 import sys
@@ -506,7 +507,7 @@ def _write_tiny_checkpoint(directory: Path) -> tuple[Path, Path]:
     return config_path, checkpoint
 
 
-def _run_predict(config: Path, checkpoint: Path, output_dir: Path):
+def _run_predict(config: Path, checkpoint: Path, output_dir: Path, extra_args=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(
         [str(REPO_ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
@@ -523,7 +524,8 @@ def _run_predict(config: Path, checkpoint: Path, output_dir: Path):
             str(EXAMPLE_INPUT),
             "-o",
             str(output_dir),
-        ],
+        ]
+        + list(extra_args or []),
         cwd=REPO_ROOT,
         text=True,
         capture_output=True,
@@ -543,6 +545,30 @@ def test_predict_entrypoint_writes_trajectory(tmp_path):
         frame_counts = [int(line.strip()) for line in handle if line.strip().isdigit()]
     assert frame_counts == [4, 4, 4]
     assert (tmp_path / "output" / "run_metadata.json").exists()
+
+
+def test_predict_entrypoint_computes_metrics(tmp_path):
+    config, checkpoint = _write_tiny_checkpoint(tmp_path)
+    rng = np.random.default_rng(0)
+    reference = rng.normal(scale=0.1, size=(600, N_ATOMS, 3)).astype(np.float32)
+    reference_path = tmp_path / "reference.npy"
+    np.save(reference_path, reference)
+
+    output = tmp_path / "output"
+    result = _run_predict(
+        config,
+        checkpoint,
+        output,
+        ["--reference_path", str(reference_path)],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    metrics_path = output / "metrics.json"
+    assert metrics_path.exists()
+    metrics = json.loads(metrics_path.read_text())
+    assert metrics["final_step"] == 2
+    assert np.isfinite(metrics["msd_Li"])
+    assert np.isfinite(metrics["rdf_mae"])
 
 
 @pytest.fixture(scope="module")

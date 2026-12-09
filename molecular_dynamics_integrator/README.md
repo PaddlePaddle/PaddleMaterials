@@ -144,15 +144,18 @@ python molecular_dynamics_integrator/predict.py \
 `--solver` or `--seed` to override the values from the config.
 
 Trajectory metrics (MSD of Li and of the framework, RDF error) are computed by
-`IntegratorSampler.compute_metric`:
+`IntegratorSampler.compute_metric`. Pass `--reference_path` to the inference
+script; the metrics are written to `metrics.json` in the output directory:
 
 ```bash
-python molecular_dynamics_integrator/evaluate.py \
-    --prediction results/trajectory.npy \
-    --reference path/to/reference.npy \
-    --structure molecular_dynamics_integrator/example_data/initial_structure.npz \
-    --output metrics.json
+python molecular_dynamics_integrator/predict.py \
+    --model_name='liflow_universal' \
+    --input_path='molecular_dynamics_integrator/example_data/initial_structure.npz' \
+    --output_path='results' \
+    --reference_path='path/to/reference.npy'
 ```
+
+Use `--metrics_output` to write the metrics to a different JSON path.
 
 ## Citation
 

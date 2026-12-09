@@ -57,6 +57,14 @@ def build_parser():
         default="results",
         help="Directory used to save the generated trajectory.",
     )
+    parser.add_argument(
+        "--reference_path",
+        help="Optional reference trajectory .npy used to compute metrics.",
+    )
+    parser.add_argument(
+        "--metrics_output",
+        help="Metrics JSON path; defaults to <output_path>/metrics.json.",
+    )
     parser.add_argument("--temperature", type=float)
     parser.add_argument("--steps", type=int)
     parser.add_argument("--flow_steps", type=int)
@@ -74,6 +82,8 @@ def parse_args(argv=None):
         parser.error("--weights_name can only be used with --model_name")
     if args.config_path is not None and args.checkpoint_path is None:
         parser.error("--checkpoint_path is required with --config_path")
+    if args.metrics_output is not None and args.reference_path is None:
+        parser.error("--metrics_output requires --reference_path")
     if any(value.startswith("-") or "=" not in value for value in config_overrides):
         parser.error("unrecognized arguments: " + " ".join(config_overrides))
     return args, config_overrides
@@ -192,6 +202,19 @@ def main():
         },
     )
     print(f"Saved trajectory to {trajectory_path}")
+
+    if args.reference_path is not None:
+        reference = np.load(args.reference_path)
+        metrics = sampler.compute_metric(
+            trajectory, reference, atomic_numbers, lattice
+        )
+        metrics_path = args.metrics_output or osp.join(
+            args.output_path, "metrics.json"
+        )
+        metrics_dir = osp.dirname(osp.abspath(metrics_path))
+        os.makedirs(metrics_dir, exist_ok=True)
+        write_json(metrics_path, metrics)
+        print(f"Saved metrics to {metrics_path}")
 
 
 if __name__ == "__main__":
