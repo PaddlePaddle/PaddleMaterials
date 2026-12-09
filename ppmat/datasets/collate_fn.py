@@ -91,6 +91,38 @@ class DefaultCollator(object):
         )
 
 
+class DeepHCollator(DefaultCollator):
+    """Reuse DefaultCollator/Batch and offset only the LCMP-specific indices."""
+
+    def __call__(self, batch):
+        lcmp_keys = ("sub_atom_idx", "sub_edge_idx", "sub_edge_ang", "sub_index")
+        graphs = [
+            Data(
+                num_nodes=sample.num_nodes,
+                **{key: value for key, value in sample if key not in lcmp_keys},
+            )
+            for sample in batch
+        ]
+        data = super().__call__(graphs).to_dict()
+        node_offsets = np.cumsum([0] + [sample.num_nodes for sample in batch[:-1]])
+        edge_offsets = np.cumsum([0] + [sample.num_edges for sample in batch[:-1]])
+        for key in lcmp_keys:
+            offsets = node_offsets if key == "sub_atom_idx" else edge_offsets
+            factor = 2 if key == "sub_index" else 1
+            data[key] = np.concatenate(
+                [
+                    np.asarray(sample[key])
+                    + (factor * offset if key != "sub_edge_ang" else 0)
+                    for sample, offset in zip(batch, offsets)
+                ],
+                axis=0,
+            )
+        return {
+            key: paddle.to_tensor(value) if isinstance(value, np.ndarray) else value
+            for key, value in data.items()
+        }
+
+
 class RadiusGraphCollator:
     """Collate PGL radius graphs and offset their edge-based triplet indices."""
 

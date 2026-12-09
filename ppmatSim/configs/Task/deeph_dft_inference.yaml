@@ -1,0 +1,13 @@
+_target_: ppmat.calculator.deeph.DeepHDFTInferenceTask
+hamiltonian_cfg: {}
+build_graph_cfg:
+  __class_name__: DeepHGraphConverter
+  __init_params__:
+    num_l: 5
+    radius: -1.0
+    max_num_nbr: 0
+    default_dtype: float32
+    create_from_DFT: true
+output_dir: deeph_dft_results
+run_dft: true
+processed_dirs: null

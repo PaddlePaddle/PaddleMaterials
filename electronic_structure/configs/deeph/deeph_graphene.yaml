@@ -1,0 +1,111 @@
+Global:
+  do_train: true
+  do_eval: true
+  do_test: true
+Predict:
+  eval_with_no_grad: true
+Trainer:
+  max_epochs: 5
+  seed: 42
+  output_dir: ./output/deeph_graphene
+  save_freq: 1
+  log_freq: 1
+  start_eval_epoch: 0
+  eval_freq: 1
+  pretrained_model_path: null
+  pretrained_weight_name: null
+  resume_from_checkpoint: null
+  use_amp: false
+  amp_level: O1
+  eval_with_no_grad: true
+  gradient_accumulation_steps: 1
+  best_metric_indicator: eval_loss
+  name_for_best_metric: loss
+  greater_is_better: false
+  compute_metric_during_train: false
+  metric_strategy_during_eval: epoch
+  use_visualdl: false
+  use_wandb: false
+  use_tensorboard: false
+Model:
+  __class_name__: DeepHHamiltonian
+  __init_params__:
+    num_species: 1
+    species: [6]
+    in_atom_fea_len: 64
+    in_edge_fea_len: 128
+    num_orbital: 169
+    num_l: 5
+    gauss_stop: 6.0
+    if_exp: true
+    normalization: LayerNorm
+    target_name: label
+Optimizer:
+  __class_name__: Adam
+  __init_params__:
+    lr: 0.001
+    weight_decay: 0.0
+    beta1: 0.9
+    beta2: 0.999
+    epsilon: 1.0e-08
+  clip_norm_global: 4.2
+Execution:
+  backend: eager
+Dataset:
+  train:
+    dataset: &deeph_dataset
+      __class_name__: HamiltonianDataset
+      __init_params__: &deeph_dataset_params
+        path: ./data/deeph/graphene/processed
+        split: train
+        split_file: null
+        build_structure_cfg:
+          format: ase_atoms
+          primitive: false
+          niggli: false
+          canocial: false
+          num_cpus: 1
+        hamiltonian_cfg: {}
+        build_graph_cfg:
+          __class_name__: DeepHGraphConverter
+          __init_params__:
+            radius: 6.0
+            num_l: ${Model.__init_params__.num_l}
+            max_num_nbr: 0
+            default_dtype: float32
+            create_from_DFT: false
+            neighbor_cfg:
+              cutoff: 6.0
+              pbc: [1, 1, 1]
+              eps: 1.0e-08
+    sampler: &deeph_train_sampler
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: true
+        drop_last: false
+        batch_size: 1
+    loader: &deeph_loader
+      num_workers: 0
+      use_shared_memory: false
+      collate_fn: DeepHCollator
+  val:
+    dataset:
+      <<: *deeph_dataset
+      __init_params__:
+        <<: *deeph_dataset_params
+        split: val
+    sampler: &deeph_eval_sampler
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: false
+        drop_last: false
+        batch_size: 1
+    loader: *deeph_loader
+  test:
+    dataset:
+      <<: *deeph_dataset
+      __init_params__:
+        <<: *deeph_dataset_params
+        split: test
+    sampler: *deeph_eval_sampler
+    loader: *deeph_loader
