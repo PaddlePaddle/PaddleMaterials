@@ -360,6 +360,8 @@ CHGNet 和 MatterSim M3GNet 的某一属性在整批没有标签时，生产模�
 （ML2DDB）以及固定 batch 计时与加速比。metric 列按 metric1、metric2…位置展开，
 每组的「名称」列写出该权重实际使用的字段；推理加速比在 loss 或任意一个
 metric／原始输出通过时采纳，没有任何通过项时保留「精度未通过，倍率不采用」。
+ML2DDB 等仅采样输出对照的权重，推理判定列显示原始输出一致性的整体结论，
+并同样展示耗时比作为参考。
 
 ```bash
 python -m pip install -r benchmark/cinn/requirements-report.txt

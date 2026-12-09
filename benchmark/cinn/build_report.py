@@ -11,8 +11,9 @@ is a single-sheet workbook with one row per registered weight:
   raw sampling-output parity (ML2DDB) and warm timing/speedup.
 
 The inference speedup is adopted when the loss comparison *or* any metric /
-raw-output comparison passes.  Rows without a single passing item keep the
-"not adopted" note.
+raw-output comparison passes.  Sampling-only weights (ML2DDB) additionally
+show their timing ratio as a reference, with the raw-output parity verdict in
+the inference verdict column.
 """
 
 from __future__ import annotations
@@ -309,7 +310,7 @@ def backend_loss(roots, case: str, mode: str, backend: str):
 def inference_speed(row, eager, cinn):
     if not row:
         return "未请求推理"
-    if any_inference_pass(row):
+    if any_inference_pass(row) or row.get("comparison_kind") == "sample_output_parity":
         speedup = row.get("speedup")
         if is_number(speedup):
             return speedup
@@ -453,6 +454,8 @@ def build_rows(models, metadata, comparisons, roots):
             loss_verdict = infer.get("loss_accuracy")
             if loss_verdict == "not_required":
                 loss_verdict = "not_assessed"
+            if infer.get("comparison_kind") == "sample_output_parity":
+                loss_verdict = infer.get("status")
 
         loss_detail = worst_field(infer.get("loss")) if infer else None
 
