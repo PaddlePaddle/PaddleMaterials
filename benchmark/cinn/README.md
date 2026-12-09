@@ -382,17 +382,15 @@ batch 判定。`--retest-dir` 可选，用于让后续复测结果覆盖固定 b
 
 ### 一键复现脚本
 
-`reproduce_report.sh` 按顺序执行上述准备、固定 batch、整轮训练与报告生成步骤，适合在
-新机器上直接复现完整表格：
+`reproduce_report.sh` 按顺序执行上述准备、固定 batch、整轮训练与报告生成步骤：
 
 ```bash
-./benchmark/cinn/reproduce_report.sh --work-dir "$CINN_WORK" --gpus 0
+./benchmark/cinn/reproduce_report.sh
 ```
 
-`--models`/`--dataset` 只测选定权重（如只跑单个 MEGNet 冒烟验证），`--skip-epoch` 只跑
-固定 batch，`--resume` 断点续测，`--skip-prepare` 复用已准备好的输入与清单，
-`--setup-venv` 在工作目录创建并安装虚拟环境，`--dry-run` 只打印将要执行的命令。
-注意精度超限时批测入口按设计返回退出码 1，脚本会容忍该退出码并继续生成报告。
+工作目录默认为 `./output/cinn-reproduce`，可用 `CINN_WORK` 修改；GPU 默认 `0`，可用
+`CINN_GPUS` 修改（如 `CINN_GPUS=0,1`）。精度超限时批测入口按设计返回退出码 1，脚本会
+容忍该退出码并继续生成报告。环境与依赖安装见上文“在新机器复现全量批测”。
 
 ## 输出与本地保存
 
