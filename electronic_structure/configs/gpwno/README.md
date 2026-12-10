@@ -185,28 +185,30 @@ python electronic_structure/train.py -c electronic_structure/configs/gpwno/gpwno
 
 ### Prediction
 
-Use a model name from the results table to download its configuration and weights
-automatically:
+Run from the repository root. Download and extract the pretrained QM9 weights,
+then use the repository configuration with the bundled methane molecule:
 
 ```bash
+mkdir -p pretrained
+curl --fail --location \
+  https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/gpwno/gpwno_qm9.zip \
+  --output pretrained/gpwno_qm9.zip
+unzip -o pretrained/gpwno_qm9.zip -d pretrained
+
 python electronic_structure/predict.py \
-  --model_name gpwno_md17_ethane \
-  --weights_name best.pdparams \
-  --input_path path/to/molecule.mol \
+  --config_path electronic_structure/configs/gpwno/gpwno_qm9.yaml \
+  --checkpoint_path pretrained/gpwno_qm9/checkpoints/best.pdparams \
   --input_format mol \
-  --output_path ./results
+  --input_path electronic_structure/example_data/methane.mol \
+  --grid_shape 8 \
+  --grid_batch_size 4096 \
+  --output_path output/gpwno_qm9/methane \
+  --save_html
 ```
 
-For a custom checkpoint, provide its local configuration and weight paths:
-
-```bash
-python electronic_structure/predict.py \
-  --config_path electronic_structure/configs/gpwno/gpwno_md17_ethane.yaml \
-  --checkpoint_path path/to/model.pdparams \
-  --input_path path/to/molecule.mol \
-  --input_format mol \
-  --output_path ./results
-```
+The output directory contains `methane_pred.cube` and `methane_pred.html`.
+Increase `--grid_shape` for a denser grid. For another checkpoint, provide its
+matching configuration and weight paths.
 
 ---
 
