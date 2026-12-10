@@ -4,52 +4,46 @@
 
 ## Abstract
 
-SevenNet is an equivariant graph neural network for interatomic potentials. It uses atomic species and periodic neighborhoods to predict total energy, with forces and stresses obtained by differentiating the energy. This integration provides the standard PaddleMaterials training and prediction interfaces.
+SevenNet is an equivariant graph neural network for interatomic potentials. Atomic species and periodic neighborhoods are used to predict total energy. Forces and stresses are obtained by differentiating the energy with respect to atomic coordinates and strain. This implementation supports the standard PaddleMaterials training and prediction interfaces.
 
 ## Datasets
 
 ### MPF
 
-[MPF.2021.2.8](https://figshare.com/articles/dataset/MPF_2021_2_8/19470599) contains 187,687 structures from 62,783 materials, covering 89 elements. The local material-grouped split uses seed 1:
+[MPF.2021.2.8](https://figshare.com/articles/dataset/MPF_2021_2_8/19470599) contains 187,687 structures from 62,783 materials and covers 89 elements. Each structure includes energy, force and stress labels. A material-grouped partition with seed 1 is used for the conversion check:
 
-| Dataset | Train | Validation | Test |
-| --- | --- | --- | --- |
-| MPF.2021.2.8 | 168,909 | 9,388 | 9,390 |
+| Split | Size |
+| --- | ---: |
+| Train | 168,909 |
+| Val | 9,388 |
+| Test | 9,390 |
+| **Total** | **187,687** |
 
-Weight conversion is evaluated on 256 validation structures from different materials, covering 86 elements. Two additional large-force structures are reported separately. Cartesian orientations are preserved, and raw VASP stresses are converted from kbar to tensile-positive GPa by multiplying by -0.1 once. This split differs from the authors' original split. Released weights may have seen these structures during training, so the reported MAE is a migration check rather than an independent paper benchmark.
+The reported results use 256 structures from the validation partition, covering 86 elements. Two additional large-force structures are evaluated separately. Cartesian orientations are preserved. Raw VASP stress labels are converted once from kbar to tensile-positive GPa by multiplying by -0.1. This reconstructed partition differs from the authors' original split and may overlap the checkpoint's pretraining data; the reported MAE is a migration check rather than an independent paper benchmark.
 
 ### MPtrj
 
-The [MPtrj dataset](https://figshare.com/articles/dataset/Materials_Project_Trjectory_MPtrj_Dataset/23713842) provides crystal structures with energy, force and stress labels. The example training configuration reuses `MPTrjDataset` and its existing structure and graph caches. Download the [PaddleMaterials dataset archive](https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mptrj/MPtrj_2022.9_full.zip) and extract it under `data/MPtrj_2022.9_full/` to obtain `train.json`, `val.json` and `test.json`. The standard dataset interface uses energy per atom in eV/atom, forces in eV/Angstrom and tensile-positive stresses in GPa. MPtrj is used for the example training workflow; the conversion results below use MPF.
+The [MPtrj dataset](https://figshare.com/articles/dataset/Materials_Project_Trjectory_MPtrj_Dataset/23713842) provides crystal structures with energy, force and stress labels. Download the [PaddleMaterials archive](https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mptrj/MPtrj_2022.9_full.zip) and extract it under `data/MPtrj_2022.9_full/` to obtain `train.json`, `val.json` and `test.json`.
+
+The example training configuration uses the existing `MPTrjDataset` structure and graph caches. Labels follow the standard interface: energy per atom in eV/atom, force in eV/Angstrom and tensile-positive stress in GPa. MPtrj is used for the example training workflow; the results below are evaluated on MPF.
 
 ## Model
 
-SevenNet reuses the repository's e3nn tensor products, linear layers, spherical harmonics, activations and fully connected networks, as well as its scatter and loss functions. Periodic graphs use `FindPointsInSpheres`; training and prediction use `BaseTrainer` and `PotentialPredictor`. The `forward`, `_forward` and `predict` methods follow the existing model interfaces. Public e3nn modules are unchanged; the necessary feature selection is confined to the existing SevenNet gate layer.
+SevenNet represents periodic structures as graphs of atoms and their neighbors within a cutoff radius. Equivariant message-passing layers update atomic features, and the readout sums atomic contributions to obtain total energy. Energy derivatives provide forces and stresses.
 
-The converted checkpoint is **SevenNet-0 (22May2024)** with 842,623 parameters, five interaction blocks, `lmax=2` and a 5 Angstrom cutoff. Use the configuration shipped with this checkpoint for inference. The [example training configuration](./sevennet_mptrj.yaml) is a separate, smaller model with 32 channels, three interaction blocks, `lmax=1` and a 4.5 Angstrom cutoff. All training parameters remain in that YAML.
+The model reuses the repository's e3nn layers, scatter operations, loss functions and `FindPointsInSpheres` graph construction. Training and inference use `BaseTrainer` and `PotentialPredictor`. Public e3nn modules are unchanged.
+
+The converted **SevenNet-0 (22May2024)** checkpoint has 842,623 parameters, five interaction blocks, `lmax=2` and a 5 Angstrom cutoff. Its paired configuration is included in the weight archive. The separate [MPtrj training example](./sevennet_mptrj.yaml) uses 32 channels, three interaction blocks, `lmax=1` and a 4.5 Angstrom cutoff; it must not be used to load the converted checkpoint.
 
 ## Results
 
-The following results compare the official PyTorch checkpoint with its Paddle conversion on the same 256 MPF validation structures in float32. The weights were converted without retraining or parameter updates.
+| Model Name | Dataset | Property | MAE | GPUs | Training time | Config | Checkpoint / Log |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| sevennet0_22may2024 | MPF, 256 validation structures | Energy (eV/atom) | 0.009667383 | 1 | Pretrained weight conversion | [config](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699) | [checkpoint / log](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699) |
+| sevennet0_22may2024 | MPF, 256 validation structures | Force (eV/Angstrom) | 0.037297740 | 1 | Pretrained weight conversion | [config](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699) | [checkpoint / log](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699) |
+| sevennet0_22may2024 | MPF, 256 validation structures | Stress (GPa) | 0.25384761 | 1 | Pretrained weight conversion | [config](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699) | [checkpoint / log](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699) |
 
-| Model Name | Dataset | Energy MAE (eV/atom) | Force MAE (eV/Angstrom) | Stress MAE (GPa) | GPUs | Training time | Config | Checkpoint / Log |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SevenNet-0 PyTorch (22May2024) | MPF, 256 validation structures | 0.009667357 | 0.037297744 | 0.25384758 | 1 (inference) | Not retrained | Official checkpoint configuration | [Official release](https://github.com/MDIL-SNU/SevenNet); reference outputs in verification package |
-| SevenNet-0 Paddle | Same structures | 0.009667383 | 0.037297740 | 0.25384761 | 1 (inference) | Not retrained | `sevennet0_22may2024/sevennet0_22may2024.yaml` in weight package | [Checkpoint, validation data and logs](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699), extraction code: `6699` |
-
-Energy MAE is computed per atom, force MAE over Cartesian components, and stress MAE over six independent components. These are conversion results, not results from a new full-dataset training run. The official checkpoint's epoch metadata is 493; no new 450-epoch run is claimed.
-
-| Property | Maximum absolute PyTorch/Paddle difference | Absolute tolerance |
-| --- | --- | --- |
-| Energy per atom (eV/atom) | 1.27157e-6 | 1e-4 |
-| Force (eV/Angstrom) | 2.28882e-5 | 1e-4 |
-| Stress (GPa) | 3.05176e-5 | 1e-3 |
-
-All 256 validation structures satisfy these tolerances. The two additional large-force structures have two force components exceeding the absolute tolerance, with a maximum difference of 1.22070e-4 eV/Angstrom. These exceptions are retained in the verification package. All 70 checkpoint entries load without parameter differences. Regression verification passed 20 SevenNet/scatter checks and 25 existing SphereNet/CHGNet checks.
-
-Download the [materials archive](https://pan.baidu.com/s/1m6W3oWy7fFgF_Jhb5gIF8Q?pwd=6699) from Baidu Netdisk with extraction code `6699`. Extract the downloaded archive to obtain `sevennet0_22may2024.zip` (Paddle weights and paired configuration) and `sevennet0_22may2024_verification.zip` (validation inputs, both prediction arrays, metrics and logs).
-
-The normalized weight package has been tested through the unchanged registry, downloader, configuration resolver, weight loader and PotentialPredictor using a temporary loopback URL. The Baidu Netdisk link supports manual download; automatic model registration still requires a direct ZIP download URL from the maintainers. Use the local-checkpoint prediction command below until that URL is available. Earlier 9,390-structure reports are not results of this candidate.
+> **Note:** Converted-weight results on 256 MPF validation structures; stress MAE uses six independent components. Two additional large-force cases contain two force components exceeding 1e-4 eV/Angstrom; details are in the verification archive.
 
 ### Training
 
