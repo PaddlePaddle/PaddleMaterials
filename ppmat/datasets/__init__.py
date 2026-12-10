@@ -30,6 +30,7 @@ from paddle.io import DataLoader
 from paddle.io import DistributedBatchSampler  # noqa
 
 from ppmat.datasets import collate_fn
+from ppmat.datasets.binarymixture_dataset import BinaryMixtureDataset
 from ppmat.datasets.density_dataset import DensityDataset
 from ppmat.datasets.density_dataset import MD17DensityDataset
 from ppmat.datasets.density_dataset import MPCubicDensityDataset
@@ -78,6 +79,7 @@ __all__ = [
     "MD17DensityDataset",
     "SFINDataset",
     "OMol25Dataset",
+    "BinaryMixtureDataset",
     "MD17Dataset",
 ]
 

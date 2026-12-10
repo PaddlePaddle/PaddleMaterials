@@ -20,7 +20,9 @@ from collections.abc import Sequence
 import pandas as pd
 from tqdm import tqdm
 
+from ppmat.datasets.binarymixture_dataset import build_mixture
 from ppmat.datasets.build_molecule import BuildMolecule
+from ppmat.datasets.build_solvent import BuildSolvent
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.predictor.base import BasePredictor
 from ppmat.utils import logger
@@ -88,6 +90,37 @@ class PropertyPredictor(BasePredictor):
     def from_molecule(self, molecule):
         data = self.graph_converter(molecule)
         return self._run_model(data)
+
+    def from_mixture(self, data1, data2, x1):
+        """Predict one mixture from prebuilt solvent data."""
+        return self._run_model(build_mixture(data1, data2, x1))
+
+    def from_mixture_csv(self, csv_path, save_path=None):
+        """Predict log activity coefficients for SMILES pairs in a CSV."""
+        records = pd.read_csv(csv_path)
+        build_solvent = BuildSolvent(
+            self.graph_converter_fn,
+            self.predict_config.get("build_molecule_cfg"),
+        )
+        solvents = {}
+        predictions = []
+        for row in tqdm(
+            records.itertuples(index=False), total=len(records), desc="Predict"
+        ):
+            for smiles in (row.smiles1, row.smiles2):
+                if smiles not in solvents:
+                    solvents[smiles] = build_solvent(smiles)
+            result = self.from_mixture(
+                solvents[row.smiles1], solvents[row.smiles2], row.x1
+            )
+            predictions.append(result[self.model.property_name])
+        predictions = pd.DataFrame(predictions, columns=["ln_gamma1", "ln_gamma2"])
+        results = records.copy()
+        results[predictions.columns] = predictions
+        if save_path is not None:
+            results.to_csv(save_path, index=False)
+            logger.info(f"Saved prediction results to {save_path}")
+        return results
 
     def from_cif_file(self, cif_file_path, save_path=None):
         """Predict crystal properties from CIF file(s).
