@@ -94,3 +94,21 @@ def test_manifest_reconstructs_saved_rows_and_protects_existing_files():
 def test_invalid_fold_is_rejected(fold):
     with pytest.raises(ValueError, match="fold"):
         split_binary_activity(activity_records(), fold=fold)
+
+
+def test_missing_split_files_can_be_restored_without_overwriting(tmp_path):
+    source = tmp_path / "source.csv"
+    output = tmp_path / "fold_0"
+    activity_records().to_csv(source, index=False)
+    prepare_splits(source, output)
+    before = {path.name: path.read_bytes() for path in output.iterdir()}
+
+    (output / "val.csv").unlink()
+    prepare_splits(source, output, reuse_existing=True)
+    assert {path.name: path.read_bytes() for path in output.iterdir()} == before
+
+    (output / "val.csv").unlink()
+    with pytest.raises(FileExistsError, match="differs"):
+        prepare_splits(source, output, seed=42, reuse_existing=True)
+    assert not (output / "val.csv").exists()
+    assert (output / "train.csv").read_bytes() == before["train.csv"]

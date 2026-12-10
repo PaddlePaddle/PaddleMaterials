@@ -77,6 +77,11 @@ Dataset:
       __class_name__: BinaryMixtureDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/train.csv
+        split_cfg: &activity_split
+          input_path: ./data/binary_activity/output_binary_with_inf_all.csv
+          mode: comp_inter
+          fold: 0
+          seed: 2021
         solvent_list_path: ./data/binary_activity/solvent_list.csv
         property_names: [solv1_gamma, solv2_gamma]
         vocab: ${Vocabulary}
@@ -97,6 +102,7 @@ Dataset:
       __class_name__: BinaryMixtureDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/val.csv
+        split_cfg: *activity_split
         solvent_list_path: ./data/binary_activity/solvent_list.csv
         property_names: [solv1_gamma, solv2_gamma]
         vocab: ${Vocabulary}

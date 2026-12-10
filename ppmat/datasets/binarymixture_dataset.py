@@ -23,18 +23,19 @@ from typing import Callable
 from typing import Dict
 from typing import Optional
 
+import numpy as np
 import paddle
 import paddle.distributed as dist
-import numpy as np
 import pandas as pd
 from paddle.io import Dataset
 
-from ppmat.datasets.custom_data_type import ConcatNumpyWarper
 from ppmat.datasets.build_solvent import BuildSolvent
+from ppmat.datasets.custom_data_type import ConcatNumpyWarper
 from ppmat.models import build_graph_converter
 from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils.download import DATASETS_HOME
+from ppmat.utils.misc import RankZeroOnly
 from ppmat.utils.misc import is_equal
 from ppmat.vocab import build_vocab
 
@@ -67,12 +68,14 @@ class BinaryMixtureDataset(Dataset):
     Args:
         path: Path to the binary activity CSV. If it does not exist, the
             dataset will be downloaded.
+        split_cfg: Options for preparing missing train/validation CSVs.
         solvent_list_path: Path to the solvent metadata CSV. Defaults to a
             ``solvent_list.csv`` sibling of ``path``.
         vocab: Vocabulary package provided by the shared vocabulary builder.
         build_molecule_cfg: Options for BuildMolecule. Defaults to SMILES.
         build_graph_cfg: Config for building molecular graphs.
-        property_names: CSV columns to expose as labels. Defaults to both activity coefficients.
+        property_names: CSV columns to expose as labels. Defaults to both activity
+            coefficients.
         transforms: Optional transform applied to each assembled sample.
         filter_unvalid: Exclude rows with nonfinite selected labels.
         cache_path: Directory for cached molecular graphs. Defaults to a
@@ -100,9 +103,39 @@ class BinaryMixtureDataset(Dataset):
         cache_path: Optional[str] = None,
         overwrite: bool = False,
         filter_unvalid: bool = True,
+        split_cfg: Optional[Dict] = None,
     ):
         super().__init__()
         vocab = build_vocab(vocab)
+
+        if split_cfg is not None and osp.basename(path) in ("train.csv", "val.csv"):
+            from ppmat.datasets.split_binary_activity_data import prepare_splits
+
+            missing = [not osp.exists(path)]
+            if dist.is_initialized():
+                dist.broadcast_object_list(missing, src=0)
+            if missing[0]:
+                split_cfg = dict(split_cfg)
+                input_path = split_cfg.pop("input_path")
+                input_name = osp.basename(input_path)
+                logger.message("The dataset split is not found. Preparing it now.")
+                if not osp.exists(input_path):
+                    if input_name not in self.md5:
+                        raise FileNotFoundError(input_path)
+                    input_path = download.get_path_from_url(
+                        self.url + input_name,
+                        osp.dirname(input_path) or ".",
+                        md5sum=self.md5[input_name],
+                        decompress=False,
+                    )
+                with RankZeroOnly() as is_master:
+                    if is_master:
+                        prepare_splits(
+                            input_path,
+                            osp.dirname(path),
+                            reuse_existing=True,
+                            **split_cfg,
+                        )
 
         if not osp.exists(path):
             if osp.basename(path) not in self.md5:
@@ -181,9 +214,11 @@ class BinaryMixtureDataset(Dataset):
         self.num_solvents = len(self.solvent_ids)
 
         # Resolve the two cached-solvent indices once for each row.
-        self.mixture_indices = self.row_data[["solv1", "solv2"]].replace(
-            self.solvent_index
-        ).to_numpy(dtype=np.int64)
+        self.mixture_indices = (
+            self.row_data[["solv1", "solv2"]]
+            .replace(self.solvent_index)
+            .to_numpy(dtype=np.int64)
+        )
         self.compositions = self.row_data["solv1_x"].to_numpy()
         graph_cache_path = osp.join(self.cache_path, "graphs")
         self.graphs = [
@@ -252,7 +287,9 @@ class BinaryMixtureDataset(Dataset):
         }
 
     def filter_unvalid_by_property(self):
-        valid = np.isfinite(np.column_stack(list(self.property_data.values()))).all(axis=1)
+        valid = np.isfinite(np.column_stack(list(self.property_data.values()))).all(
+            axis=1
+        )
         self.row_data = self.row_data.loc[valid].reset_index(drop=True)
         self.property_data = {
             name: values[valid] for name, values in self.property_data.items()
@@ -292,7 +329,10 @@ class BinaryMixtureDataset(Dataset):
             self.compositions[idx],
         )
         data.update(
-            {name: np.asarray([values[idx]], dtype=np.float32) for name, values in self.property_data.items()}
+            {
+                name: np.asarray([values[idx]], dtype=np.float32)
+                for name, values in self.property_data.items()
+            }
         )
         if all(name in self.property_data for name in self.activity_properties):
             data["gamma"] = np.asarray(

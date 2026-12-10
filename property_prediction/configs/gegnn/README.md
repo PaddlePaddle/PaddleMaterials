@@ -18,7 +18,7 @@ Five-fold validation MAE for the one-edge-feature configuration is 0.024247.
 
 ## Training
 
-Prepare the binaryGamma composition split using the [split script](../../../ppmat/datasets/split_binary_activity_data.py).
+The first run downloads binaryGamma and prepares the composition split (fold 0). Other folds can be prepared with the [split script](../../../ppmat/datasets/split_binary_activity_data.py).
 
 ```bash
 python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity.yaml

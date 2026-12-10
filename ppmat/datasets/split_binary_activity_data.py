@@ -32,6 +32,7 @@ another fold. The system-extra mode holds out entire solvent pairs.
 import argparse
 import hashlib
 import json
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -73,7 +74,13 @@ def split_binary_activity(data, mode="comp_inter", fold=0, num_splits=5, seed=20
 
 
 def prepare_splits(
-    input_path, output_dir, mode="comp_inter", fold=0, num_splits=5, seed=2021
+    input_path,
+    output_dir,
+    mode="comp_inter",
+    fold=0,
+    num_splits=5,
+    seed=2021,
+    reuse_existing=False,
 ):
     """Write train/validation CSVs and a source/split manifest."""
     input_path, output_dir = Path(input_path), Path(output_dir)
@@ -90,12 +97,10 @@ def prepare_splits(
     train, val = split_binary_activity(data, mode, fold, num_splits, seed)
     output_dir.mkdir(parents=True, exist_ok=True)
     targets = [output_dir / name for name in ("train.csv", "val.csv", "split.json")]
-    if any(path.exists() for path in targets):
+    if not reuse_existing and any(path.exists() for path in targets):
         raise FileExistsError(
             f"Split files already exist in {output_dir}; use a new output directory."
         )
-    data.iloc[train].to_csv(targets[0], index=False)
-    data.iloc[val].to_csv(targets[1], index=False)
     manifest = {
         "source_file": input_path.name,
         "source_sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
@@ -107,7 +112,21 @@ def prepare_splits(
         "train_indices": train.tolist(),
         "val_indices": val.tolist(),
     }
-    targets[2].write_text(json.dumps(manifest, indent=2) + "\n")
+    # Stage the split before publishing any missing files. Existing files must
+    # agree with the requested split before a partial split is completed.
+    with tempfile.TemporaryDirectory(dir=output_dir) as directory:
+        staged = [Path(directory) / target.name for target in targets]
+        data.iloc[train].to_csv(staged[0], index=False)
+        data.iloc[val].to_csv(staged[1], index=False)
+        staged[2].write_text(json.dumps(manifest, indent=2) + "\n")
+        for source, target in zip(staged, targets):
+            if target.exists() and source.read_bytes() != target.read_bytes():
+                raise FileExistsError(
+                    f"Existing split file {target} differs from the requested split."
+                )
+        for source, target in zip(staged, targets):
+            if not target.exists():
+                source.replace(target)
     return manifest
 
 
