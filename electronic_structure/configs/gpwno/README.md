@@ -204,17 +204,6 @@ python electronic_structure/predict.py \
   --output_path output/gpwno_mol
 ```
 
-Notes:
-
-- Run commands from the repository root. Registered models download their
-  configuration, weights, and atom vocabulary automatically.
-- Replace `path/to/*.pdparams` and the input path in the custom-checkpoint example
-  with local files.
-- `--output_path` is an output directory and receives the predicted CUBE;
-  `--save_html` also writes an interactive visualization.
-- `--grid_shape` controls the molecular grid resolution, while
-  `--grid_batch_size` limits grid points per forward pass.
-
 ---
 
 ## Citation
