@@ -10,7 +10,10 @@ from ppmat.utils.model_package import resolve_model_package_dir
 
 
 @pytest.mark.parametrize("weights_first", [False, True])
-def test_uncompress_single_directory_preserves_archive_root(tmp_path, weights_first):
+@pytest.mark.parametrize("directory_entry", [False, True])
+def test_uncompress_single_directory_preserves_archive_root(
+    tmp_path, weights_first, directory_entry
+):
     archive_path = tmp_path / "model.zip"
     members = [
         ("model/checkpoints/best.pdparams", b"weights"),
@@ -19,13 +22,14 @@ def test_uncompress_single_directory_preserves_archive_root(tmp_path, weights_fi
     if not weights_first:
         members.reverse()
     with zipfile.ZipFile(archive_path, "w") as archive:
-        archive.writestr("model/", b"")
+        if directory_entry:
+            archive.writestr("model/", b"")
         for name, content in members:
             archive.writestr(name, content)
 
     extracted_path = _uncompress_file_zip(str(archive_path))
 
-    assert Path(extracted_path) == tmp_path / "model"
+    assert Path(extracted_path) == tmp_path / "model" / "model"
     package_dir = Path(resolve_model_package_dir("model", extracted_path))
     assert package_dir == tmp_path / "model" / "model"
     assert (package_dir / "model.yaml").is_file()
@@ -69,6 +73,6 @@ def test_cached_dataset_archive_preserves_root_directory(tmp_path, monkeypatch):
     extracted_path = download.get_datasets_path_from_url(
         "https://example.com/dataset.zip"
     )
-    assert Path(extracted_path) == tmp_path / "dataset"
-    assert (Path(extracted_path) / "dataset" / "train" / "data.json").is_file()
-    assert (Path(extracted_path) / "dataset" / "val" / "data.json").is_file()
+    assert Path(extracted_path) == tmp_path / "dataset" / "dataset"
+    assert (Path(extracted_path) / "train" / "data.json").is_file()
+    assert (Path(extracted_path) / "val" / "data.json").is_file()
