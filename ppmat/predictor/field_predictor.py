@@ -15,10 +15,12 @@
 import os
 import os.path as osp
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 from cvve import GridSpec
+from cvve import Structure as CVVEStructure
 from tqdm import tqdm
 
 from ppmat.datasets.build_field import BuildField
@@ -93,6 +95,8 @@ class FieldPredictor(BasePredictor):
         grid_batch_size: int | None = None,
     ):
         """Predict a field from a structure on an explicit sampling grid."""
+        if isinstance(structures, CVVEStructure) and structures.lattice is None:
+            structures = replace(structures, lattice=grid.cell_vectors)
         graph = self.graph_converter_fn.from_structure(structures)
         data = {
             "graph": graph,
