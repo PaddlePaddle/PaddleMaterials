@@ -196,6 +196,7 @@ class ReinforceReward(paddle.nn.Layer):
         ltol=0.3,
         energy_calculator=None,
         phase_diagram_path=None,
+        invalid_reward=-1.0,
     ):
         super().__init__()
         from pymatgen.analysis.structure_matcher import StructureMatcher
@@ -206,14 +207,15 @@ class ReinforceReward(paddle.nn.Layer):
             )
         if reference_file_path is not None:
             reference_structures = _load_reference_structures(reference_file_path)
-        self.reference_structures = reference_structures
+        self.reference_structures = None
         self.reference_by_formula = defaultdict(list)
-        for structure in reference_structures or []:
-            self.reference_by_formula[structure.reduced_formula].append(structure)
+        if reference_structures is not None:
+            self.initialize_reference_structures(reference_structures)
         self.normalize_fn = normalize_fn
         self.eps = eps
         self.diversity_reference_size = diversity_reference_size
         self.seed = seed
+        self.invalid_reward = invalid_reward
         self.matcher = StructureMatcher(stol=stol, angle_tol=angle_tol, ltol=ltol)
 
         self.components = paddle.nn.LayerList(
@@ -222,6 +224,10 @@ class ReinforceReward(paddle.nn.Layer):
         self.required_metrics = set()
         for component in self.components:
             self.required_metrics.update(getattr(component, "required_metrics", []))
+        self.requires_reference_structures = bool(
+            self.required_metrics
+            & {"novel", "structure_diversity", "composition_diversity"}
+        )
 
         self.energy_provider = None
         if "e_above_hull" in self.required_metrics:
@@ -231,6 +237,16 @@ class ReinforceReward(paddle.nn.Layer):
             )
 
         object.__setattr__(self, "_reference_feature_cache", None)
+
+    def initialize_reference_structures(self, reference_structures):
+        """Bind reference structures once, preserving explicit reference inputs."""
+        if self.reference_structures is not None:
+            return
+        reference_by_formula = defaultdict(list)
+        for structure in reference_structures:
+            reference_by_formula[structure.reduced_formula].append(structure)
+        self.reference_by_formula = reference_by_formula
+        self.reference_structures = reference_structures
 
     @staticmethod
     def _build_component(cfg):
@@ -245,8 +261,23 @@ class ReinforceReward(paddle.nn.Layer):
         return _COMPONENT_REGISTRY[class_name](**init_params)
 
     def forward(self, gen_structures, vae=None, device=None):
+        if self.requires_reference_structures and self.reference_structures is None:
+            raise ValueError(
+                "Reference structures are not initialized. Use Trainer.train() "
+                "with an MP20Dataset or provide reference_structures or "
+                "reference_file_path explicitly."
+            )
+        valid_indices = [
+            index
+            for index, structure in enumerate(gen_structures)
+            if structure is not None
+        ]
+        if not valid_indices:
+            return paddle.full(
+                [len(gen_structures)], self.invalid_reward, dtype="float32"
+            )
         ctx = RewardContext(
-            gen_structures=gen_structures,
+            gen_structures=[gen_structures[index] for index in valid_indices],
             reference_structures=self.reference_structures or [],
             vae=vae,
             matcher=self.matcher,
@@ -256,14 +287,21 @@ class ReinforceReward(paddle.nn.Layer):
             diversity_reference_size=self.diversity_reference_size,
             seed=self.seed,
         )
-        total = paddle.zeros([len(gen_structures)], dtype="float32")
+        total = paddle.zeros([len(valid_indices)], dtype="float32")
         for component in self.components:
             total = total + component(ctx, device=device)
         object.__setattr__(
             self, "_reference_feature_cache", ctx.reference_feature_cache
         )
-        if paddle.isnan(total).any():
-            raise ValueError("NaN values found in rewards.")
+        if not paddle.isfinite(total).all():
+            raise ValueError("Non-finite values found in rewards.")
+        if len(valid_indices) != len(gen_structures):
+            floor = min(self.invalid_reward, float(total.min()))
+            total = paddle.scatter(
+                paddle.full([len(gen_structures)], floor, dtype="float32"),
+                paddle.to_tensor(valid_indices, dtype="int64"),
+                total,
+            )
         return total
 
     def normalize(self, rewards):

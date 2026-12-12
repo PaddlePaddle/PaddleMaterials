@@ -31,13 +31,14 @@ import numpy as np
 import paddle
 import paddle.nn as nn
 
+from ppmat.datasets.build_structure import BuildStructure
 from ppmat.models.chemeleon2.chemeleon2 import Chemeleon2LDMModule
 from ppmat.models.chemeleon2.common import to_dense_batch
 from ppmat.models.chemeleon2.common.utils import build_structure_array
-from ppmat.models.chemeleon2.rl_module.components import standardize
 from ppmat.models.chemeleon2.rl_module.reward import build_reward
 from ppmat.models.common.runtime import RuntimeMixin
 from ppmat.schedulers import build_scheduler
+from ppmat.utils import logger
 
 DEFAULT_RL_CONFIGS = {
     "clip_ratio": 0.001,
@@ -56,6 +57,7 @@ DEFAULT_SAMPLING_CONFIGS = {
 }
 
 _LOG_STD_MIN = 1e-8
+_MIN_LATTICE_VOLUME = 1e-2
 
 
 def _broadcast_mask(mask, x):
@@ -94,39 +96,6 @@ def _repeat_condition(value, times):
     return [value] * times
 
 
-def _safe_structure(data):
-    """Build a pymatgen structure with a well-conditioned lattice.
-
-    A frozen but imperfect VAE can decode a near-singular lattice, which makes
-    pymatgen's Niggli/LLL reduction in ``StructureMatcher`` either crash or run
-    for an extremely long time. Degenerate cells therefore fall back to a cubic
-    cell so the reward batch keeps a 1:1 alignment with the rollout batch.
-    """
-
-    from pymatgen.core import Element
-    from pymatgen.core import Lattice
-    from pymatgen.core import Structure
-
-    species = [
-        Element.from_Z(min(max(int(number), 1), 118)) for number in data["atom_types"]
-    ]
-    frac_coords = np.clip(np.asarray(data["frac_coords"], dtype="float64"), 0.0, 1.0)
-    lattice = np.asarray(data["lattice"], dtype="float64")
-
-    if np.all(np.isfinite(lattice)) and abs(np.linalg.det(lattice)) > 1e-2:
-        try:
-            return Structure(
-                Lattice(lattice), species, frac_coords, coords_are_cartesian=False
-            )
-        except Exception:
-            pass
-
-    edge = max(len(species), 1) ** (1.0 / 3.0)
-    return Structure(
-        Lattice.cubic(edge), species, frac_coords, coords_are_cartesian=False
-    )
-
-
 class Chemeleon2RLModule(RuntimeMixin, nn.Layer):
     """GRPO reinforcement-learning wrapper around a Chemeleon2 LDM."""
 
@@ -154,9 +123,9 @@ class Chemeleon2RLModule(RuntimeMixin, nn.Layer):
 
         # Build the underlying LDM: packaged weights, explicit cfg, or flat args.
         if ldm_pretrained_model_name is not None:
-            if ldm_cfg is not None or ldm_ckpt_path is not None:
+            if ldm_cfg is not None:
                 raise ValueError(
-                    "Choose either a registered LDM or a local LDM config/checkpoint."
+                    "Choose either a registered LDM or a local LDM configuration."
                 )
             from ppmat.models import build_model_from_name
 
@@ -259,6 +228,25 @@ class Chemeleon2RLModule(RuntimeMixin, nn.Layer):
         self.ldm.vae.eval()
         if self.ldm.use_cfg:
             self.ldm.condition_module.eval()
+        if (
+            self.reward_fn.requires_reference_structures
+            and self.reward_fn.reference_structures is None
+        ):
+            from ppmat.datasets.mp20_dataset import MP20Dataset
+
+            dataset = trainer.train_dataloader.dataset
+            if not isinstance(dataset, MP20Dataset):
+                raise TypeError(
+                    "Automatic RL reference initialization requires an MP20Dataset; "
+                    "provide reference_structures or reference_file_path for "
+                    "another dataset."
+                )
+            structures = [dataset.load_from_cache(path) for path in dataset.structures]
+            self.reward_fn.initialize_reference_structures(structures)
+            logger.info(
+                f"Initialized RL rewards from {len(structures)} cached MP20 "
+                "training structures."
+            )
 
     def forward(self, batch):
         self.ldm.vae.eval()
@@ -378,7 +366,24 @@ class Chemeleon2RLModule(RuntimeMixin, nn.Layer):
                 }
             )
             offset += num_atoms
-        structures = [_safe_structure(data) for data in array_dicts]
+        structures = []
+        for data in array_dicts:
+            lattice = np.asarray(data["lattice"])
+            if (
+                not np.isfinite(lattice).all()
+                or abs(np.linalg.det(lattice)) <= _MIN_LATTICE_VOLUME
+                or not np.isfinite(data["frac_coords"]).all()
+                or 0 in data["atom_types"]
+            ):
+                structures.append(None)
+                continue
+            try:
+                structure = BuildStructure.build_one(
+                    data, "array", niggli=False, canocial=False
+                )
+            except (ValueError, TypeError, np.linalg.LinAlgError):
+                structure = None
+            structures.append(structure)
         return array_dicts, structures
 
     def _advantages(self, rewards):
@@ -388,7 +393,9 @@ class Chemeleon2RLModule(RuntimeMixin, nn.Layer):
                 rewards[start : start + group]
                 for start in range(0, rewards.shape[0], group)
             ]
-            return paddle.concat([standardize(part) for part in grouped], axis=0)
+            return paddle.concat(
+                [self.reward_fn.normalize(part) for part in grouped], axis=0
+            )
         return self.reward_fn.normalize(rewards)
 
     def rl_loss(self, crystal_batch, training=True):

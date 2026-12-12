@@ -19,18 +19,25 @@ import paddle
 from tqdm.auto import tqdm
 
 _MASK_NORM_EPS = 1e-6
+_RESCALED_MSE_REFERENCE_STEPS = 1000
 
 
 class EpsilonDiffusionScheduler:
     """Gaussian epsilon diffusion for any dense latent tensor.
 
     A model-agnostic wrapper around an epsilon-prediction DDPM scheduler. It
-    adds timestep respacing (``ddim50`` style), optional learned-sigma epsilon
-    splitting and DDPM/DDIM sampling loops, so it serves any latent diffusion
+    adds timestep respacing (``ddim50`` style), optional learned-range variance
+    training and DDPM/DDIM sampling loops, so it serves any latent diffusion
     model that predicts noise with an optional classifier-free-guidance call.
     """
 
-    def __init__(self, scheduler_cfg, timestep_respacing="", learn_sigma=True):
+    def __init__(
+        self,
+        scheduler_cfg,
+        timestep_respacing="",
+        learn_sigma=True,
+        rescale_learned_sigmas=False,
+    ):
         from ppmat.schedulers import build_scheduler
 
         scheduler = build_scheduler(scheduler_cfg)
@@ -63,6 +70,7 @@ class EpsilonDiffusionScheduler:
         )
         self.scheduler = build_scheduler(spaced_cfg)
         self.learn_sigma = learn_sigma
+        self.rescale_learned_sigmas = rescale_learned_sigmas
 
     def split_epsilon(self, model_output):
         if self.learn_sigma:
@@ -80,14 +88,19 @@ class EpsilonDiffusionScheduler:
         )
 
     def training_losses(self, model, x_start, t, model_kwargs=None, noise=None):
+        mask = (model_kwargs or {}).get("mask")
         if noise is None:
             noise = paddle.randn_like(x_start)
+        if self.learn_sigma and mask is not None:
+            noise = noise * mask.unsqueeze(-1).astype(noise.dtype)
         x_t = self.scheduler.add_noise(x_start, noise, t)
-        mask = (model_kwargs or {}).get("mask")
         model_kwargs_no_mask = dict(model_kwargs or {})
         model_kwargs_no_mask["apply_mask"] = False
         model_output = model(x_t, self._map_tensor[t], **model_kwargs_no_mask)
-        model_output = self.split_epsilon(model_output)
+        terms = {}
+        if self.learn_sigma:
+            model_output, variance_values = paddle.split(model_output, 2, axis=1)
+            vb = self._vb_terms(x_start, x_t, t, model_output.detach(), variance_values)
 
         if mask is not None:
             model_output = model_output * mask.unsqueeze(-1).astype(model_output.dtype)
@@ -100,15 +113,66 @@ class EpsilonDiffusionScheduler:
                 mask_b = mask_b.unsqueeze(-1)
             mask_b = paddle.broadcast_to(mask_b, list(target.shape))
             squared = (target - model_output) ** 2 * mask_b
-            mse = squared.sum(axis=list(range(1, target.ndim))) / (
-                mask_b.sum(axis=list(range(1, target.ndim))).clip(min=_MASK_NORM_EPS)
-            )
+            dims = list(range(1, target.ndim))
+            count = mask_b.sum(axis=dims).clip(min=_MASK_NORM_EPS)
+            mse = squared.sum(axis=dims) / count
+            if self.learn_sigma:
+                vb = (vb * mask_b).sum(axis=dims) / count
         else:
             mse = paddle.mean(
                 (target - model_output) ** 2, axis=list(range(1, target.ndim))
             )
+            if self.learn_sigma:
+                vb = vb.mean(axis=list(range(1, target.ndim)))
 
-        return {"mse": mse.mean(), "loss": mse.mean()}
+        terms["mse"] = mse.mean()
+        terms["loss"] = terms["mse"]
+        if self.learn_sigma:
+            terms["vb"] = vb.mean()
+            if self.rescale_learned_sigmas:
+                terms["vb"] = terms["vb"] * (
+                    self.num_timesteps / _RESCALED_MSE_REFERENCE_STEPS
+                )
+            terms["loss"] = terms["loss"] + terms["vb"]
+        return terms
+
+    def _vb_terms(self, x_start, x_t, t, epsilon, variance_values):
+        scheduler = self.scheduler
+        alpha_bar = self._extract(scheduler.alphas_cumprod, t, x_t.shape)
+        alpha_bar_prev = self._extract(self.alphas_cumprod_prev, t, x_t.shape)
+        beta = self._extract(scheduler.betas, t, x_t.shape)
+        posterior_variance = (
+            scheduler.betas
+            * (1 - self.alphas_cumprod_prev)
+            / (1 - scheduler.alphas_cumprod)
+        )
+        if self.num_timesteps < 2:
+            raise ValueError(
+                "Learned-variance training requires at least two timesteps."
+            )
+        clipped_variance = paddle.concat(
+            [posterior_variance[1:2], posterior_variance[1:]]
+        )
+        min_log = self._extract(clipped_variance.log(), t, x_t.shape)
+        fraction = (variance_values + 1) / 2
+        model_log_variance = fraction * beta.log() + (1 - fraction) * min_log
+
+        coef_start = beta * alpha_bar_prev.sqrt() / (1 - alpha_bar)
+        coef_noisy = (1 - alpha_bar_prev) * (1 - beta).sqrt() / (1 - alpha_bar)
+        true_mean = coef_start * x_start + coef_noisy * x_t
+        pred_start = (x_t - (1 - alpha_bar).sqrt() * epsilon) / alpha_bar.sqrt()
+        model_mean = coef_start * pred_start + coef_noisy * x_t
+        kl = paddle.distribution.kl_divergence(
+            paddle.distribution.Normal(true_mean, (0.5 * min_log).exp()),
+            paddle.distribution.Normal(model_mean, (0.5 * model_log_variance).exp()),
+        )
+        decoder_nll = 0.5 * (
+            np.log(2 * np.pi)
+            + model_log_variance
+            + (x_start - model_mean) ** 2 * (-model_log_variance).exp()
+        )
+        first_step = (t == 0).reshape([-1] + [1] * (x_t.ndim - 1))
+        return paddle.where(first_step, decoder_nll, kl) / np.log(2.0)
 
     def p_sample(self, model, x, t, clip_denoised=True, model_kwargs=None, eta=0.0):
         model_output = model(x, self._map_tensor[t], **(model_kwargs or {}))

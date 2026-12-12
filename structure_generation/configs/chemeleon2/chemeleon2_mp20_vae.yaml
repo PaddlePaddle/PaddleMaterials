@@ -2,12 +2,6 @@ Global:
   do_train: True
   do_eval: True
   do_test: False
-  max_num_elements: 100
-  latent_dim: 8
-  vae_hidden_dim: 512
-  vae_num_layers: 8
-  vae_num_heads: 8
-  vae_feedforward_dim: 2048
 
 Trainer:
   max_epochs: 100
@@ -34,24 +28,24 @@ Model:
         encoder_cfg:
           __class_name__: Chemeleon2TransformerEncoder
           __init_params__:
-            max_num_elements: ${Global.max_num_elements}
-            d_model: ${Global.vae_hidden_dim}
-            nhead: ${Global.vae_num_heads}
-            dim_feedforward: ${Global.vae_feedforward_dim}
+            max_num_elements: 100
+            d_model: 512
+            nhead: 8
+            dim_feedforward: 2048
             activation: gelu
             dropout: 0.0
-            num_layers: ${Global.vae_num_layers}
+            num_layers: 8
         decoder_cfg:
           __class_name__: Chemeleon2TransformerDecoder
           __init_params__:
-            max_num_elements: ${Global.max_num_elements}
-            d_model: ${Global.vae_hidden_dim}
-            nhead: ${Global.vae_num_heads}
-            dim_feedforward: ${Global.vae_feedforward_dim}
+            max_num_elements: ${...encoder_cfg.__init_params__.max_num_elements}
+            d_model: ${...encoder_cfg.__init_params__.d_model}
+            nhead: ${...encoder_cfg.__init_params__.nhead}
+            dim_feedforward: ${...encoder_cfg.__init_params__.dim_feedforward}
             activation: gelu
             dropout: 0.0
-            num_layers: ${Global.vae_num_layers}
-        latent_dim: ${Global.latent_dim}
+            num_layers: ${...encoder_cfg.__init_params__.num_layers}
+        latent_dim: 8
         loss_weights:
           atom_types: 1.0
           lengths: 1.0

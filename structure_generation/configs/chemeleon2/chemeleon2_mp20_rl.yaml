@@ -2,14 +2,6 @@ Global:
   do_train: True
   do_eval: False
   do_test: False
-  max_num_elements: 100
-  latent_dim: 8
-  num_group_samples: 4
-  sampling_steps: 10
-  eta: 1.0
-  cfg_scale: 2.0
-  reference_file: ./data/mp_20/novelty_reference.pkl
-  diversity_reference_size: 512
 
 Trainer:
   max_epochs: 1
@@ -34,21 +26,21 @@ Model:
       clip_ratio: 0.001
       kl_weight: 1.0
       entropy_weight: 1.0e-05
-      num_group_samples: ${Global.num_group_samples}
+      num_group_samples: 4
       group_reward_norm: True
     sampling_configs:
       sampler: ddim
-      sampling_steps: ${Global.sampling_steps}
-      eta: ${Global.eta}
-      cfg_scale: ${Global.cfg_scale}
+      sampling_steps: 10
+      eta: 1.0
+      cfg_scale: 2.0
       progress: False
     reward_fn_cfg:
       __class_name__: ReinforceReward
       __init_params__:
         normalize_fn: std
         eps: 1.0e-04
-        reference_file_path: ${Global.reference_file}
-        diversity_reference_size: ${Global.diversity_reference_size}
+        reference_file_path: null
+        diversity_reference_size: 512
         components:
           - __class_name__: CreativityReward
             __init_params__:
@@ -136,6 +128,6 @@ Sample:
   metrics:
     __class_name__: CrystalVUNMetric
     __init_params__:
-      reference_file_path: ${Global.reference_file}
+      reference_file_path: ./data/mp_20/novelty_reference.pkl
   model_sample_params:
     num_inference_steps: 50

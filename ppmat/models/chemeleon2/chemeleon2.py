@@ -19,6 +19,7 @@ import paddle
 import paddle.nn as nn
 
 from ppmat.datasets.build_structure import BuildStructure
+from ppmat.models.chemeleon2.common import apply_augmentation
 from ppmat.models.chemeleon2.common import to_dense_batch
 from ppmat.models.chemeleon2.common.utils import build_structure_array
 from ppmat.models.common.runtime import RuntimeMixin
@@ -37,6 +38,34 @@ DEFAULT_ETA = 1.0
 DEFAULT_CFG_SCALE = 2.0
 
 
+def _generation_state_dict(state_dict, expected, prefix):
+    if state_dict.keys() != expected.keys():
+        for source_prefix in ("core.ldm.core.", "core.ldm.", "core.core.", "core.", ""):
+            if not all(name.startswith(source_prefix) for name in state_dict):
+                continue
+            candidate = {
+                f"{prefix}{name[len(source_prefix):]}": value
+                for name, value in state_dict.items()
+            }
+            if candidate.keys() == expected.keys():
+                state_dict = candidate
+                break
+    missing = sorted(expected.keys() - state_dict.keys())
+    unexpected = sorted(state_dict.keys() - expected.keys())
+    mismatched = [
+        name
+        for name in expected.keys() & state_dict.keys()
+        if tuple(expected[name].shape) != tuple(state_dict[name].shape)
+    ]
+    if missing or unexpected or mismatched:
+        raise ValueError(
+            "Checkpoint does not match the diffusion model: "
+            f"missing={missing}, unexpected={unexpected}, "
+            f"shape_mismatches={sorted(mismatched)}."
+        )
+    return state_dict
+
+
 class Chemeleon2LDMModule(RuntimeMixin, nn.Layer):
     def __init__(
         self,
@@ -50,9 +79,11 @@ class Chemeleon2LDMModule(RuntimeMixin, nn.Layer):
         ldm_ckpt_path=None,
         execution_backend="eager",
         runtime_options=None,
+        augmentation=None,
     ):
         super().__init__()
         self._init_runtime(execution_backend, runtime_options)
+        self.augmentation = augmentation
         from ppmat.models import MODEL_REGISTRY
         from ppmat.models import build_model
 
@@ -92,6 +123,7 @@ class Chemeleon2LDMModule(RuntimeMixin, nn.Layer):
         if self.vae.latent_dim != self.denoiser.input_dim:
             raise ValueError("VAE latent_dim must match the denoiser input_dim.")
         self.register_buffer("latent_std", paddle.to_tensor(1.0))
+        self._latent_std_initialized = False
         if vae_pretrained_model_name is not None:
             if vae_ckpt_path is not None:
                 raise ValueError("Choose a registered VAE or a local VAE checkpoint.")
@@ -105,6 +137,13 @@ class Chemeleon2LDMModule(RuntimeMixin, nn.Layer):
         for param in self.vae.parameters():
             param.stop_gradient = True
         self.vae.eval()
+
+    def set_state_dict(self, state_dict, use_structured_name=True):
+        if use_structured_name:
+            state_dict = _generation_state_dict(state_dict, self.state_dict(), "")
+        result = super().set_state_dict(state_dict, use_structured_name)
+        self._latent_std_initialized = True
+        return result
 
     def forward(self, batch):
         """Compute diffusion loss; generation metrics consume sample() results."""
@@ -135,6 +174,27 @@ class Chemeleon2LDMModule(RuntimeMixin, nn.Layer):
         self.vae.eval()
 
         with paddle.no_grad():
+            if training and not self._latent_std_initialized:
+                if float(self.latent_std) == 1.0:
+                    if paddle.distributed.get_rank() == 0:
+                        posterior = self.vae.encode(batch)["posterior"]
+                        self.latent_std.set_value(posterior.sample().std())
+                    if paddle.distributed.get_world_size() > 1:
+                        paddle.distributed.broadcast(self.latent_std, src=0)
+                self._latent_std_initialized = True
+            if training and self.augmentation is not None:
+                geometry = {key: value for key, value in batch.items() if key != "y"}
+                geometry["cart_coords"] = paddle.einsum(
+                    "bi,bij->bj", batch["frac_coords"], batch["lattice"][batch["batch"]]
+                )
+                augmented = apply_augmentation(
+                    geometry,
+                    translate=self.augmentation.get("translate", False),
+                    rotate=self.augmentation.get("rotate", False),
+                )
+                if self.use_cfg:
+                    augmented["y"] = batch["y"]
+                batch = augmented
             encoded = self.vae.encode(batch)
             x = encoded["posterior"].sample() / self.latent_std
             x, mask = to_dense_batch(x, encoded["batch"])
@@ -440,6 +500,7 @@ class Chemeleon2(RuntimeMixin, nn.Layer):
         runtime_options=None,
         energy_calculator=None,
         reference_structures=None,
+        augmentation=None,
     ):
         super().__init__()
         if stage not in ("vae", "diffusion", "rl"):
@@ -484,6 +545,10 @@ class Chemeleon2(RuntimeMixin, nn.Layer):
                     from ppmat.models import build_model_from_name
 
                     self.core, _ = build_model_from_name(ldm_pretrained_model_name)
+                    if augmentation is not None:
+                        for layer in self.core.sublayers(include_self=True):
+                            if isinstance(layer, Chemeleon2LDMModule):
+                                layer.augmentation = augmentation
                 else:
                     self.core = Chemeleon2LDMModule(
                         denoiser_cfg=denoiser_cfg,
@@ -495,6 +560,7 @@ class Chemeleon2(RuntimeMixin, nn.Layer):
                         vae_ckpt_path=vae_ckpt_path,
                         execution_backend=execution_backend,
                         runtime_options=runtime_options,
+                        augmentation=augmentation,
                     )
                 if ldm_ckpt_path is not None:
                     load_pretrain(self.core, ldm_ckpt_path)
@@ -524,6 +590,15 @@ class Chemeleon2(RuntimeMixin, nn.Layer):
         self.set_runtime_options(runtime_options or {})
         if ckpt_path is not None:
             load_pretrain(self, ckpt_path)
+
+    def set_state_dict(self, state_dict, use_structured_name=True):
+        if self.stage == "diffusion" and use_structured_name:
+            state_dict = _generation_state_dict(state_dict, self.state_dict(), "core.")
+        result = super().set_state_dict(state_dict, use_structured_name)
+        for layer in self.sublayers():
+            if isinstance(layer, Chemeleon2LDMModule):
+                layer._latent_std_initialized = True
+        return result
 
     @property
     def condition_names(self):

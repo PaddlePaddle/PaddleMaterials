@@ -2,17 +2,6 @@ Global:
   do_train: True
   do_eval: True
   do_test: False
-  max_num_elements: 100
-  latent_dim: 8
-  vae_hidden_dim: 512
-  vae_num_layers: 8
-  vae_num_heads: 8
-  vae_feedforward_dim: 2048
-  dit_hidden_dim: 768
-  dit_num_layers: 12
-  dit_num_heads: 12
-  num_train_timesteps: 1000
-  learn_sigma: True
 
 Model:
   __class_name__: Chemeleon2
@@ -21,12 +10,12 @@ Model:
     denoiser_cfg:
       __class_name__: Chemeleon2DiT
       __init_params__:
-        hidden_dim: ${Global.dit_hidden_dim}
-        num_layers: ${Global.dit_num_layers}
-        num_heads: ${Global.dit_num_heads}
+        hidden_dim: 768
+        num_layers: 12
+        num_heads: 12
         mlp_ratio: 4.0
-        input_dim: ${Global.latent_dim}
-        learn_sigma: ${Global.learn_sigma}
+        input_dim: ${...vae_cfg.__init_params__.latent_dim}
+        learn_sigma: True
         frequency_embedding_dim: 256
     noise_scheduler_cfg:
       __class_name__: EpsilonDiffusionScheduler
@@ -34,7 +23,7 @@ Model:
         scheduler_cfg:
           __class_name__: DDPMScheduler
           __init_params__:
-            num_train_timesteps: ${Global.num_train_timesteps}
+            num_train_timesteps: 1000
             beta_start: 0.0001
             beta_end: 0.02
             beta_schedule: linear
@@ -42,7 +31,7 @@ Model:
             prediction_type: epsilon
             clip_sample: False
         timestep_respacing: ""
-        learn_sigma: ${Global.learn_sigma}
+        learn_sigma: ${...denoiser_cfg.__init_params__.learn_sigma}
     condition_names: []
     property_embeddings_adapt_cfg: null
     vae_cfg:
@@ -51,24 +40,24 @@ Model:
         encoder_cfg:
           __class_name__: Chemeleon2TransformerEncoder
           __init_params__:
-            max_num_elements: ${Global.max_num_elements}
-            d_model: ${Global.vae_hidden_dim}
-            nhead: ${Global.vae_num_heads}
-            dim_feedforward: ${Global.vae_feedforward_dim}
+            max_num_elements: 100
+            d_model: 512
+            nhead: 8
+            dim_feedforward: 2048
             activation: gelu
             dropout: 0.0
-            num_layers: ${Global.vae_num_layers}
+            num_layers: 8
         decoder_cfg:
           __class_name__: Chemeleon2TransformerDecoder
           __init_params__:
-            max_num_elements: ${Global.max_num_elements}
-            d_model: ${Global.vae_hidden_dim}
-            nhead: ${Global.vae_num_heads}
-            dim_feedforward: ${Global.vae_feedforward_dim}
+            max_num_elements: ${...encoder_cfg.__init_params__.max_num_elements}
+            d_model: ${...encoder_cfg.__init_params__.d_model}
+            nhead: ${...encoder_cfg.__init_params__.nhead}
+            dim_feedforward: ${...encoder_cfg.__init_params__.dim_feedforward}
             activation: gelu
             dropout: 0.0
-            num_layers: ${Global.vae_num_layers}
-        latent_dim: ${Global.latent_dim}
+            num_layers: ${...encoder_cfg.__init_params__.num_layers}
+        latent_dim: 8
         loss_weights: {}
 
 Sample:

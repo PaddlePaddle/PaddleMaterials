@@ -136,6 +136,8 @@ class StructureDiversityReward(RewardComponent):
     required_metrics = ["structure_diversity"]
 
     def compute(self, ctx):
+        if len(ctx.gen_structures) < 3:
+            return paddle.zeros([len(ctx.gen_structures)], dtype="float32")
         if ctx.reference_structure_features is None:
             raise ValueError(
                 "StructureDiversityReward requires reference structures to "
@@ -155,6 +157,8 @@ class CompositionDiversityReward(RewardComponent):
     required_metrics = ["composition_diversity"]
 
     def compute(self, ctx):
+        if len(ctx.gen_structures) < 3:
+            return paddle.zeros([len(ctx.gen_structures)], dtype="float32")
         if ctx.reference_composition_features is None:
             raise ValueError(
                 "CompositionDiversityReward requires reference structures to "
