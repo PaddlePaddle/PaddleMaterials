@@ -8,13 +8,22 @@
 
 Figure 1 from Jan G. Rittig and Alexander Mitsos, [arXiv:2407.18372v1](https://arxiv.org/html/2407.18372v1#S2.F1), reproduced without modification under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+## Dataset
+
+binaryGamma contains 280,000 composition records for binary mixtures of 700 solvents. Each row identifies the two solvents, the mole fraction of the first solvent, and the two log activity coefficients.
+
+- [Mixture CSV](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/output_binary_with_inf_all.csv)
+- [Solvent list](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/solvent_list.csv)
+
+The default composition split (fold 0, seed 2021) contains 224,000 training rows and 56,000 validation rows.
+
 ## Results
 
-| Model | Dataset | Property | MAE (Val) | Config | Checkpoint |
+| Model Name | Dataset | Property | MAE (Val) | Config | Checkpoint |
 | --- | --- | --- | --- | --- | --- |
 | gegnn_binary_activity (3 edge features) | binaryGamma | ln(gamma1), ln(gamma2) | Unavailable (trained on the full dataset) | [config](gegnn_binary_activity.yaml), `Model.__init_params__.edge_in_feats=3` | [checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip) |
 
-Five-fold validation MAE for the one-edge-feature configuration is 0.024247.
+The one-edge-feature checkpoints gave a mean MAE of 0.024247 when reevaluated on the five composition folds. The downloadable checkpoint uses three edge features and was trained on the full dataset.
 
 ## Training
 
@@ -34,16 +43,10 @@ python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_b
 
 ## Prediction
 
-The mixture CSV contains `smiles1`, `smiles2` and `x1`. Predictions are saved as `ln_gamma1` and `ln_gamma2`.
+The [example CSV](../../example_data/binary_mixtures.csv) contains `smiles1`, `smiles2` and `x1`. The default output file is `results/result.csv`, with prediction columns `ln_gamma1` and `ln_gamma2`.
 
 ```bash
 python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity.yaml --checkpoint_path=output/YOUR_TRAINING_RUN/checkpoints/best.pdparams --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
-```
-
-After the updated checkpoint is published, run:
-
-```bash
-python property_prediction/predict.py --model_name=gegnn_binary_activity --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
 ```
 
 For the published archive, use the repository configuration and set three edge features:

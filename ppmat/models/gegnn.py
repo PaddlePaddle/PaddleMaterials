@@ -17,7 +17,6 @@ from __future__ import annotations
 import paddle
 from rdkit.Chem import HybridizationType
 
-from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.utils.scatter import scatter_mean
 from ppmat.utils.scatter import scatter_sum
 
@@ -229,10 +228,10 @@ class GEGNNBinary(paddle.nn.Layer):
         hg1 = scatter_mean(h1, g1.graph_node_id, dim=0, dim_size=batch_size)
         hg2 = scatter_mean(h2, g2.graph_node_id, dim=0, dim_size=batch_size)
 
-        hba1 = paddle.to_tensor(data["hba1"], dtype="float32")
-        hbd1 = paddle.to_tensor(data["hbd1"], dtype="float32")
-        hba2 = paddle.to_tensor(data["hba2"], dtype="float32")
-        hbd2 = paddle.to_tensor(data["hbd2"], dtype="float32")
+        hba1 = paddle.to_tensor(data["hba1"], dtype="float32").reshape([-1, 1])
+        hbd1 = paddle.to_tensor(data["hbd1"], dtype="float32").reshape([-1, 1])
+        hba2 = paddle.to_tensor(data["hba2"], dtype="float32").reshape([-1, 1])
+        hbd2 = paddle.to_tensor(data["hbd2"], dtype="float32").reshape([-1, 1])
         inter_hb = paddle.minimum(hba1, hbd2) + paddle.minimum(hbd1, hba2)
         intra_hb1 = paddle.minimum(hba1, hbd1)
         intra_hb2 = paddle.minimum(hba2, hbd2)
@@ -270,7 +269,7 @@ class GEGNNBinary(paddle.nn.Layer):
         return self.classify3(output)
 
     def _forward(self, data, create_graph=False):
-        x1 = paddle.to_tensor(data["x1"], dtype="float32")
+        x1 = paddle.to_tensor(data["x1"], dtype="float32").reshape([-1, 1])
         # The collator tensors normally stop gradients. This input must remain
         # differentiable because ``ln(gamma)`` is defined by dG^E/dx1.
         x1.stop_gradient = False
@@ -301,9 +300,7 @@ class GEGNNBinary(paddle.nn.Layer):
         is_list = isinstance(samples, list)
         samples = samples if is_list else [samples]
         results = []
-        collate = DefaultCollator()
         for sample in samples:
-            result = self(collate([sample]), return_loss=False)
-            output = result["pred_dict"][self.property_name].numpy()[0]
+            output = self._forward(sample).numpy()[0]
             results.append({self.property_name: output})
         return results if is_list else results[0]

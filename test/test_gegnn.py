@@ -100,7 +100,7 @@ class TestGEGNNBinary(unittest.TestCase):
             atol=1e-6,
         )
 
-    def test_label_free_collation_for_prediction(self):
+    def test_prediction_accepts_an_unbatched_sample(self):
         sample = self._synthetic_sample(0.5)
 
         self.assertNotIn("gamma", sample)
@@ -199,7 +199,8 @@ class TestGEGNNBinary(unittest.TestCase):
                 samples = [
                     build_mixture(builder(a), builder(b), x) for a, b, x in inputs
                 ]
-                return np.stack([row["gamma"] for row in model.predict(samples)])
+                batch = DefaultCollator()(samples)
+                return model(batch, return_loss=False)["pred_dict"]["gamma"].numpy()
 
             target = ("CCO", "O", 0.35)
             companion = ("CC(=O)C", "c1ccncc1", 0.6)
