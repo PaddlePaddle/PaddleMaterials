@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="730" viewBox="0 0 1200 730" role="img" aria-labelledby="title desc">
+<title id="title">PolyConFM in PaddleMaterials</title><desc id="desc">The graph and local geometry encoders feed a repeat-unit Transformer with a P-SMILES vector. Three heads generate chain conformations, predict properties, or sample conditional repeat-unit graphs.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#526a77"/></marker></defs><rect width="1200" height="730" fill="#f7f9f7"/>
+<text x="48" y="66" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="40" fill="#1b3742" font-weight="650">PolyConFM  /  PaddleMaterials</text>
+<text x="50" y="106" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="23" fill="#48636b" font-weight="400">Polymer representation and three task heads</text>
+<text x="48" y="170" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#48636b" font-weight="650">INPUTS</text>
+<text x="460" y="170" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#48636b" font-weight="650">SHARED ENCODER</text>
+<text x="804" y="170" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#48636b" font-weight="650">TASK HEADS AND OUTPUTS</text>
+<rect x="48" y="195" width="330" height="116" rx="12" fill="#ffffff" stroke="#a6bbb9" stroke-width="1.7"/>
+<text x="64" y="231" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="23" fill="#1b3742" font-weight="620">Whole-chain graph</text>
+<text x="64" y="264" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="18" fill="#1b3742" font-weight="400">Atom, chirality and bond IDs</text>
+<text x="64" y="289" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#536c72" font-weight="400">Edge-aware GIN → chain vector</text>
+<rect x="48" y="345" width="330" height="116" rx="12" fill="#ffffff" stroke="#a6bbb9" stroke-width="1.7"/>
+<text x="64" y="381" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="23" fill="#1b3742" font-weight="620">Repeat-unit geometries</text>
+<text x="64" y="414" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="18" fill="#1b3742" font-weight="400">Atom template + local XYZ</text>
+<text x="64" y="439" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#536c72" font-weight="400">Pair distances → atom attention</text>
+<rect x="48" y="495" width="330" height="116" rx="12" fill="#ffffff" stroke="#a6bbb9" stroke-width="1.7"/>
+<text x="64" y="531" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="23" fill="#1b3742" font-weight="620">P-SMILES feature</text>
+<text x="64" y="564" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="18" fill="#1b3742" font-weight="400">Precomputed 768-D vector</text>
+<text x="64" y="589" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#536c72" font-weight="400">Projection → conditioning token</text>
+<rect x="451" y="300" width="270" height="205" rx="12" fill="#def0ed" stroke="#3a766e" stroke-width="1.7"/>
+<text x="468" y="344" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="21" fill="#1b3742" font-weight="650">Repeat-unit Transformer</text>
+<text x="468" y="383" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="18" fill="#1b3742" font-weight="400">Fuse graph and geometry</text>
+<text x="468" y="415" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="18" fill="#1b3742" font-weight="400">Add sequence positions</text>
+<text x="468" y="448" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="18" fill="#1b3742" font-weight="400">Attend across repeat units</text>
+<text x="468" y="480" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#466761" font-weight="400">R units × D features</text>
+<path d="M378 253 H410 V340 H446" stroke="#526a77" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M378 403 H446" stroke="#526a77" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M378 553 H410 V466 H446" stroke="#526a77" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M721 350 H757 V252 H790" stroke="#526a77" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M721 403 H790" stroke="#526a77" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<path d="M721 455 H757 V555 H790" stroke="#526a77" stroke-width="2" fill="none" marker-end="url(#arrow)"/>
+<rect x="797" y="195" width="355" height="116" rx="12" fill="#eaf0f7" stroke="#879eb3" stroke-width="1.7"/>
+<text x="813" y="231" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="22" fill="#1b3742" font-weight="630">Conformation generation</text>
+<text x="813" y="263" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#1b3742" font-weight="400">Masked units → torsions → frames</text>
+<text x="813" y="289" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#445f73" font-weight="400">Output: chain XYZ coordinates</text>
+<rect x="797" y="345" width="355" height="116" rx="12" fill="#eaf0f7" stroke="#879eb3" stroke-width="1.7"/>
+<text x="813" y="381" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="22" fill="#1b3742" font-weight="630">Property prediction</text>
+<text x="813" y="413" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#1b3742" font-weight="400">Mean pooling → regression MLP</text>
+<text x="813" y="439" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#445f73" font-weight="400">Output: one scalar per polymer</text>
+<rect x="797" y="495" width="355" height="116" rx="12" fill="#eaf0f7" stroke="#879eb3" stroke-width="1.7"/>
+<text x="813" y="531" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="22" fill="#1b3742" font-weight="630">Conditional graph design</text>
+<text x="813" y="563" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#1b3742" font-weight="400">Pooling + targets → graph diffusion</text>
+<text x="813" y="589" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="17" fill="#445f73" font-weight="400">Output: atom types and bond matrix</text>
+<text x="48" y="677" font-family="system-ui, -apple-system, PingFang SC, sans-serif" font-size="18" fill="#4e656b" font-weight="400">Conformation sampling starts with a local seed; observed conformers are used for supervised tasks.</text>
+</svg>

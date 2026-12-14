@@ -29,6 +29,7 @@ from ppmat.datasets.custom_data_type import ConcatData
 from ppmat.datasets.custom_data_type import ConcatNumpyWarper
 from ppmat.datasets.geometric_data_type.batch import Batch
 from ppmat.datasets.geometric_data_type.data import Data
+from ppmat.datasets.polyconfm_dataset import PolyConFMCollator  # noqa: F401
 from ppmat.utils import logger
 from ppmat.utils.pgl_compat import patch_pgl_empty_edge_batch
 

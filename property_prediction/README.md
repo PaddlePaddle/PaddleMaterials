@@ -55,3 +55,4 @@ Property Prediction (PP) targets rapid, first-principles-level estimation of key
 | **QM9**                                      |                    —                    |                       —                       |                       ✅                       |                       ✅                       |
 
 **Legend:** ✅ Verified · 🧪 Implemented, pending validation · 🚧 In development · `-` Not supported · 🌟 Original Work
+For polymer property regression with repeat-unit conformations, see [PolyConFM](./configs/polyconfm/README.md).

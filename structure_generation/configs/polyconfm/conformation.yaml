@@ -1,0 +1,73 @@
+Global:
+  do_train: true
+  do_eval: true
+  do_test: false
+  label_names: [target]
+
+Model:
+  __class_name__: PolyConFM
+  __init_params__:
+    task: conformation
+    width: 128
+    heads: 8
+    depth: 6
+    geometry_depth: 4
+    graph_depth: 5
+    steps: 32
+
+Trainer:
+  output_dir: output/polyconfm_conformation
+  max_epochs: 100
+  seed: 42
+  save_freq: 10
+  log_freq: 20
+  start_eval_epoch: 1
+  eval_freq: 1
+  eval_with_no_grad: true
+  best_metric_indicator: eval_loss
+  name_for_best_metric: loss
+  greater_is_better: false
+  compute_metric_during_train: false
+  gradient_accumulation_steps: 1
+
+Optimizer:
+  __class_name__: Adam
+  __init_params__:
+    lr:
+      __class_name__: Step
+      __init_params__:
+        learning_rate: 0.0001
+        step_size: 50
+        gamma: 0.5
+        by_epoch: true
+Dataset:
+  train:
+    dataset:
+      __class_name__: PolyConFMDataset
+      __init_params__:
+        path: data/polyconfm/conformation/train/manifest.txt
+        training: true
+    loader:
+      collate_fn: PolyConFMCollator
+      num_workers: 0
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        batch_size: 4
+        shuffle: true
+        drop_last: false
+  val:
+    dataset:
+      __class_name__: PolyConFMDataset
+      __init_params__:
+        path: data/polyconfm/conformation/val/manifest.txt
+        training: false
+    loader:
+      collate_fn: PolyConFMCollator
+      num_workers: 0
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        batch_size: 4
+        shuffle: false
+        drop_last: false

@@ -51,6 +51,7 @@ from ppmat.datasets.msd_nmr_dataset import MSDnmrinfos
 from ppmat.datasets.num_atom_crystal_dataset import NumAtomsCrystalDataset
 from ppmat.datasets.oc20_s2ef_dataset import OC20S2EFDataset  # noqa
 from ppmat.datasets.omol25_dataset import OMol25Dataset
+from ppmat.datasets.polyconfm_dataset import PolyConFMDataset
 from ppmat.datasets.qm9_dataset import QM9Dataset  # noqa
 from ppmat.datasets.sfin_dataset import SFINDataset
 from ppmat.datasets.split_mptrj_data import none_to_zero
@@ -77,6 +78,7 @@ __all__ = [
     "OMol25MC5kTrimmedDensityDataset",
     "MD17DensityDataset",
     "SFINDataset",
+    "PolyConFMDataset",
     "OMol25Dataset",
     "MD17Dataset",
 ]
