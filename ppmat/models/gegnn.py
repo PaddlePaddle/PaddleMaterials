@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from __future__ import annotations
-
 import paddle
 from rdkit.Chem import HybridizationType
 
@@ -52,8 +50,6 @@ class NNConv(paddle.nn.Layer):
         self.in_size = in_size
         self.out_size = out_size
         self.edge_network = edge_network
-        # DGL ``NNConv`` enables a learnable, zero-initialized output bias by
-        # default. Keep it explicit so parameters and numerics match upstream.
         self.bias = self.create_parameter(
             shape=[out_size],
             is_bias=True,
@@ -270,8 +266,7 @@ class GEGNNBinary(paddle.nn.Layer):
 
     def _forward(self, data, create_graph=False):
         x1 = paddle.to_tensor(data["x1"], dtype="float32").reshape([-1, 1])
-        # The collator tensors normally stop gradients. This input must remain
-        # differentiable because ``ln(gamma)`` is defined by dG^E/dx1.
+        # Activity coefficients depend on the composition derivative dG^E/dx1.
         x1.stop_gradient = False
         if create_graph:
             component_features = self._component_features(data, x1.shape[0])
@@ -288,19 +283,28 @@ class GEGNNBinary(paddle.nn.Layer):
         return self.activity_coefficients(excess_gibbs_energy, x1, derivative)
 
     def forward(self, data, return_loss=True, return_prediction=True):
-        output = self._forward(data, create_graph=self.training and return_loss)
+        assert (
+            return_loss or return_prediction
+        ), "At least one of return_loss or return_prediction must be True."
+        pred = self._forward(data, create_graph=self.training and return_loss)
+
         loss_dict = {}
         if return_loss:
-            label = paddle.to_tensor(data[self.property_name], dtype=output.dtype)
-            loss_dict["loss"] = paddle.nn.functional.mse_loss(output, label)
-        prediction = {self.property_name: output} if return_prediction else {}
+            label = paddle.to_tensor(data[self.property_name], dtype=pred.dtype)
+            loss_dict["loss"] = paddle.nn.functional.mse_loss(input=pred, label=label)
+
+        prediction = {}
+        if return_prediction:
+            prediction[self.property_name] = pred
         return {"loss_dict": loss_dict, "pred_dict": prediction}
 
     def predict(self, samples):
         is_list = isinstance(samples, list)
         samples = samples if is_list else [samples]
+
         results = []
         for sample in samples:
             output = self._forward(sample).numpy()[0]
             results.append({self.property_name: output})
+
         return results if is_list else results[0]

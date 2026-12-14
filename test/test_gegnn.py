@@ -25,19 +25,14 @@ from ppmat.predictor.property_predictor import PropertyPredictor
 from ppmat.vocab import build_vocab
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CONFIG_PATH = os.path.join(
+    BASE_DIR, "property_prediction/configs/gegnn/gegnn_binary_activity.yaml"
+)
 
 
 def solvent_builder():
     config = OmegaConf.to_container(
-        OmegaConf.load(
-            os.path.join(
-                BASE_DIR,
-                "property_prediction",
-                "configs",
-                "gegnn",
-                "gegnn_binary_activity.yaml",
-            )
-        ),
+        OmegaConf.load(CONFIG_PATH),
         resolve=True,
     )
     return BuildSolvent(
@@ -69,7 +64,7 @@ class TestGEGNNBinary(unittest.TestCase):
     def _new_model():
         return GEGNNBinary(in_dim=74, hidden_dim=8)
 
-    def test_reference_and_legacy_edge_dimensions(self):
+    def test_supported_edge_dimensions(self):
         batch = self._synthetic_batch()
         for edge_features in (1, 3):
             model = GEGNNBinary(in_dim=74, hidden_dim=8, edge_in_feats=edge_features)
@@ -79,12 +74,18 @@ class TestGEGNNBinary(unittest.TestCase):
 
     def test_checkpoint_edge_dimension_mismatch_is_not_silently_ignored(self):
         reference = self._new_model()
-        legacy = GEGNNBinary(in_dim=74, hidden_dim=8, edge_in_feats=3)
+        three_edge_model = GEGNNBinary(in_dim=74, hidden_dim=8, edge_in_feats=3)
         with self.assertRaisesRegex(ValueError, "Checkpoint edge feature dimension"):
-            reference.set_state_dict(legacy.state_dict())
+            reference.set_state_dict(three_edge_model.state_dict())
 
-    def test_instantiation(self):
-        self.assertIsNotNone(self._new_model())
+    def test_forward_output_flags(self):
+        model = self._new_model()
+        batch = self._synthetic_batch()
+        result = model(batch, return_prediction=False)
+        self.assertEqual(result["pred_dict"], {})
+        self.assertIn("loss", result["loss_dict"])
+        with self.assertRaises(AssertionError):
+            model(batch, return_loss=False, return_prediction=False)
 
     def test_excess_gibbs_formula(self):
         excess_gibbs_energy = paddle.to_tensor([[0.5], [1.0]], dtype="float32")
@@ -119,7 +120,6 @@ class TestGEGNNBinary(unittest.TestCase):
 
         self.assertEqual(gamma.shape, [2, 2])
         self.assertEqual(set(output["loss_dict"]), {"loss"})
-        self.assertNotIn("gibbs_duhem_loss", output["loss_dict"])
         self.assertTrue(np.isfinite(loss.numpy()).all())
         self.assertEqual(set(output["pred_dict"]), {"gamma"})
         self.assertIn("gamma", prediction)
@@ -219,25 +219,11 @@ class TestGEGNNBinary(unittest.TestCase):
                 )
 
     def test_build_model_from_config(self):
-        config_path = os.path.join(
-            BASE_DIR,
-            "property_prediction",
-            "configs",
-            "gegnn",
-            "gegnn_binary_activity.yaml",
-        )
-        config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=True)
+        config = OmegaConf.to_container(OmegaConf.load(CONFIG_PATH), resolve=True)
         self.assertIsInstance(build_model(config["Model"]), GEGNNBinary)
 
     def test_gegnn_config_contract(self):
-        config_path = os.path.join(
-            BASE_DIR,
-            "property_prediction",
-            "configs",
-            "gegnn",
-            "gegnn_binary_activity.yaml",
-        )
-        config = OmegaConf.load(config_path)
+        config = OmegaConf.load(CONFIG_PATH)
         init_params = config.Model["__init_params__"]
 
         self.assertEqual(config.Model["__class_name__"], "GEGNNBinary")
@@ -256,9 +242,7 @@ class TestGEGNNBinary(unittest.TestCase):
         self.assertNotIn("finite_difference_step", init_params)
         self.assertFalse(config.Trainer["eval_with_no_grad"])
         self.assertEqual(
-            OmegaConf.to_container(config, resolve=False)["Dataset"]["train"][
-                "dataset"
-            ]["__init_params__"]["path"],
+            config.Dataset.train.dataset["__init_params__"].path,
             "./data/binary_activity/fold_0/train.csv",
         )
         self.assertIn("val", config.Dataset)
@@ -399,12 +383,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
 
     def test_dataset_prepares_missing_train_and_validation_files(self):
         config = OmegaConf.to_container(
-            OmegaConf.load(
-                os.path.join(
-                    BASE_DIR,
-                    "property_prediction/configs/gegnn/gegnn_binary_activity.yaml",
-                )
-            ),
+            OmegaConf.load(CONFIG_PATH),
             resolve=True,
         )
         build_vocab(config["Vocabulary"])
@@ -459,15 +438,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
 
     def test_dataset_cache_reuse_and_invalidation(self):
         config = OmegaConf.to_container(
-            OmegaConf.load(
-                os.path.join(
-                    BASE_DIR,
-                    "property_prediction",
-                    "configs",
-                    "gegnn",
-                    "gegnn_binary_activity.yaml",
-                )
-            ),
+            OmegaConf.load(CONFIG_PATH),
             resolve=True,
         )
         params = config["Dataset"]["train"]["dataset"]["__init_params__"]
@@ -531,11 +502,7 @@ class TestMixtureCSVPrediction(unittest.TestCase):
         self.config_path = os.path.join(self.root.name, "gegnn.yaml")
         self.checkpoint_path = os.path.join(self.root.name, "best.pdparams")
         self.csv_path = os.path.join(self.root.name, "mixtures.csv")
-        config = OmegaConf.load(
-            os.path.join(
-                BASE_DIR, "property_prediction/configs/gegnn/gegnn_binary_activity.yaml"
-            )
-        )
+        config = OmegaConf.load(CONFIG_PATH)
         config.Model["__init_params__"].hidden_dim = 8
         OmegaConf.save(config, self.config_path)
         model = build_model(OmegaConf.to_container(config, resolve=True)["Model"])

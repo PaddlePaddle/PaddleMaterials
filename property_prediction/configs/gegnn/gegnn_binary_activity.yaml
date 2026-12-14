@@ -48,7 +48,6 @@ Model:
     mlp_activation: "softplus"
     property_name: ${Global.label_names}
 
-
 Metric:
   gamma:
     __class_name__: paddle.nn.L1Loss

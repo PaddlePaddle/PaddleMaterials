@@ -114,13 +114,12 @@ class PropertyPredictor(BasePredictor):
                 solvents[row.smiles1], solvents[row.smiles2], row.x1
             )
             predictions.append(result[self.model.property_name])
-        predictions = pd.DataFrame(predictions, columns=["ln_gamma1", "ln_gamma2"])
-        results = records.copy()
-        results[predictions.columns] = predictions
+        columns = ["ln_gamma1", "ln_gamma2"]
+        records[columns] = pd.DataFrame(predictions, columns=columns)
         if save_path is not None:
-            results.to_csv(save_path, index=False)
-            logger.info(f"Saved prediction results to {save_path}")
-        return results
+            records.to_csv(save_path, index=False)
+            logger.info(f"Saved the prediction result to {save_path}")
+        return records
 
     def from_cif_file(self, cif_file_path, save_path=None):
         """Predict crystal properties from CIF file(s).
