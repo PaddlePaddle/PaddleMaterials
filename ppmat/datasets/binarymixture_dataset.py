@@ -192,8 +192,6 @@ class BinaryMixtureDataset(Dataset):
             )
         logger.info(f"Cache path: {self.cache_path}")
 
-        self.cache_exists = osp.exists(self.cache_path)
-
         self.row_data = self.read_data(path)
         self.property_names = (
             list(self.activity_properties) if property_names is None else property_names
@@ -208,16 +206,13 @@ class BinaryMixtureDataset(Dataset):
 
         self.solvent_smiles = self.read_solvent_smiles(solvent_list_path)
         self.solvent_ids = list(self.solvent_smiles)
-        self.solvent_index = {
-            solvent_id: index for index, solvent_id in enumerate(self.solvent_ids)
-        }
         self.num_solvents = len(self.solvent_ids)
 
-        # Resolve the two cached-solvent indices once for each row.
+        # The cache follows the first occurrence of each solvent in the CSV.
         self.mixture_indices = (
-            self.row_data[["solv1", "solv2"]]
-            .replace(self.solvent_index)
-            .to_numpy(dtype=np.int64)
+            pd.Index(self.solvent_ids)
+            .get_indexer(self.row_data[["solv1", "solv2"]].to_numpy().ravel())
+            .reshape(-1, 2)
         )
         self.compositions = self.row_data["solv1_x"].to_numpy()
         graph_cache_path = osp.join(self.cache_path, "graphs")
@@ -237,44 +232,32 @@ class BinaryMixtureDataset(Dataset):
             ],
         }
 
-        if self.cache_exists and not overwrite:
-            try:
-                if not all(osp.exists(path) for path in self.graphs):
-                    raise FileNotFoundError("The cached graph files are incomplete.")
-                cached_config = self.load_from_cache(config_cache_path)
-                if is_equal(cached_config, cache_config):
-                    logger.info(
-                        "The cached graph configuration matches the current "
-                        "settings. Reusing previously generated molecular graphs."
-                    )
-                else:
-                    logger.warning(
-                        "build_graph_cfg or solvent metadata differs from cache. "
-                        "Will rebuild the graphs."
-                    )
-                    overwrite = True
-            except Exception as error:
-                logger.warning(error)
-                logger.warning(
-                    "Failed to load graph cache metadata. Will rebuild the graphs."
-                )
-                overwrite = True
+        # All ranks must synchronize even if the cache appears during startup.
+        with RankZeroOnly() as is_master:
+            if not is_master:
+                return
+            if not overwrite and osp.exists(config_cache_path):
+                try:
+                    cached_config = self.load_from_cache(config_cache_path)
+                    if is_equal(cached_config, cache_config) and all(
+                        osp.exists(path) for path in self.graphs
+                    ):
+                        logger.info("Reusing cached molecular graphs.")
+                        return
+                except (OSError, EOFError, pickle.UnpicklingError) as error:
+                    logger.warning(f"Cannot read graph cache metadata: {error}")
 
-        if overwrite or not self.cache_exists:
-            if not dist.is_initialized() or dist.get_rank() == 0:
-                os.makedirs(graph_cache_path, exist_ok=True)
-                build_solvent = BuildSolvent(
-                    build_graph_converter(self.build_graph_cfg),
-                    self.build_molecule_cfg,
+            os.makedirs(graph_cache_path, exist_ok=True)
+            build_solvent = BuildSolvent(
+                build_graph_converter(self.build_graph_cfg),
+                self.build_molecule_cfg,
+            )
+            for graph_path, solvent_id in zip(self.graphs, self.solvent_ids):
+                self.save_to_cache(
+                    graph_path, build_solvent(self.solvent_smiles[solvent_id])
                 )
-                for graph_path, solvent_id in zip(self.graphs, self.solvent_ids):
-                    self.save_to_cache(
-                        graph_path, build_solvent(self.solvent_smiles[solvent_id])
-                    )
-                self.save_to_cache(config_cache_path, cache_config)
-                logger.info(f"Save {self.num_solvents} graphs to {graph_cache_path}")
-            if dist.is_initialized():
-                dist.barrier()
+            self.save_to_cache(config_cache_path, cache_config)
+            logger.info(f"Save {self.num_solvents} graphs to {graph_cache_path}")
 
     def read_data(self, path):
         """Read the binary-mixture records."""

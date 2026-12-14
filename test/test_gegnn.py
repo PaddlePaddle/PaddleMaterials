@@ -414,17 +414,17 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             solvent_list = os.path.join(root, "solvent_list.csv")
             records = pd.DataFrame(
                 {
-                    "solv1": [1] * 10,
-                    "solv2": [2] * 10,
+                    "solv1": ["s7", "s2"] * 5,
+                    "solv2": ["s2", "s7"] * 5,
                     "solv1_x": np.linspace(0.1, 0.9, 10),
                     "tpsa_binary_avg": [0] * 5 + [1] * 5,
                     "solv1_gamma": np.arange(10, dtype=np.float32),
                     "solv2_gamma": -np.arange(10, dtype=np.float32),
                 }
             )
-            pd.DataFrame({"solvent_id": [1, 2], "smiles_can": ["CCO", "O"]}).to_csv(
-                solvent_list, index=False
-            )
+            pd.DataFrame(
+                {"solvent_id": ["s2", "s7"], "smiles_can": ["CCO", "O"]}
+            ).to_csv(solvent_list, index=False)
 
             def download_source(url, root_dir, md5sum=None, decompress=True):
                 self.assertTrue(url.endswith("output_binary_with_inf_all.csv"))
@@ -444,6 +444,11 @@ class TestBinaryActivityPipeline(unittest.TestCase):
                     datasets[role] = BinaryMixtureDataset(**params)
                 download.assert_called_once()
 
+            for dataset in datasets.values():
+                np.testing.assert_array_equal(
+                    np.asarray(dataset.solvent_ids)[dataset.mixture_indices],
+                    dataset.row_data[["solv1", "solv2"]].to_numpy(),
+                )
             self.assertEqual(len(datasets["train"]), 8)
             self.assertEqual(len(datasets["val"]), 2)
             self.assertTrue(os.path.isfile(os.path.join(splits, "split.json")))
@@ -488,7 +493,11 @@ class TestBinaryActivityPipeline(unittest.TestCase):
                 "ppmat.datasets.binarymixture_dataset.BuildSolvent",
                 side_effect=AssertionError("cache should be reused"),
             ):
-                cached = BinaryMixtureDataset(**params)
+                with patch(
+                    "ppmat.utils.misc.dist.get_world_size", return_value=2
+                ), patch("ppmat.utils.misc.dist.barrier") as barrier:
+                    cached = BinaryMixtureDataset(**params)
+                    barrier.assert_called_once()
             np.testing.assert_array_equal(
                 first[0]["g1"].node_feat["feat"], cached[0]["g1"].node_feat["feat"]
             )
