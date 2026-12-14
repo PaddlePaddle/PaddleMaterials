@@ -119,8 +119,23 @@ class StructureSampler:
 
         self.model.eval()
 
-        # sample config
-        sample_config = config.get("Sample", None)
+        self._init_sample_config(config.get("Sample"))
+
+    @classmethod
+    def from_model(cls, model, sample_config):
+        """Reuse a loaded model, retaining its mode, backend and runtime cache.
+
+        The caller owns the model's execution setup. Only sampler configuration
+        and post-processing are initialized; no weights or datasets are loaded.
+        """
+        sampler = cls.__new__(cls)
+        sampler.model = model
+        sampler.config = {"Sample": sample_config}
+        sampler.execution_backend = getattr(model, "execution_backend", None)
+        sampler._init_sample_config(sample_config)
+        return sampler
+
+    def _init_sample_config(self, sample_config):
         self.sample_config = sample_config
 
         self.post_transforms_cfg = self.sample_config.get("post_transforms", None)
@@ -132,12 +147,16 @@ class StructureSampler:
     def compute_metric(
         self,
         save_path=None,
+        dataloader=None,
     ):
+        """Evaluate generated structures, optionally replaying a supplied loader."""
         metrics_cfg = self.sample_config.get("metrics")
         assert metrics_cfg is not None, "metrics config must be provided."
         metrics_fn = build_metric(metrics_cfg)
 
-        total_results = self.sample_by_dataloader(save_path)
+        total_results = self.sample_by_dataloader(
+            save_path, return_structures=True, dataloader=dataloader
+        )
 
         metric = metrics_fn(total_results)
         return metric
@@ -158,35 +177,58 @@ class StructureSampler:
     def sample_by_dataloader(
         self,
         save_path=None,
+        return_structures=False,
+        dataloader=None,
     ):
-        dataset_cfg = self.sample_config["data"]
-        data_loader = build_dataloader(dataset_cfg)
+        """Sample raw predictions or prebuilt structures with failed slots.
 
-        build_structure_cfg = self.sample_config["build_structure_cfg"]
-        structure_converter = BuildStructure(**build_structure_cfg)
+        With ``return_structures=True``, construction failures are represented by
+        ``None`` at their original positions so metrics retain the sample count.
+        A supplied dataloader is used directly instead of building Sample.data.
+        """
+        if dataloader is None:
+            dataloader = build_dataloader(self.sample_config["data"])
 
-        logger.info(f"Total iterations: {len(data_loader)}")
+        structure_converter = None
+        if save_path is not None or return_structures:
+            build_structure_cfg = self.sample_config["build_structure_cfg"]
+            structure_converter = BuildStructure(**build_structure_cfg)
+
+        logger.info(f"Total iterations: {len(dataloader)}")
         logger.info("Start sampling process...\n")
 
         total_results = []
-        for iter_id, batch_data in enumerate(data_loader):
+        for iter_id, batch_data in enumerate(dataloader):
             pred_data = self.sample(batch_data)
-            structures = structure_converter(pred_data["result"])
+            structures = []
+            if structure_converter is not None:
+                for i, result in enumerate(pred_data["result"]):
+                    try:
+                        structure = structure_converter(result)
+                    except Exception as exc:
+                        logger.warning(
+                            f"Failed to build structure for iteration {iter_id}, "
+                            f"index {i}: {exc}"
+                        )
+                        structure = None
+                    structures.append(structure)
             if save_path is not None:
                 os.makedirs(save_path, exist_ok=True)
                 for i, structure in enumerate(structures):
+                    if structure is None:
+                        logger.info(
+                            f"No structure generated for iteration {iter_id}, index {i}"
+                        )
+                        continue
                     formula = structure.formula.replace(" ", "-")
                     tar_file = os.path.join(
                         save_path, f"{formula}_{iter_id + 1}_{i + 1}.cif"
                     )
-                    if structure is not None:
-                        writer = CifWriter(structure)
-                        writer.write_file(tar_file)
-                    else:
-                        logger.info(
-                            f"No structure generated for iteration {iter_id}, index {i}"
-                        )
-            total_results.extend(pred_data["result"])
+                    writer = CifWriter(structure)
+                    writer.write_file(tar_file)
+            total_results.extend(
+                structures if return_structures else pred_data["result"]
+            )
         return total_results
 
     def sample_by_num_atoms(self, num_atoms, save_path=None, sample_params=None):
