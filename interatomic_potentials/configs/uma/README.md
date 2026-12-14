@@ -15,7 +15,10 @@ Original UMA framework ([paper, Figure 2](https://arxiv.org/html/2506.23971v1#S2
 
 Configurations are provided for OMat24 `rattled-500` and OC20 S2EF, with total
 energies in eV and atomic forces in eV/Å. Missing local data are downloaded
-automatically. OMat24 uses its validation split for evaluation.
+automatically. OMat24 uses its validation split for evaluation. To select an
+AIMD/rattled subset, `sAlex`, or `1M`, set `subset` and the matching `path` in
+both splits; `path: null` enables automatic download. A local split directory
+loads all nested ASE-LMDB shards.
 
 | Dataset | Train structures | Validation structures |
 | :-- | --: | --: |
@@ -53,7 +56,7 @@ Separate scalar and L=1 heads predict energies and forces.
             <td nowrap="nowrap">8 × RTX 3090</td>
             <td nowrap="nowrap">2 h 56 min</td>
             <td nowrap="nowrap"><a href="uma_oc20_200k_s2ef.yaml">uma_oc20_200k_s2ef</a></td>
-            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip">checkpoint | log</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma_oc20_200k_s2ef.zip">checkpoint | log</a></td>
         </tr>
         <tr>
             <td nowrap="nowrap">UMA</td>
@@ -64,7 +67,7 @@ Separate scalar and L=1 heads predict energies and forces.
             <td nowrap="nowrap">8 × RTX 3090</td>
             <td nowrap="nowrap">5 h 15 min</td>
             <td nowrap="nowrap"><a href="uma_omat24_r500_s2ef.yaml">uma_omat24_r500_s2ef</a></td>
-            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_checkpoints.zip">checkpoint | log</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma_omat24_r500_s2ef.zip">checkpoint | log</a></td>
         </tr>
     </tbody>
 </table>

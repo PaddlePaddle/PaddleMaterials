@@ -70,6 +70,78 @@ def test_omat24_cached_split_archives_are_isolated(
     assert paths[0] != paths[2]
 
 
+@pytest.mark.parametrize("subset", OMat24Dataset.subsets)
+@pytest.mark.parametrize("split", ["train", "val"])
+@pytest.mark.parametrize("rank", [0, 1])
+def test_omat24_all_release_layouts(
+    database_path, dataset_cache, graph_cfg, monkeypatch, subset, split, rank
+):
+    if subset == "1M":
+        cache_dir = dataset_cache / "OMat24" / subset
+        filename = "omat24_1M_251210.tar.gz"
+        prefixes = ["./train/rattled-relax", "./val/rattled-relax"]
+    elif subset == "sAlex":
+        cache_dir = dataset_cache / "OMat24" / subset
+        filename = f"{split}.tar.gz"
+        prefixes = [split]
+    else:
+        cache_dir = dataset_cache / "OMat24" / split
+        filename = f"{subset}.tar.gz"
+        prefixes = [subset]
+    cache_dir.mkdir(parents=True)
+    archive_path = cache_dir / filename
+    with tarfile.open(archive_path, "w:gz") as archive:
+        directory = tarfile.TarInfo("." if subset == "1M" else prefixes[0])
+        directory.type = tarfile.DIRTYPE
+        directory.mode = 0o755
+        archive.addfile(directory)
+        for prefix in prefixes:
+            for index in range(2):
+                archive.add(database_path, arcname=f"{prefix}/db_{index}.aselmdb")
+            metadata = tarfile.TarInfo(f"{prefix}/metadata.npz")
+            archive.addfile(metadata)
+    download._decompress(str(archive_path))
+    monkeypatch.setenv("PADDLE_RANK_IN_NODE", str(rank))
+    dataset = OMat24Dataset(subset=subset, split=split, build_graph_cfg=graph_cfg)
+    assert dataset.url.format(split=split).endswith(f"/{filename}")
+    assert len(dataset) == 2
+    assert len(dataset.paths) == 2
+    assert dataset[1]["energy"].item() == -1.0
+    assert dataset[1]["graph"].num_nodes == 2
+    if subset == "1M":
+        assert split in Path(dataset.path).parts
+
+
+@pytest.mark.parametrize("split", ["train", "val"])
+@pytest.mark.parametrize("release_root", [False, True])
+def test_omat24_local_split_reads_all_nested_subsets(
+    tmp_path, database_path, graph_cfg, split, release_root
+):
+    root = tmp_path / "OMat24"
+    for partition, subsets in [
+        ("train", ["rattled-300", "rattled-500"]),
+        ("val", ["rattled-300"]),
+    ]:
+        for subset in subsets:
+            directory = root / partition / subset
+            directory.mkdir(parents=True)
+            shutil.copyfile(database_path, directory / "data.aselmdb")
+    dataset = OMat24Dataset(
+        path=root if release_root else root / split,
+        split=split,
+        build_graph_cfg=graph_cfg,
+    )
+    assert len(dataset) == (2 if split == "train" else 1)
+    assert Path(dataset.path) == root / split
+    assert dataset[-1]["graph"].num_nodes == 2
+
+
+def test_omat24_unknown_subset_is_rejected_before_download(dataset_cache):
+    with pytest.raises(ValueError, match="Unsupported OMat24 subset"):
+        OMat24Dataset(subset="unknown")
+    assert not dataset_cache.exists()
+
+
 @pytest.mark.parametrize("rank", [0, 1])
 @pytest.mark.parametrize("nested", [False, True])
 def test_oc20_cached_archive_selects_each_split(

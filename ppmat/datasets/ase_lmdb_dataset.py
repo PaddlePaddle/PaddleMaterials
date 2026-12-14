@@ -42,6 +42,15 @@ from ppmat.utils import logger
 class ASELMDBDataset(Dataset):
     """Read structures and labels from compressed ASE-LMDB files.
 
+    Data format:
+        Each shard contains numbered ASE JSON records, optionally compressed
+        with zlib. Records contain atomic numbers ``numbers`` (N,), Cartesian
+        ``positions`` (N, 3) in angstroms, ``cell`` (3, 3), and ``pbc`` (3,).
+        Labels are ``energy`` in eV and ``forces`` (N, 3) in eV/angstrom, stored
+        in the record or its ``data`` dictionary. Optional ``tags`` are retained.
+        Samples return a graph or structure arrays plus float32 energy (1,)
+        and forces (N, 3), suitable for DefaultCollator.
+
     Args:
         path: Local ASE-LMDB file or directory of shards. Registered datasets
             are downloaded when this path is missing.
@@ -52,7 +61,8 @@ class ASELMDBDataset(Dataset):
         cache_path: Optional directory for on-demand structure and graph caches.
         overwrite: Rebuild cached samples instead of reading existing files.
         filter_unvalid: Remove records with nonfinite property values.
-        pattern: Glob pattern for shards within a local directory.
+        pattern: Glob pattern for shards within a local directory; ``**``
+            includes nested directories.
         offset: Number of initial records to skip.
         limit: Maximum number of records to load.
         energy_key: Energy label key in the decoded record.
@@ -194,7 +204,9 @@ class ASELMDBDataset(Dataset):
             self.paths = (
                 [osp.abspath(path)]
                 if osp.isfile(path)
-                else sorted(glob.glob(osp.join(osp.abspath(path), self.pattern)))
+                else sorted(
+                    glob.glob(osp.join(osp.abspath(path), self.pattern), recursive=True)
+                )
             )
             if not self.paths:
                 raise FileNotFoundError(f"No ASE-LMDB file found in {path}.")
@@ -341,20 +353,78 @@ class ASELMDBDataset(Dataset):
 
 
 class OMat24Dataset(ASELMDBDataset):
-    """OMat24 rattled-500 ASE-LMDB release with train and val partitions."""
+    """OMat24 materials data with energy and atomic force labels.
+
+    The release contains train/val archives for the AIMD and rattled subsets,
+    separate sAlex train/val archives, and a 1M archive containing both splits.
+    The default rattled-500 partition has 6,922,197 training and 71,522 validation
+    structures. All releases use the ASE-LMDB format described above.
+
+    Args:
+        path: Local shard, subset directory, or split directory containing
+            multiple subsets. A release root containing train/val is also accepted.
+            Missing paths trigger download of the selected subset.
+        subset: One of ``subsets``. Defaults to rattled-500.
+        split: Train or val partition. Defaults to train.
+        **kwargs: Shared ASELMDBDataset options, including graph and cache settings.
+    """
 
     name = "OMat24"
-    url = (
-        "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/OMat24/"
-        "{split}/rattled-500.tar.gz"
-    )
+    url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/OMat24/"
     splits = ("train", "val")
+    subsets = (
+        "aimd-from-PBE-1000-npt",
+        "aimd-from-PBE-1000-nvt",
+        "aimd-from-PBE-3000-npt",
+        "aimd-from-PBE-3000-nvt",
+        "rattled-1000-subsampled",
+        "rattled-1000",
+        "rattled-300-subsampled",
+        "rattled-300",
+        "rattled-500-subsampled",
+        "rattled-500",
+        "rattled-relax",
+        "sAlex",
+        "1M",
+    )
     download_subdir = osp.join("{name}", "{split}")
-    archive_subdir = "rattled-500"
+
+    def __init__(
+        self,
+        path: str | os.PathLike[str] | None = None,
+        subset: str = "rattled-500",
+        split: str = "train",
+        **kwargs,
+    ) -> None:
+        if subset not in self.subsets:
+            raise ValueError(f"Unsupported OMat24 subset: {subset!r}.")
+        self.subset = subset
+        self.archive_subdir = subset
+        if subset == "1M":
+            self.url += "1M/omat24_1M_251210.tar.gz"
+            self.download_subdir = osp.join(self.name, subset)
+            self.archive_subdir = "."
+            self.dataset_subdir = "{split}"
+        elif subset == "sAlex":
+            self.url += "sAlex/{split}.tar.gz"
+            self.download_subdir = osp.join(self.name, subset)
+            self.archive_subdir = split
+        else:
+            self.url += "{split}/" + subset + ".tar.gz"
+        if path is not None and osp.isdir(osp.join(path, split)):
+            path = osp.join(path, split)
+        kwargs.setdefault("pattern", "**/*.aselmdb")
+        super().__init__(path=path, split=split, **kwargs)
 
 
 class UMAOC20Dataset(ASELMDBDataset):
-    """Prepared OC20 S2EF data used by the UMA configuration."""
+    """Prepared OC20 S2EF ASE-LMDB data with energy and atomic force labels.
+
+    The package stores shards under ``oc20/uma_aselmdb/{train,val,test}``.
+    The UMA configuration uses 200,000 training and 25,000 validation structures.
+    Records and returned samples follow ASELMDBDataset; each local split may
+    contain multiple shards. Missing paths download the prepared package.
+    """
 
     name = "uma_datasets"
     url = (

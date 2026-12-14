@@ -55,9 +55,9 @@ def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
     monkeypatch.setattr(download, "_download", unexpected_download)
     packages = {}
     graph_cfg["__init_params__"]["cutoff"] = small_uma.cutoff
-    with zipfile.ZipFile(weights_cache / "uma_checkpoints.zip", "w") as archive:
-        for index, name in enumerate(MODEL_NAMES):
-            assert MODEL_REGISTRY[name].endswith("/uma_checkpoints.zip")
+    for index, name in enumerate(MODEL_NAMES):
+        with zipfile.ZipFile(weights_cache / f"{name}.zip", "w") as archive:
+            assert MODEL_REGISTRY[name].endswith(f"/{name}.zip")
             directory = tmp_path / name
             directory.mkdir()
             config = {
