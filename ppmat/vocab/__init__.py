@@ -25,6 +25,7 @@ VOCAB_REGISTRY = {
     "infgcn_mp": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_mp.json",
     "infgcn_omol25": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_omol25.json",
     "diffnmr_msdnmr_nless15": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/diffnmr_msdnmr_nless15.json",
+    "hienet_mptrj": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/hienet_mptrj_vocab.json",
 }
 
 VOCAB_MD5_REGISTRY = {
@@ -33,6 +34,7 @@ VOCAB_MD5_REGISTRY = {
     "infgcn_mp": "43be5eaad8204401be0264ca513d78f2",
     "infgcn_omol25": "e72c2df22f3dc79ea9c62b9d7418180b",
     "diffnmr_msdnmr_nless15": "1a7e77ea68380ed44ae2dc16b544ec50",
+    "hienet_mptrj": "7104cd49a6d9ed6b5d32ecd6563509ca",
 }
 
 
