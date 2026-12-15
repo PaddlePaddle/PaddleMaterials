@@ -12,9 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Adapted from GeoDiff (https://github.com/MinkaiXu/GeoDiff). See LICENSE.
+# Adapted from GeoDiff (https://github.com/MinkaiXu/GeoDiff), MIT License.
 # Graph operations adapted from PyTorch Geometric 1.7.2, torch-scatter 2.1.2,
-# torch-sparse 0.6.18 and torch-cluster 1.6.3. See LICENSE.graph.
+# torch-sparse 0.6.18 and torch-cluster 1.6.3, MIT License.
 
 import paddle
 from rdkit import Chem

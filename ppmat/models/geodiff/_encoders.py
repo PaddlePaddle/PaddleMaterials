@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Adapted from GeoDiff (https://github.com/MinkaiXu/GeoDiff). See LICENSE.
+# Adapted from GeoDiff (https://github.com/MinkaiXu/GeoDiff), MIT License.
 
 from math import log
 from math import pi
