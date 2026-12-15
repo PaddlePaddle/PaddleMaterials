@@ -25,6 +25,7 @@ import paddle
 from ppmat.metrics.hienet_stress_metric import STRESS_VOIGT_3X3
 from ppmat.metrics.hienet_stress_metric import stress_to_voigt
 from ppmat.models.common.activation import ShiftedSoftPlus
+from ppmat.models.common.e3nn.math import normalize2mom
 from ppmat.models.common.e3nn.nn import FullyConnectedNet
 from ppmat.models.common.e3nn.nn import Gate
 from ppmat.models.common.e3nn.o3 import FullTensorProduct
@@ -78,6 +79,23 @@ ACTIVATION_BY_PARITY = {
 }
 
 _Activation = Callable[[paddle.Tensor], paddle.Tensor]
+
+# Second-moment normalization constants of e3nn's normalize2mom for the
+# activations in the released weights (torch's seed-0 CPU sample stream).
+_NORMALIZATION_CST = {
+    paddle.nn.functional.silu: 1.6791767923989418,
+    paddle.tanh: 1.5937334472592695,
+}
+
+
+def _pin_normalization(module: paddle.nn.Layer) -> None:
+    for layer in module.sublayers(include_self=True):
+        if isinstance(layer, normalize2mom):
+            cst = _NORMALIZATION_CST.get(layer.f)
+            if cst is not None:
+                layer.cst = cst
+
+
 _AtomGraph = dict[str, paddle.Tensor]
 
 
@@ -568,8 +586,8 @@ class IrrepsConvolution(paddle.nn.Layer):
         self.weight_nn = FullyConnectedNet(
             weight_layer_input_to_hidden + [self.convolution.weight_numel],
             weight_layer_act,
-            sample_stream="torch_seed0",
         )
+        _pin_normalization(self.weight_nn)
 
     def forward(self, data: _AtomGraph) -> _AtomGraph:
         weight = self.weight_nn(data[EDGE_EMBEDDING])
@@ -594,7 +612,6 @@ class EquivariantGate(paddle.nn.Layer):
         irreps_x: Irreps,
         act_scalar: dict[str, _Activation],
         act_gate: dict[str, _Activation],
-        sample_stream: str = "paddle",
     ):
         super().__init__()
         parity = {"e": 1, "o": -1}
@@ -618,8 +635,8 @@ class EquivariantGate(paddle.nn.Layer):
             irreps_gates,
             [act_gate[p] for _, (_, p) in irreps_gates],
             irreps_gated,
-            sample_stream=sample_stream,
         )
+        _pin_normalization(self.gate)
 
     @property
     def irreps_in(self) -> Irreps:
@@ -897,9 +914,7 @@ class HIENet(paddle.nn.Layer):
             irreps_out_tp = _infer_irreps_out(
                 irreps_x, spherical.irreps_out, irreps_out.lmax, parity_mode
             )
-            gate = EquivariantGate(
-                irreps_out, act_scalar, act_gate, sample_stream="torch_seed0"
-            )
+            gate = EquivariantGate(irreps_out, act_scalar, act_gate)
             gate_irreps_in = gate.irreps_in
             layers[f"{i}_self_connection_intro"] = SelfConnectionLinearIntro(
                 irreps_x, gate_irreps_in

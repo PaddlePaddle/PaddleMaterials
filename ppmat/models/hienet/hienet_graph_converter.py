@@ -44,7 +44,12 @@ class HIENetGraphConverter:
     results are available.
     """
 
-    def __init__(self, cutoff: float = 5.0, num_cpus: int | None = None):
+    def __init__(
+        self,
+        cutoff: float = 5.0,
+        num_cpus: int | None = None,
+        **kwargs,  # any additional arguments
+    ):
         self.cutoff = cutoff
         self.num_cpus = num_cpus
 

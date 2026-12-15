@@ -102,8 +102,7 @@ class Gate(paddle.nn.Layer):
     """
 
     def __init__(
-        self, irreps_scalars, act_scalars, irreps_gates, act_gates, irreps_gated,
-        sample_stream: str = "paddle",
+        self, irreps_scalars, act_scalars, irreps_gates, act_gates, irreps_gated
     ):
         super().__init__()
         irreps_scalars = o3.Irreps(irreps_scalars)
@@ -124,13 +123,9 @@ class Gate(paddle.nn.Layer):
         self.sc = _Sortcut(irreps_scalars, irreps_gates, irreps_gated)
         self.irreps_scalars, self.irreps_gates, self.irreps_gated = self.sc.irreps_outs
         self._irreps_in = self.sc.irreps_in
-        self.act_scalars = Activation(
-            irreps_scalars, act_scalars, sample_stream=sample_stream
-        )
+        self.act_scalars = Activation(irreps_scalars, act_scalars)
         irreps_scalars = self.act_scalars.irreps_out
-        self.act_gates = Activation(
-            irreps_gates, act_gates, sample_stream=sample_stream
-        )
+        self.act_gates = Activation(irreps_gates, act_gates)
         irreps_gates = self.act_gates.irreps_out
         self.mul = o3.ElementwiseTensorProduct(irreps_gated, irreps_gates)
         irreps_gated = self.mul.irreps_out
