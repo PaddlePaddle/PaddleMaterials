@@ -117,7 +117,8 @@ python interatomic_potentials/train.py \
 ```
 
 `pretrained_model_path` is empty in the configuration, so the checkpoint has to
-be passed on the command line; without it the model starts from random weights.
+be passed on the command line, either as an absolute path or relative to the
+working directory; without it the model starts from random weights.
 When the weights are loaded the log shows
 `Finish loading pretrained model from: ./weights/mace_mp0_medium_converted.pdparams`
 and no `missing keys` warning. A wrong path stops before training with
@@ -155,12 +156,24 @@ python interatomic_potentials/predict.py \
   --input_format=cif --input_path=./interatomic_potentials/example_data/cifs/
 
 # Mode 2: use a local configuration file and checkpoint
+curl -LO https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip
+unzip mace_mp0_medium.zip
 python interatomic_potentials/predict.py \
   --config_path=mace_mp0_medium/mace_mp0_medium.yaml \
   --checkpoint_path=mace_mp0_medium/checkpoints/best.pdparams \
   --device=cpu --input_format=cif \
   --input_path=./interatomic_potentials/example_data/cifs/
 ```
+
+`mace_mp0_medium` is registered in `MODEL_REGISTRY`, so mode 1 downloads
+`mace_mp0_medium.zip` to `~/.paddlemat/weights/` and loads
+`mace_mp0_medium/mace_mp0_medium.yaml` plus the `*.pdparams` under
+`mace_mp0_medium/checkpoints/` (`best.pdparams` is preferred). Pass
+`--weights_name=latest.pdparams` to pick another weight file inside the package.
+Loading reports four redundant buffers (`bessel_fn.r_max`, `bessel_fn.prefactor`,
+`cutoff_fn.p`, `cutoff_fn.r_max`); they are constants derived from the cutoff and
+are ignored on purpose. On the LiMnO2 example the command prints about
+`-6.61 eV/atom` and writes `result.csv` with energy, forces and stress.
 
 ## Citation
 
