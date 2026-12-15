@@ -37,12 +37,16 @@ def _check_forward_predict_and_backward():
     model, graph = _model_and_graph()
     data = {
         "graph": graph,
-        "energy_per_atom": paddle.zeros([1]),
+        "energy_per_atom": paddle.zeros([1, 1]),
         "force": paddle.zeros([2, 3]),
         "stress": paddle.zeros([1, 3, 3]),
     }
     result = model(data)
     assert set(result["pred_dict"]) == {"energy_per_atom", "force", "stress"}
+    assert tuple(result["pred_dict"]["energy_per_atom"].shape) == (1, 1)
+    assert tuple(result["pred_dict"]["stress"].shape) == (1, 3, 3)
+    for name in data.keys() - {"graph"}:
+        assert tuple(result["pred_dict"][name].shape) == tuple(data[name].shape)
     assert bool(paddle.isfinite(result["loss_dict"]["loss"]).item())
 
     result["loss_dict"]["loss"].backward()
@@ -62,7 +66,7 @@ def _check_forward_predict_and_backward():
     )
     np.testing.assert_allclose(
         standard["stress"].numpy(),
-        -160.21766208 * np.array([[1, 4, 6], [4, 2, 5], [6, 5, 3]]),
+        -160.21766208 * np.array([[[1, 4, 6], [4, 2, 5], [6, 5, 3]]]),
         rtol=1e-6,
     )
 
@@ -107,6 +111,54 @@ def test_forward_predict_and_backward():
 def test_parallel_mode_reports_unsupported():
     with pytest.raises(NotImplementedError, match="serial model"):
         SevenNet({}, parallel=True)
+
+
+def test_mpf_configuration_matches_checkpoint_package():
+    from omegaconf import OmegaConf
+
+    from ppmat.models import build_model
+
+    name = "sevennet0_22may2024"
+    recipe = (
+        Path(__file__).resolve().parents[3]
+        / "interatomic_potentials"
+        / "configs"
+        / "sevennet"
+        / f"{name}.yaml"
+    )
+    config = OmegaConf.to_container(OmegaConf.load(recipe), resolve=True)
+    assert (
+        config["Global"]["graph_converter"]["__init_params__"]["cutoff"]
+        == config["Model"]["__init_params__"]["model_config"]["cutoff"]
+    )
+    assert config["Trainer"]["pretrained_model_path"].endswith(
+        "/checkpoints/best.pdparams"
+    )
+    for split in ("train", "val", "test"):
+        params = config["Dataset"][split]["dataset"]["__init_params__"]
+        assert "/MPF_2021_2_8/" in params["path"]
+        assert params["build_structure_cfg"]["canocial"] is False
+    package_path = os.environ.get("SEVENNET_MPF_PACKAGE")
+    if not package_path:
+        pytest.skip("Set SEVENNET_MPF_PACKAGE to the extracted pretrained package")
+    package = Path(package_path)
+    packaged = OmegaConf.to_container(
+        OmegaConf.load(package / f"{name}.yaml"), resolve=True
+    )
+    assert packaged["Model"] == config["Model"]
+    previous = paddle.device.get_device()
+    try:
+        paddle.set_device("cpu")
+        model = build_model(config["Model"])
+        state = paddle.load(str(package / "checkpoints" / "best.pdparams"))
+        missing, extra = model.set_state_dict(state)
+        assert not missing and not extra
+        assert set(model.state_dict()) == set(state)
+        for key, value in model.state_dict().items():
+            if value.numel():
+                assert paddle.equal_all(value, state[key]).item(), key
+    finally:
+        paddle.set_device(previous)
 
 
 def test_pretrained_predictions_match_upstream():

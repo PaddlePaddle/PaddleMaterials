@@ -839,7 +839,7 @@ class SevenNet(paddle.nn.Layer):
         data,
         raw_prediction,
     ):
-        """Convert native SevenNet outputs to PaddleMaterials MPtrj convention."""
+        """Convert native outputs to the standard batched potential interface."""
 
         total_energy = raw_prediction["energy"].reshape([-1])
 
@@ -866,11 +866,11 @@ class SevenNet(paddle.nn.Layer):
                 f"num_atoms={tuple(num_atoms.shape)}"
             )
 
-        energy_per_atom = total_energy / num_atoms
+        energy_per_atom = (total_energy / num_atoms).reshape([-1, 1])
 
         stress_gpa = (
             -self._stress_voigt_to_matrix(raw_prediction["stress"]) * EV_A3_TO_GPA
-        )
+        ).reshape([-1, 3, 3])
 
         return {
             "energy_per_atom": energy_per_atom,
