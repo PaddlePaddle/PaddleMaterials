@@ -100,6 +100,15 @@ python interatomic_potentials/predict.py --model_name='hienet_mptrj' --input_for
 python interatomic_potentials/predict.py --config_path='interatomic_potentials/configs/hienet/hienet_mptrj.yaml' --checkpoint_path='./checkpoints/hienet_mptrj.pdparams' --input_format=cif --input_path='./interatomic_potentials/example_data/cifs/'
 ```
 
+## CINN execution
+
+Forces and stress are differentiated inside the forward boundary, so the whole boundary must run
+in one eager frame: an empty tensor read at the start of the boundary makes SOT capture fall
+back to eager, and the model runs eagerly when `Execution.backend=cinn` is selected. Keep the
+default SOT capture (`full_graph: false`); the AST tier (`full_graph: true`) passes traced PIR
+values to the message-passing layer, which rejects them. See [CINN execution
+backend](../../../docs/cinn.md) for details.
+
 ## Citation
 
 ```bibtex

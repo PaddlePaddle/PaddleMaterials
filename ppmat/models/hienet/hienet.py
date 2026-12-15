@@ -34,6 +34,8 @@ from ppmat.models.common.e3nn.o3 import Linear
 from ppmat.models.common.e3nn.o3 import SphericalHarmonics
 from ppmat.models.common.e3nn.o3 import TensorProduct
 from ppmat.models.common.message_passing.message_passing import MessagePassing
+from ppmat.models.common.runtime import RuntimeMixin
+from ppmat.models.common.runtime import runtime_boundary
 from ppmat.utils.scatter import scatter
 
 from .normalization import resolve_normalization
@@ -771,14 +773,14 @@ class SpeciesWiseRescale(paddle.nn.Layer):
         return data
 
 
-class HIENet(paddle.nn.Layer):
+class HIENet(RuntimeMixin, paddle.nn.Layer):
     """HIENet potential with embedded loss (energy/force/stress).
 
     ``self.backbone`` is a Sequential of named layers that pass a dict of
     tensors; it maps the batch dict to the per-graph total energy under
     ``"inferred_total_energy"`` and is instantiated from ``config`` by
-    ``_build_backbone``. Force and stress are not layers: ``_forward_numeric``
-    runs the backbone and takes ``paddle.grad`` of the
+    ``_build_backbone``. Force and stress are not layers: ``_runtime_forward``
+    (the runtime boundary) runs the backbone and takes ``paddle.grad`` of the
     total energy with respect to the positions and to a strain leaf that
     ``_forward`` creates and the first backbone layer applies. Single samples
     get a synthesized zero batch vector, so the backbone always runs the
@@ -799,10 +801,16 @@ class HIENet(paddle.nn.Layer):
         loss_type: str = "huber",
         huber_loss_delta: float = 0.01,
         loss_weights_dict: dict | None = None,
+        execution_backend: str = "eager",
+        runtime_options: dict | None = None,
         vocab: dict | None = None,
         train_dataset=None,
     ):
         super().__init__()
+        # Empty buffer read inside the runtime boundary (see _runtime_forward).
+        self.register_buffer(
+            "_eager_fallback_marker", paddle.zeros((0,)), persistent=False
+        )
         if vocab is not None:
             # Vocabulary-backed species mapping, injected into a shallow
             # config copy; the caller's dict is not mutated. The config
@@ -817,6 +825,7 @@ class HIENet(paddle.nn.Layer):
             "energy",
         )
         config = resolve_normalization(config, train_dataset, energy_key)
+        self._init_runtime(execution_backend, runtime_options)
         self.config = config
         self.cutoff = config["cutoff"]
         self.type_map = config["_type_map"]
@@ -1044,7 +1053,7 @@ class HIENet(paddle.nn.Layer):
             atom_types,
         )
 
-        energy, force, stress = self._forward_numeric(
+        energy, force, stress = self._runtime_forward(
             cart_coords=cart,
             strain_leaf=strain_leaf,
             atom_types_onehot_idx=x_idx,
@@ -1103,7 +1112,8 @@ class HIENet(paddle.nn.Layer):
         loss_dict["loss"] = total_loss
         return {"loss_dict": loss_dict, "pred_dict": pred_dict}
 
-    def _forward_numeric(
+    @runtime_boundary("forward")
+    def _runtime_forward(
         self,
         cart_coords,
         strain_leaf,
@@ -1117,6 +1127,13 @@ class HIENet(paddle.nn.Layer):
     ):
         """Run the backbone numeric chain and differentiate the total energy
         w.r.t. the differentiable leaves (one numerical graph)."""
+        # Read for its effect on tracing, not for its value. An empty tensor
+        # in the traced values makes the SOT tracer skip compiling this call,
+        # so the whole boundary runs eagerly. The force and stress gradients
+        # are taken inside the boundary, so the forward and its paddle.grad
+        # calls must share one eager frame; a partially compiled boundary
+        # does not.
+        _ = self._eager_fallback_marker
         data = {
             NODE_FEATURE: atom_types_onehot_idx,
             POS: cart_coords,

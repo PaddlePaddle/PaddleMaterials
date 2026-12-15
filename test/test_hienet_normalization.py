@@ -359,3 +359,9 @@ def test_energy_prediction_is_mirrored_under_its_label_key():
     assert set(trained) == {"energy", ENERGY_KEY, "force", "stress"}
     assert set(predicted) == {"energy", "force", "stress"}
     assert set(HIENet(config).predict([graph])[0]) == {"energy", "force", "stress"}
+
+
+def test_eager_fallback_marker_is_not_persisted():
+    model = HIENet(_model_config(), property_names=(ENERGY_KEY, "force"))
+    assert model._eager_fallback_marker.numel() == 0
+    assert "_eager_fallback_marker" not in model.state_dict()

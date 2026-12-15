@@ -1,7 +1,7 @@
 # PaddleMaterials 性能测试
 
 本目录提供可复现的性能测试脚本。当前包含 CINN 注册权重性能测试，覆盖具备
-CINN 路径的 79 个权重。InfGCN 仅支持 eager，不在测试范围内。
+CINN 路径的 79 个权重。InfGCN 与 HIENet 仅支持 eager，不在测试范围内。
 
 ## 目录
 
