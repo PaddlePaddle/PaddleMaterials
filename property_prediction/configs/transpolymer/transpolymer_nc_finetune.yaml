@@ -30,8 +30,6 @@ Trainer:
 Model:
   __class_name__: TransPolymerRegressor
   __init_params__:
-    pretrained_model_path: ./ckpt/pretrain.pt
-    pretrained_model_url: https://28bf65435bc4c13f5b89a153488f09972c18f7f4@git.aistudio.baidu.com/TransPolymer/TransPolymer123.git
     property_name: ${Global.label_names}
     tokenizer_name_or_path: roberta-base
     vocab_sup_file: null
@@ -61,84 +59,44 @@ Optimizer:
         warmup_start_lr: 0.0
         by_epoch: False
     weight_decay: 0.01
-    no_weight_decay_name: "bias LayerNorm.bias LayerNorm.weight layer_norm.bias layer_norm.weight"
+    no_weight_decay_name: "bias LayerNorm.weight"
 
 Dataset:
   transform:
     __class_name__: mean_std_scaling
     __init_params__: {}
-  train:
-    dataset:
-      __class_name__: TransPolymerDataset
-      __init_params__:
-        path: ./data/Nc.csv
-        property_names: ${Global.label_names}
-        smiles_key: smiles
-        cv_fold: ${TransPolymerCV.fold}
-        cv_split: train
-        cv_n_splits: ${TransPolymerCV.n_splits}
-        cv_shuffle: ${TransPolymerCV.shuffle}
-        cv_random_state: ${TransPolymerCV.random_state}
-    loader:
-      num_workers: 8
-      use_shared_memory: False
-      collate_fn: DefaultCollator
-    sampler:
-      __class_name__: BatchSampler
-      __init_params__:
-        shuffle: True
-        drop_last: False
-        batch_size: 32
-  val:
-    dataset:
-      __class_name__: TransPolymerDataset
-      __init_params__:
-        path: ./data/Nc.csv
-        property_names: ${Global.label_names}
-        smiles_key: smiles
-        cv_fold: ${TransPolymerCV.fold}
-        cv_split: val
-        cv_n_splits: ${TransPolymerCV.n_splits}
-        cv_shuffle: ${TransPolymerCV.shuffle}
-        cv_random_state: ${TransPolymerCV.random_state}
-    loader:
-      num_workers: 8
-      use_shared_memory: False
-      collate_fn: DefaultCollator
-    sampler:
-      __class_name__: BatchSampler
-      __init_params__:
-        shuffle: False
-        drop_last: False
-        batch_size: 32
-  test:
-    dataset:
-      __class_name__: TransPolymerDataset
-      __init_params__:
-        path: ./data/Nc.csv
-        property_names: ${Global.label_names}
-        smiles_key: smiles
-        cv_fold: ${TransPolymerCV.fold}
-        cv_split: val
-        cv_n_splits: ${TransPolymerCV.n_splits}
-        cv_shuffle: ${TransPolymerCV.shuffle}
-        cv_random_state: ${TransPolymerCV.random_state}
-    loader:
-      num_workers: 8
-      use_shared_memory: False
-      collate_fn: DefaultCollator
-    sampler:
-      __class_name__: BatchSampler
-      __init_params__:
-        shuffle: False
-        drop_last: False
-        batch_size: 32
-
-TransPolymerCV:
-  fold: 1
-  n_splits: 5
-  shuffle: true
-  random_state: 1
+  split_dataset_ratio:
+    train: 0.8
+    val: 0.1
+    test: 0.1
+  dataset:
+    __class_name__: TransPolymerDataset
+    __init_params__:
+      path: ./data/Nc.csv
+      property_names: ${Global.label_names}
+      smiles_key: smiles
+  loader:
+    num_workers: 8
+    use_shared_memory: False
+    collate_fn: DefaultCollator
+  train_sampler:
+    __class_name__: BatchSampler
+    __init_params__:
+      shuffle: True
+      drop_last: False
+      batch_size: 32
+  val_sampler:
+    __class_name__: BatchSampler
+    __init_params__:
+      shuffle: False
+      drop_last: False
+      batch_size: 32
+  test_sampler:
+    __class_name__: BatchSampler
+    __init_params__:
+      shuffle: False
+      drop_last: False
+      batch_size: 32
 
 Predict:
   eval_with_no_grad: True

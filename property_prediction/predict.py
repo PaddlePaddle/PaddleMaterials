@@ -28,9 +28,9 @@ from ppmat.datasets.transform import build_post_transforms
 from ppmat.models import build_graph_converter
 from ppmat.models import build_model
 from ppmat.models import build_model_from_name
-from ppmat.models.transpolymer.transpolymer import TransPolymerRegressor
 from ppmat.utils import logger
 from ppmat.utils import save_load
+from ppmat.vocab import build_vocab
 
 
 class PropertyPredictor:
@@ -90,7 +90,12 @@ class PropertyPredictor:
 
             model_config = config.get("Model", None)
             assert model_config is not None, "Model config must be provided."
-            model = build_model(model_config)
+            vocab = build_vocab(config.get("Vocabulary"))
+            model = (
+                build_model(model_config)
+                if vocab is None
+                else build_model(model_config, vocab=vocab)
+            )
             save_load.load_pretrain(model, checkpoint_path)
 
         else:
@@ -183,32 +188,34 @@ class PropertyPredictor:
 
             return result
 
+    def from_csv_file(self, csv_file_path, input_column="smiles", save_path=None):
+        if save_path is not None and not save_path.endswith(".csv"):
+            raise ValueError("save_path must end with .csv")
 
-def predict_csv(predictor, csv_file_path, smiles_column="smiles", save_path="result.csv"):
-    if not save_path.endswith(".csv"):
-        raise ValueError("save_path must end with .csv")
+        data = pd.read_csv(csv_file_path)
+        if input_column not in data.columns:
+            raise ValueError(
+                f"Input column '{input_column}' is missing from {csv_file_path}"
+            )
+        if data.empty or data[input_column].isna().any():
+            raise ValueError("Input CSV must contain non-empty values")
 
-    data = pd.read_csv(csv_file_path)
-    if smiles_column not in data.columns:
-        raise ValueError(
-            f"SMILES column '{smiles_column}' is missing from {csv_file_path}"
-        )
-    if data.empty or data[smiles_column].isna().any():
-        raise ValueError("Input CSV must contain non-empty SMILES values")
+        predictions = self.from_structures(data[input_column].tolist())
+        if save_path is not None:
+            for name, values in predictions.items():
+                if hasattr(values, "numpy"):
+                    values = values.numpy()
+                if hasattr(values, "reshape"):
+                    values = values.reshape([-1]).tolist()
+                if len(values) != len(data):
+                    raise ValueError(
+                        f"Prediction count for '{name}' does not match input rows"
+                    )
+                data[name] = values
 
-    predictions = predictor.from_structures(data[smiles_column].tolist())
-    for name, values in predictions.items():
-        if hasattr(values, "numpy"):
-            values = values.numpy()
-        if hasattr(values, "reshape"):
-            values = values.reshape([-1]).tolist()
-        if len(values) != len(data):
-            raise ValueError(f"Prediction count for '{name}' does not match input rows")
-        data[name] = values
-
-    data.to_csv(save_path, index=False)
-    logger.info(f"Saved the prediction result to {save_path}")
-    return predictions
+            data.to_csv(save_path, index=False)
+            logger.info(f"Saved the prediction result to {save_path}")
+        return predictions
 
 
 def main():
@@ -248,13 +255,15 @@ def main():
         "--csv_file_path",
         type=str,
         default=None,
-        help="Path to a CSV file containing SMILES for TransPolymer prediction.",
+        help="Path to a CSV file containing model inputs.",
     )
     parser.add_argument(
+        "--input_column",
         "--smiles_column",
+        dest="input_column",
         type=str,
         default="smiles",
-        help="Name of the SMILES column in the input CSV file.",
+        help="Name of the input column in the CSV file.",
     )
     parser.add_argument(
         "--save_path",
@@ -274,10 +283,8 @@ def main():
     )
 
     if args.csv_file_path is not None:
-        if not isinstance(predictor.model, TransPolymerRegressor):
-            raise ValueError("CSV prediction requires a TransPolymerRegressor model")
-        results = predict_csv(
-            predictor, args.csv_file_path, args.smiles_column, args.save_path
+        results = predictor.from_csv_file(
+            args.csv_file_path, args.input_column, args.save_path
         )
     else:
         cif_file_path = args.cif_file_path or "./property_prediction/example_data/cifs/"

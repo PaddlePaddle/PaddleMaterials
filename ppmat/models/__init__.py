@@ -46,6 +46,14 @@ from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils import save_load
 from ppmat.models.transpolymer import TransPolymerRegressor
+from ppmat.vocab import build_vocab
+
+
+_TRANS_POLYMER_LEGACY_VOCABS = {
+    "vocab_sup_OPV.csv": "transpolymer_opv",
+    "vocab_sup_PE_I.csv": "transpolymer_pe_i",
+    "vocab_sup_PE_II.csv": "transpolymer_pe_ii",
+}
 
 __all__ = [
     "iComformer",
@@ -178,6 +186,23 @@ def build_model(
 
     cls = eval(class_name)
 
+    if cls is TransPolymerRegressor:
+        # Published packages predate the top-level Vocabulary setting.
+        legacy_path = init_params.pop("vocab_sup_file", None)
+        if legacy_path is not None:
+            filename = osp.basename(os.fspath(legacy_path).replace("\\", "/"))
+            vocab_name = _TRANS_POLYMER_LEGACY_VOCABS.get(filename)
+            if vocab_name is None:
+                raise ValueError(
+                    f"Unsupported TransPolymer vocab_sup_file: {legacy_path!r}. "
+                    "Register a JSON vocabulary and set Vocabulary instead."
+                )
+            legacy_vocab = build_vocab(vocab_name)
+            vocab = runtime_deps.get("vocab")
+            if vocab is not None and vocab != legacy_vocab:
+                raise ValueError("Vocabulary and the legacy vocab_sup_file do not match.")
+            runtime_deps["vocab"] = legacy_vocab
+
     sig = inspect.signature(cls.__init__)
     accepts_kwargs = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
 
@@ -234,7 +259,12 @@ def build_model_from_name(model_name: str, weights_name: Optional[str] = None):
 
     model_config = config.get("Model", None)
     assert model_config is not None, "Model config must be provided."
-    model = build_model(model_config)
+    vocab = build_vocab(config.get("Vocabulary"))
+    model = (
+        build_model(model_config)
+        if vocab is None
+        else build_model(model_config, vocab=vocab)
+    )
 
     save_load.load_pretrain(model, path, weights_name)
 

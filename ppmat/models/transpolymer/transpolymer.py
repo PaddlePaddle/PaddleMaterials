@@ -7,18 +7,9 @@ import tempfile
 import paddle
 import paddle.nn as nn
 import paddle.nn.functional as F
-import pandas as pd
 
 from ppmat.models.transpolymer.modeling import RobertaModel
 from ppmat.models.transpolymer.tokenizer import PolymerSmilesTokenizer
-from ppmat.utils import download
-
-
-TRANS_POLYMER_VOCAB_URL = (
-    "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/"
-    "transpolymer_vocab.tar.gz"
-)
-TRANS_POLYMER_VOCAB_MD5 = "4983d7128d9f7dbd587cf3ed0bd8ff6e"
 
 ROBERTA_BACKBONE_CONFIG_KEYS = (
     "vocab_size",
@@ -113,20 +104,6 @@ class TransPolymerRegressor(nn.Layer):
         print(f"Loaded {len(loaded_state)} RobertaModel tensors from {state_path}")
         return encoder
 
-    @staticmethod
-    def _resolve_vocab_file(vocab_sup_file, vocab_url, vocab_md5):
-        if vocab_sup_file is None or os.path.exists(vocab_sup_file):
-            return vocab_sup_file
-
-        root_path = download.get_datasets_path_from_url(vocab_url, vocab_md5)
-        downloaded_path = os.path.join(root_path, os.path.basename(vocab_sup_file))
-        if not os.path.exists(downloaded_path):
-            raise FileNotFoundError(
-                f"{os.path.basename(vocab_sup_file)} is missing from downloaded "
-                f"TransPolymer vocabulary archive at {root_path}."
-            )
-        return downloaded_path
-
     def __init__(
         self,
         pretrained_model_path=None,
@@ -143,9 +120,7 @@ class TransPolymerRegressor(nn.Layer):
         resize_vocab_size=None,
         tokenizer_name_or_path="roberta-base",
         tokenizer_cache_dir=None,
-        vocab_sup_file=None,
-        vocab_url=TRANS_POLYMER_VOCAB_URL,
-        vocab_md5=TRANS_POLYMER_VOCAB_MD5,
+        vocab=None,
         blocksize=411,
         smiles_key="smiles",
         use_token_cache=True,
@@ -179,12 +154,8 @@ class TransPolymerRegressor(nn.Layer):
         self.tokenizer = PolymerSmilesTokenizer.from_pretrained(
             tokenizer_name_or_path, **tokenizer_kwargs
         )
-        vocab_sup_file = self._resolve_vocab_file(
-            vocab_sup_file, vocab_url, vocab_md5
-        )
-        if vocab_sup_file is not None:
-            vocab_sup = pd.read_csv(vocab_sup_file, header=None).values.flatten()
-            self.tokenizer.add_tokens(vocab_sup.tolist())
+        if vocab is not None:
+            self.tokenizer.add_tokens(vocab["polymer"]["tokens"])
         if resize_vocab_size is None:
             resize_vocab_size = len(self.tokenizer)
         if resize_vocab_size is not None:

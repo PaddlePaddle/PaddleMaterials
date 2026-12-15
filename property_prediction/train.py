@@ -29,6 +29,7 @@ from ppmat.optimizer import build_optimizer
 from ppmat.trainer.base_trainer import BaseTrainer
 from ppmat.utils import logger
 from ppmat.utils import misc
+from ppmat.vocab import build_vocab
 
 
 def read_independent_dataloader_config(config):
@@ -149,7 +150,10 @@ if __name__ == "__main__":
         model_cfg["__init_params__"]["data_mean"] = data_mean
         model_cfg["__init_params__"]["data_std"] = data_std
 
-    model = build_model(model_cfg)
+    vocab = build_vocab(config.get("Vocabulary"))
+    model = (
+        build_model(model_cfg) if vocab is None else build_model(model_cfg, vocab=vocab)
+    )
 
     # build optimizer and learning rate scheduler from config
     if config.get("Optimizer") is not None and config["Global"].get("do_train", True):

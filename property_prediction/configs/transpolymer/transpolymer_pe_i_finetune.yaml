@@ -43,14 +43,13 @@ Trainer:
   # Early stop tolerance
   tolerance: 5
 
+Vocabulary: transpolymer_pe_i
+
 Model:
   __class_name__: TransPolymerRegressor
   __init_params__:
-    pretrained_model_path: ./ckpt/pretrain.pt
-    pretrained_model_url: https://28bf65435bc4c13f5b89a153488f09972c18f7f4@git.aistudio.baidu.com/TransPolymer/TransPolymer123.git
     property_name: ${Global.label_names}
     tokenizer_name_or_path: roberta-base
-    vocab_sup_file: ./data/vocab/vocab_sup_PE_I.csv
     blocksize: 411
     smiles_key: input
     use_token_cache: True
@@ -77,7 +76,7 @@ Optimizer:
         warmup_start_lr: 0.0
         by_epoch: False
     weight_decay: 0.01
-    no_weight_decay_name: "bias LayerNorm.bias LayerNorm.weight layer_norm.bias layer_norm.weight"
+    no_weight_decay_name: "bias LayerNorm.weight"
 
 Dataset:
   transform:

@@ -10,7 +10,7 @@ polymer SMILES strings with a chemistry-aware tokenizer, encodes them with a
 pretrained Transformer backbone, and finetunes a regression head for target
 polymer properties.
 
-![TransPolymer Pipeline](../../../pipeline.png)
+![TransPolymer Pipeline](../../docs/transpolymer.png)
 
 Reference implementation: https://github.com/ChangwenXu98/TransPolymer
 
@@ -18,8 +18,8 @@ Reference implementation: https://github.com/ChangwenXu98/TransPolymer
 
 The TransPolymer downstream benchmarks cover polymer electronic, optical,
 photovoltaic, and polymer electrolyte properties. The PE-I task uses the
-provided train/test split, while the other downstream tasks are reported with
-5-fold cross validation.
+provided train/test split. The other training configs use a single train,
+validation, and test split.
 
 | Dataset | Samples | SMILES column | Target column | Config |
 | :---: | :---: | :---: | :---: | :---: |
@@ -36,18 +36,22 @@ provided train/test split, while the other downstream tasks are reported with
 
 ### Automatic data download
 
-The dataset class downloads the official data archive automatically when a CSV
-configured under `Dataset.*.dataset.__init_params__.path` is absent. It is cached
-under `~/.paddlemat/datasets/transpolymer_data/` and verified with MD5.
+When the configured CSV is absent, the dataset class uses the PaddleMaterials
+downloader to fetch, cache, verify, and unpack the official archive under
+`~/.paddlemat/datasets/`.
 
 | Artifact | URL | MD5 |
 | :---: | :---: | :---: |
 | Downstream datasets | [transpolymer_data.tar.gz](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/TransPolymer_data/transpolymer_data.tar.gz) | `d483359a1607aecd4453ba286a66b6c9` |
-| Supplementary vocabularies | [transpolymer_vocab.tar.gz](https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/transpolymer_vocab.tar.gz) | `4983d7128d9f7dbd587cf3ed0bd8ff6e` |
+| OPV supplementary vocabulary | [transpolymer_opv.json](https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/transpolymer_opv.json) | `a1e6ad99416525cb5b0ac573bb82a67a` |
+| PE-I supplementary vocabulary | [transpolymer_pe_i.json](https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/transpolymer_pe_i.json) | `ce164cbda0f8a97f1126e0ff1da8420a` |
+| PE-II supplementary vocabulary | [transpolymer_pe_ii.json](https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/transpolymer_pe_ii.json) | `75dc82768c88881234ed15847b1ac939` |
 
-The model automatically downloads the supplementary vocabulary archive when an
-OPV, PE-I, or PE-II `vocab_sup_file` is missing. The base RoBERTa tokenizer files
-(`vocab.json` and `merges.txt`) are cached in
+OPV, PE-I, and PE-II select a registered supplementary vocabulary with the
+top-level `Vocabulary` setting. The suite handles download, caching, and MD5
+verification. Published model packages with the old `vocab_sup_file` setting
+for these tasks resolve to the same registered assets. The base RoBERTa
+tokenizer files (`vocab.json` and `merges.txt`) are cached in
 `~/.cache/transpolymer/roberta-base/`; Hugging Face is attempted first and
 `hf-mirror` is used as a fallback.
 
@@ -57,16 +61,14 @@ The converted Paddle pretrained checkpoint is hosted in the model repository:
 https://git.aistudio.baidu.com/TransPolymer/TransPolymer123
 ```
 
-The training configs set `pretrained_model_path=./ckpt/pretrain.pt` and
-`pretrained_model_url` to the Git LFS clone URL. If
-`./ckpt/pretrain.pt/config.json` and
-`./ckpt/pretrain.pt/model_state.pdparams` are missing, the model will clone the
-repository and prepare the checkpoint automatically before training. To download
-it manually:
+The default configs do not fetch pretrained weights. For finetuning, prepare
+the converted checkpoint locally and pass its directory to `train.py` as
+shown below. To download it manually, authenticate with Git separately if
+the repository requires access credentials:
 
 ```bash
 git lfs install
-git clone https://28bf65435bc4c13f5b89a153488f09972c18f7f4@git.aistudio.baidu.com/TransPolymer/TransPolymer123.git /tmp/TransPolymer123
+git clone https://git.aistudio.baidu.com/TransPolymer/TransPolymer123.git /tmp/TransPolymer123
 mkdir -p ./ckpt/pretrain.pt
 cp /tmp/TransPolymer123/config.json ./ckpt/pretrain.pt/
 cp /tmp/TransPolymer123/model_state.pdparams ./ckpt/pretrain.pt/
@@ -99,16 +101,21 @@ labels.
 
 Key options are defined in the `transpolymer_*_finetune.yaml` files:
 
-- `Dataset.*.dataset.__init_params__.path`: downstream CSV file path.
-- `Dataset.*.dataset.__init_params__.smiles_key`: SMILES column name.
+- `Dataset.dataset.__init_params__.path`: downstream CSV for a single split.
+  PE-I instead sets the CSV paths under `Dataset.train`, `Dataset.val`, and
+  `Dataset.test`.
+- `Dataset.split_dataset_ratio`: train/validation/test ratios for a single CSV.
+- Dataset `smiles_key`: input key expected by the model; the CSV column is
+  selected by `build_sequence_cfg.column` when it differs from that key.
 - `Model.__init_params__.blocksize`: maximum sequence length after tokenization.
-- `Model.__init_params__.vocab_sup_file`: supplementary vocabulary file, used by OPV, PE-I, and PE-II.
-- `Model.__init_params__.pretrained_model_path`: converted Paddle checkpoint directory.
-- `Model.__init_params__.pretrained_model_url`: Git LFS model repository used to automatically prepare the pretrained checkpoint when missing.
+- `Vocabulary`: registered supplementary vocabulary name, used by OPV, PE-I, and PE-II.
 - `Optimizer.lr.__init_params__.learning_rate`: finetuning learning rate.
 - `Trainer.max_epochs`: maximum finetuning epochs.
 
 ## Results
+
+The 5-fold CV entries below are historical benchmark results. They are not
+results from the current single-split training configs.
 
 <table>
     <head>
@@ -251,36 +258,26 @@ Key options are defined in the `transpolymer_*_finetune.yaml` files:
 
 ### Training
 
-Run from PaddleMaterials root:
+Run from PaddleMaterials root. Keep the pretrained checkpoint override below
+for finetuning; without it, training starts from random initialization.
 
 ```bash
 python property_prediction/train.py \
-  -c property_prediction/configs/transpolymer/transpolymer_pe_i_finetune.yaml
+  -c property_prediction/configs/transpolymer/transpolymer_pe_i_finetune.yaml \
+  Model.__init_params__.pretrained_model_path=./ckpt/pretrain.pt
 ```
 
-PE-I uses the provided fixed train/test split. For the remaining tasks, set
-`TransPolymerCV.fold` to 1 through 5. The dataset uses the original
-`KFold(n_splits=5, shuffle=True, random_state=1)` split; each fold is trained
-by the existing `train.py`. This requires `scikit-learn`. For example, run all
-five Eea folds with:
-
-```bash
-for fold in 1 2 3 4 5; do
-  python property_prediction/train.py \
-    -c property_prediction/configs/transpolymer/transpolymer_eea_finetune.yaml \
-    TransPolymerCV.fold="$fold" \
-    Trainer.output_dir="./output/transpolymer_eea_fold_${fold}"
-done
-```
-
-Run the command for one fold only for a smoke test. Replace `eea` in the
-config and output paths for another task. Use a distinct output directory for
-each fold; the validation and test entries in a CV config select the same held-out fold.
+PE-I uses the provided fixed train/test CSVs. Its validation and test entries
+both point to the provided held-out CSV. To train another task, replace the
+config path in the command above. The other configs use
+`Dataset.split_dataset_ratio` for a single 80%/10%/10% train/validation/test
+split. Use the same dataset and `Trainer.seed` when training and evaluating
+so the held-out samples are unchanged.
 
 Each `train.py` run creates a framework-standard artifact directory:
 
 ```text
-output/transpolymer_<task>[_fold_<n>]_t_<timestamp>_s_1/
+output/transpolymer_<task>_t_<timestamp>_s_1/
 |-- <config>.yaml
 |-- run.log
 `-- checkpoints/
@@ -288,6 +285,38 @@ output/transpolymer_<task>[_fold_<n>]_t_<timestamp>_s_1/
     |-- best.pdopt
     `-- best.pdstates
 ```
+
+### Historical five-fold data preparation
+
+To reproduce the historical sample assignments, run the optional split script
+from the repository root with a local copy of the original CSV. This is not
+needed for the default 80/10/10 split or the fixed PE-I split.
+
+```bash
+python ppmat/datasets/split_transpolymer_data.py \
+  --input-csv ./data/Eea.csv \
+  --output-dir ./output/transpolymer_splits/eea
+```
+
+The script uses the original row order and
+`KFold(n_splits=5, shuffle=True, random_state=1)`. It writes `train.csv` and
+`val.csv` under `fold_1` through `fold_5`. It does not filter rows or run
+training, and the output directory must not already exist.
+
+To train one fold, make a local copy of the task YAML and use the pre-split
+layout shown in [the PE-I config](transpolymer_pe_i_finetune.yaml):
+
+1. Set `Dataset.split_dataset_ratio` to `null` and keep `Dataset.transform`.
+2. Copy the task's `Dataset.dataset` and `Dataset.loader` blocks into both
+   `Dataset.train` and `Dataset.val`. Copy `Dataset.train_sampler` into
+   `Dataset.train.sampler` and `Dataset.val_sampler` into `Dataset.val.sampler`.
+3. Set the `dataset.__init_params__.path` in each block to the selected fold's
+   `train.csv` or `val.csv`, respectively. Keep `Global.do_test` set to
+   `False`: these folds have no separate test CSV.
+
+Pass that local YAML to `property_prediction/train.py -c` using the same
+pretrained checkpoint override as above. Use a different `Trainer.output_dir`
+for each fold.
 
 ### Validation
 
@@ -315,10 +344,6 @@ python property_prediction/train.py \
   Trainer.pretrained_weight_name=best.pdparams
 ```
 
-For a cross-validation task, use the task config with
-`TransPolymerCV.fold=<n>` and the corresponding fold's
-`checkpoints/best.pdparams`.
-
 ### Prediction
 
 Run from PaddleMaterials root:
@@ -344,12 +369,11 @@ python -m property_prediction.predict \
 ```
 
 The input CSV should contain a SMILES column. For a different column name, such
-as `CSMILES` or `SMILES descriptor 1`, pass `--smiles_column` explicitly. The
+as `CSMILES` or `SMILES descriptor 1`, pass `--input_column` explicitly. The
 prediction result is saved to the path specified by `--save_path`.
 
-To prepare a standalone registry archive from a full-training output, run
-`python -m property_prediction.pack_transpolymer_registry --task eea`. The archive
-contains only `transpolymer_eea/transpolymer_eea.yaml` and
+A standalone registry archive for Eea contains only
+`transpolymer_eea/transpolymer_eea.yaml` and
 `transpolymer_eea/checkpoints/best.pdparams`. Its inference config does not
 reload the pretraining checkpoint; the finetuned weights remain unchanged.
 
