@@ -19,6 +19,7 @@ from ppmat.models.common.activation import swish
 from ppmat.models.diffcsp.diffcsp import CSPLayer
 from ppmat.models.diffcsp.diffcsp import CSPNet
 from ppmat.models.diffcsp.diffcsp import SinusoidsEmbedding
+from ppmat.utils.execution import in_compiled_execution
 
 _SPACE_DIM = 3
 _LATTICE_DIM = _SPACE_DIM**2
@@ -29,7 +30,11 @@ class _MiADSiLU(nn.Silu):
 
     def forward(self, x: paddle.Tensor) -> paddle.Tensor:
         # Paddle 3.3 returns NaN gradients for SiLU at large negative inputs.
-        if x.place.is_cpu_place() and paddle.is_grad_enabled():
+        if (
+            not in_compiled_execution()
+            and x.place.is_cpu_place()
+            and paddle.is_grad_enabled()
+        ):
             return swish(x)
         return super().forward(x)
 
