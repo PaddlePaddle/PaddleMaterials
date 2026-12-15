@@ -29,8 +29,12 @@ from ppmat.datasets.hamiltonian_dataset import HamiltonianDataset
 from ppmat.models.common.graph_converter import DeepHGraphConverter
 from ppmat.models.deeph import DeepHHamiltonian
 from ppmat.models.deeph.lcmp import build_lcmp_subgraph
-from ppmat.models.deeph.utils import restore_hamiltonian
 from ppmat.predictor.hamiltonian_predictor import HamiltonianPredictor
+from ppmat.utils.hamiltonian import build_orbital_mapping
+from ppmat.utils.hamiltonian import encode_hamiltonian
+from ppmat.utils.hamiltonian import read_blocks
+from ppmat.utils.hamiltonian import restore_hamiltonian
+from ppmat.utils.hamiltonian import write_blocks
 
 
 class TestDeepH(unittest.TestCase):
@@ -70,7 +74,12 @@ class TestDeepH(unittest.TestCase):
         init_params = config["Dataset"]["train"]["dataset"]["__init_params__"]
         self.assertNotIn("DeepH", config)
         self.assertNotIn("config", init_params)
-        self.assertEqual(init_params["hamiltonian_cfg"], {})
+        self.assertEqual(
+            init_params["hamiltonian_cfg"], {"basis_counts": {6: 13}, "orbital": None}
+        )
+        self.assertEqual(
+            config["Predict"]["graph_converter"], init_params["build_graph_cfg"]
+        )
         self.assertNotIn("species", init_params)
         self.assertEqual(
             init_params["build_graph_cfg"]["__init_params__"]["num_l"],
@@ -244,21 +253,25 @@ class TestDeepH(unittest.TestCase):
             }
             pred = np.asarray([[0.25]], dtype=np.float32)
             orbital = [{"6 6": [0, 1]}]
-            hamiltonian = restore_hamiltonian(pred, batch, orbital)
+            hamiltonian = restore_hamiltonian(
+                pred,
+                batch["structure_atomic_numbers"],
+                batch["edge_index"].T,
+                np.zeros((1, 3), dtype=int),
+                batch["orbital_counts"],
+                orbital,
+            )
 
-            self.assertEqual(list(hamiltonian.keys()), ["[0, 0, 0, 1, 2]"])
-            self.assertEqual(hamiltonian["[0, 0, 0, 1, 2]"].shape, (4, 4))
+            self.assertEqual(list(hamiltonian.keys()), [(0, 0, 0, 0, 1)])
+            self.assertEqual(hamiltonian[(0, 0, 0, 0, 1)].shape, (4, 4))
             self.assertAlmostEqual(
-                float(hamiltonian["[0, 0, 0, 1, 2]"][0, 1]),
+                float(hamiltonian[(0, 0, 0, 0, 1)][0, 1]),
                 0.25,
                 places=6,
             )
 
             output_path = os.path.join(tmpdir, "rh_pred.npz")
-            np.savez(
-                output_path,
-                **restore_hamiltonian(pred, batch, orbital),
-            )
+            write_blocks(output_path, hamiltonian)
             loaded = np.load(output_path)
             self.assertIn("[0, 0, 0, 1, 2]", loaded.files)
             self.assertAlmostEqual(
@@ -279,6 +292,29 @@ class TestDeepH(unittest.TestCase):
         self.assertEqual(images.shape[1], 3)
         for item in converter([atoms, atoms], only_periodic_images=True):
             np.testing.assert_array_equal(item, images)
+
+    def test_hamiltonian_roundtrip_with_periodic_mixed_bases(self):
+        numbers, counts = np.array([1, 6, 1]), np.array([1, 2, 1])
+        pairs = np.array([[0, 1], [1, 0], [2, 2]])
+        shifts = np.array([[1, -1, 0], [-1, 1, 0], [0, 0, 0]])
+        blocks = {
+            (1, -1, 0, 0, 1): np.array([[1.0, 2.0]]),
+            (-1, 1, 0, 1, 0): np.array([[3.0], [4.0]]),
+            (0, 0, 0, 2, 2): np.array([[5.0]]),
+        }
+        orbital = build_orbital_mapping({1: 1, 6: 2})
+        encoded = encode_hamiltonian(blocks, numbers, pairs, shifts, orbital)
+        restored = restore_hamiltonian(
+            encoded["label"], numbers, pairs, shifts, counts, orbital
+        )
+        self.assertEqual(encoded["mask"].sum(), 5)
+        for key in blocks:
+            np.testing.assert_array_equal(restored[key], blocks[key])
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "rh.npz")
+            write_blocks(path, restored)
+            for key, value in read_blocks(path).items():
+                np.testing.assert_array_equal(value, blocks[key])
 
     def test_deeph_graph_converter_returns_periodic_image_ranges(self):
         atoms = Atoms(
@@ -467,6 +503,41 @@ class TestDeepH(unittest.TestCase):
                 rebuilt_dataset = HamiltonianDataset(**config)
                 property_reader.assert_called_once()
             self.assertEqual(rebuilt_dataset[0]["sub_edge_ang"].shape[-1], 9)
+            original_edges = rebuilt_dataset[0]["edge_attr"].copy()
+            # Detect same-size raw-data edits even if timestamps are preserved.
+            positions_path = os.path.join(sample_dir, "site_positions.dat")
+            stat = os.stat(positions_path)
+            moved_positions = raw_positions.copy()
+            moved_positions[0, 1] = 1.5
+            np.savetxt(positions_path, moved_positions)
+            os.utime(positions_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+            moved = HamiltonianDataset(**config)
+            np.testing.assert_allclose(moved[0]["pos"], moved_positions.T)
+            self.assertFalse(np.array_equal(moved[0]["edge_attr"], original_edges))
+            old_angles = moved[0]["sub_edge_ang"].copy()
+            rotation = np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]], dtype=np.float32)
+            np.savez(
+                os.path.join(sample_dir, "rc.npz"),
+                **{key: rotation for key in rotations},
+            )
+            rotated = HamiltonianDataset(**config)
+            self.assertFalse(np.array_equal(rotated[0]["sub_edge_ang"], old_angles))
+            labels_path = os.path.join(sample_dir, "rh.npz")
+            np.savez(
+                labels_path,
+                **{
+                    key: np.array([[index + 10]], dtype=np.float32)
+                    for index, key in enumerate(rotations, start=1)
+                },
+            )
+            with mock.patch(
+                "ppmat.datasets.hamiltonian_dataset.build_graph_converter"
+            ) as builder:
+                relabeled = HamiltonianDataset(**config)
+                builder.assert_not_called()
+            np.testing.assert_array_equal(
+                relabeled[0]["label"], np.array([[11], [12]], dtype=np.float32)
+            )
             config["build_structure_cfg"]["niggli"] = True
             with self.assertRaisesRegex(ValueError, "preserve the original"):
                 HamiltonianDataset(**config)

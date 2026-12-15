@@ -2,8 +2,26 @@ Global:
   do_train: true
   do_eval: true
   do_test: true
+  graph_converter:
+    __class_name__: DeepHGraphConverter
+    __init_params__:
+      radius: 6.0
+      num_l: ${Model.__init_params__.num_l}
+      max_num_nbr: 0
+      default_dtype: float32
+      create_from_DFT: false
+      neighbor_cfg:
+        cutoff: 6.0
+        pbc: [1, 1, 1]
+        eps: 1.0e-08
+  hamiltonian_cfg:
+    basis_counts:
+      6: 13
+    orbital: null
 Predict:
   eval_with_no_grad: true
+  graph_converter: ${Global.graph_converter}
+  hamiltonian_cfg: ${Global.hamiltonian_cfg}
 Trainer:
   max_epochs: 5
   seed: 42
@@ -65,19 +83,8 @@ Dataset:
           niggli: false
           canocial: false
           num_cpus: 1
-        hamiltonian_cfg: {}
-        build_graph_cfg:
-          __class_name__: DeepHGraphConverter
-          __init_params__:
-            radius: 6.0
-            num_l: ${Model.__init_params__.num_l}
-            max_num_nbr: 0
-            default_dtype: float32
-            create_from_DFT: false
-            neighbor_cfg:
-              cutoff: 6.0
-              pbc: [1, 1, 1]
-              eps: 1.0e-08
+        hamiltonian_cfg: ${Global.hamiltonian_cfg}
+        build_graph_cfg: ${Global.graph_converter}
     sampler: &deeph_train_sampler
       __class_name__: BatchSampler
       __init_params__:

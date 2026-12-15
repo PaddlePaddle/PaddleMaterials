@@ -5,23 +5,17 @@ DeepH predicts Hamiltonian blocks from processed structures containing
 and `rc.npz`. Hamiltonian labels (`rh.npz`) are not required.
 
 ```python
-from omegaconf import OmegaConf
 from ppmat.predictor.hamiltonian_predictor import HamiltonianPredictor
 
-task = OmegaConf.to_container(
-    OmegaConf.load("ppmatSim/configs/Task/deeph_dft_inference.yaml"),
-    resolve=True,
-)
 predictor = HamiltonianPredictor(
     config_path="electronic_structure/configs/deeph/deeph_graphene.yaml",
     checkpoint_path="data/deeph/graphene/best.pdparams",
     device="gpu:0",
+    config_overrides=["Predict.graph_converter.__init_params__.create_from_DFT=true"],
 )
 predictor.predict_hamiltonian(
     processed_dir="data/deeph/graphene/processed/1000",
     output_path="rh_pred.npz",
-    hamiltonian_cfg=task["hamiltonian_cfg"],
-    build_graph_cfg=task["build_graph_cfg"],
 )
 ```
 
@@ -48,8 +42,9 @@ python ppmatSim/main.py --config-name deeph_openmx \
   System.file_path=/path/to/inference_cifs
 ```
 
-Inference parameters, including the orbital mapping, are configured in
-[the DeepH task](../Task/deeph_dft_inference.yaml). External calculator
+Graph and orbital parameters are configured through `Predict` in the model
+configuration; OpenMX overrides are set in [the simulation configuration](../deeph_openmx.yaml).
+Output directories and DFT scheduling are configured in [the DeepH task](../Task/deeph_dft_inference.yaml). External calculator
 parameters are configured in
 [the OpenMX calculator](../Calculator/deeph_openmx.yaml).
 

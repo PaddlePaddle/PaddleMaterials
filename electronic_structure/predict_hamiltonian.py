@@ -17,9 +17,8 @@
 import argparse
 from pathlib import Path
 
-import numpy as np
-
 from ppmat.predictor import HamiltonianPredictor
+from ppmat.utils.hamiltonian import write_blocks
 
 
 def main():
@@ -54,9 +53,9 @@ def main():
             )
         blocks = predictor.from_cif_file(
             args.input_path, list(map(int, args.orbital_counts.split(",")))
-        )[0]
+        )
         Path(args.output_path).parent.mkdir(parents=True, exist_ok=True)
-        np.savez(args.output_path, **blocks)
+        write_blocks(args.output_path, blocks)
 
 
 if __name__ == "__main__":

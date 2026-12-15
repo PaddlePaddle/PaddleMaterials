@@ -26,6 +26,7 @@ from ppmat.calculator.deeph import DeepHDFTCalculator
 from ppmat.calculator.deeph import preprocess_openmx_overlap
 from ppmat.datasets.collate_fn import DeepHCollator
 from ppmat.datasets.hamiltonian_dataset import HamiltonianDataset
+from ppmat.models.common.graph_converter import DeepHGraphConverter
 from ppmat.models.deeph import DeepHHamiltonian
 from ppmat.predictor.hamiltonian_predictor import HamiltonianPredictor
 
@@ -121,14 +122,16 @@ index element x y z
                 target_name="label",
             )
             predictor.model = model
+            predictor.hamiltonian_cfg = {"orbital": orbital}
+            predictor.graph_converter_fn = DeepHGraphConverter(
+                **graph_cfg["__init_params__"]
+            )
             predictor.eval_with_no_grad = True
             predictor.post_process = lambda data: data
             calculator = DeepHDFTCalculator(predictor=predictor)
             calculator.run_deeph_inference(
                 structures=[Atoms("C3")],
-                hamiltonian_cfg={"orbital": orbital},
                 output_dir=os.path.join(tmpdir, "result"),
-                build_graph_cfg=graph_cfg,
                 run_dft=False,
                 processed_dirs=[processed_dir],
             )

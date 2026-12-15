@@ -12,40 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Restore model output channels to the original local-basis matrix blocks."""
-
-import json
+"""Adapt an already constructed LCMP graph to DeepH's tensor input layout."""
 
 import numpy as np
 
+from ppmat.datasets.geometric_data_type.data import Data
 
-def restore_hamiltonian(prediction, model_input, orbital):
-    def to_numpy(value):
-        return value.numpy() if hasattr(value, "numpy") else np.asarray(value)
 
-    lattice = to_numpy(model_input["structure_lattice"])
-    if lattice.reshape(-1, 3, 3).shape[0] != 1:
-        raise ValueError("Hamiltonian export expects batch_size=1.")
-    prediction = to_numpy(prediction)
-    edges = to_numpy(model_input["edge_index"])
-    features = to_numpy(model_input["edge_attr"])
-    numbers = to_numpy(model_input["structure_atomic_numbers"])
-    counts = to_numpy(model_input["orbital_counts"])
-    shifts = np.rint(
-        (features[:, 4:7] - features[:, 7:10]) @ np.linalg.inv(lattice.reshape(3, 3))
-    ).astype(int)
-    if prediction.shape[1] != len(orbital):
-        raise ValueError("Target orbitals must match the checkpoint's output channels.")
-    blocks = {}
-    for edge, (i, j) in enumerate(edges.T):
-        block = np.zeros((counts[i], counts[j]), dtype=prediction.dtype)
-        for column, entries in enumerate(orbital):
-            for pair, (orbital_i, orbital_j) in entries.items():
-                number_i, number_j = map(int, pair.split())
-                if numbers[i] == number_i and numbers[j] == number_j:
-                    block[orbital_i, orbital_j] = prediction[edge, column]
-        key = json.dumps(
-            [*(int(value) for value in shifts[edge]), int(i) + 1, int(j) + 1]
-        )
-        blocks[key] = block
-    return blocks
+def graph_to_data(graph):
+    """Share single-structure model input assembly between training and predict."""
+    nodes, edges = graph.node_feat, graph.edge_feat
+    return Data(
+        num_nodes=graph.num_nodes,
+        x=nodes["atom_types"],
+        edge_index=graph.edges.T,
+        edge_attr=edges["edge_attr"],
+        pbc_offset=edges["pbc_offset"],
+        pos=nodes["cart_coords"],
+        sub_atom_idx=edges["subgraph_atom_idx"],
+        sub_edge_idx=edges["subgraph_edge_idx"],
+        sub_edge_ang=edges["subgraph_edge_ang"],
+        sub_index=edges["subgraph_index"],
+        structure_lattice=np.asarray(nodes["lattice"]).reshape(1, 3, 3),
+        structure_frac_coords=nodes["frac_coords"],
+        structure_atomic_numbers=nodes["atom_types"],
+    )

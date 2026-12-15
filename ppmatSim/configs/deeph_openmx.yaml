@@ -20,3 +20,10 @@ hydra:
 
 Predictor:
   _target_: ppmat.predictor.HamiltonianPredictor
+  config_overrides:
+    - Predict.graph_converter.__class_name__=DeepHGraphConverter
+    - Predict.graph_converter.__init_params__.num_l=5
+    - Predict.graph_converter.__init_params__.radius=-1.0
+    - Predict.graph_converter.__init_params__.max_num_nbr=0
+    - Predict.graph_converter.__init_params__.default_dtype=float32
+    - Predict.graph_converter.__init_params__.create_from_DFT=true

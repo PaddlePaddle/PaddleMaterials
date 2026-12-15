@@ -26,7 +26,6 @@ from ase import Atoms
 from ase.calculators.calculator import all_changes
 from ase.data import atomic_numbers
 from ase.io import write
-from omegaconf import OmegaConf
 from pymatgen.io.ase import AseAtomsAdaptor
 
 from ppmat.models.deeph.lcmp import build_local_coordinates
@@ -185,22 +184,10 @@ def preprocess_openmx_overlap(
 class DeepHDFTInferenceTask:
     def __init__(
         self,
-        build_graph_cfg,
-        hamiltonian_cfg=None,
         output_dir="deeph_dft_results",
         run_dft=True,
         processed_dirs=None,
     ):
-        self.hamiltonian_cfg = (
-            OmegaConf.to_container(hamiltonian_cfg, resolve=True)
-            if OmegaConf.is_config(hamiltonian_cfg)
-            else hamiltonian_cfg
-        )
-        self.build_graph_cfg = (
-            OmegaConf.to_container(build_graph_cfg, resolve=True)
-            if OmegaConf.is_config(build_graph_cfg)
-            else build_graph_cfg
-        )
         self.output_dir = output_dir
         self.run_dft = run_dft
         self.processed_dirs = processed_dirs
@@ -209,8 +196,6 @@ class DeepHDFTInferenceTask:
         logger.info("Run OpenMX overlap calculation and Paddle DeepH inference.")
         interface_obj.run_deeph_inference(
             structures=structures,
-            hamiltonian_cfg=self.hamiltonian_cfg,
-            build_graph_cfg=self.build_graph_cfg,
             output_dir=self.output_dir,
             run_dft=self.run_dft,
             processed_dirs=self.processed_dirs,
@@ -274,11 +259,9 @@ class DeepHDFTCalculator:
     def run_deeph_inference(
         self,
         structures,
-        build_graph_cfg,
         output_dir,
         run_dft,
         processed_dirs,
-        hamiltonian_cfg=None,
     ):
         if not run_dft and processed_dirs is None:
             raise ValueError("processed_dirs is required when run_dft=False.")
@@ -322,6 +305,4 @@ class DeepHDFTCalculator:
             self.predictor.predict_hamiltonian(
                 processed_dir=processed_dir,
                 output_path=os.path.join(sample_dir, "rh_pred.npz"),
-                hamiltonian_cfg=hamiltonian_cfg,
-                build_graph_cfg=build_graph_cfg,
             )

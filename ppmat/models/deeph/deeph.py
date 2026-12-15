@@ -349,5 +349,17 @@ class DeepHHamiltonian(RuntimeMixin, nn.Layer):
         return {"loss_dict": loss_dict, "pred_dict": pred_dict}
 
     @paddle.no_grad()
-    def predict(self, batch):
-        return self.forward(batch, return_loss=False)["pred_dict"]
+    def predict(self, samples):
+        if isinstance(samples, dict):
+            return self.forward(samples, return_loss=False)["pred_dict"]
+        from ppmat.datasets.collate_fn import DeepHCollator
+        from ppmat.models.deeph.utils import graph_to_data
+
+        is_list = isinstance(samples, list)
+        graphs = samples if is_list else [samples]
+        results = []
+        for graph in graphs:
+            batch = DeepHCollator()([graph_to_data(graph)])
+            prediction = self.forward(batch, return_loss=False)["pred_dict"]
+            results.append({key: value.numpy() for key, value in prediction.items()})
+        return results if is_list else results[0]
