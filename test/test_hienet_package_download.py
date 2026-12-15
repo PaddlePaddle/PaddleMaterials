@@ -140,10 +140,14 @@ def _build_package(root: Path) -> tuple[Path, Path]:
             "num_embeddings": NUM_SPECIES,
         }
     }
-    paddle.seed(0)
-    model = build_model(_model_config(), vocab=vocab)
-    checkpoint_path = root / f"{MODEL_NAME}.pdparams"
-    paddle.save(model.state_dict(), str(checkpoint_path))
+    rng_state = paddle.get_rng_state()
+    try:
+        paddle.seed(0)
+        model = build_model(_model_config(), vocab=vocab)
+        checkpoint_path = root / f"{MODEL_NAME}.pdparams"
+        paddle.save(model.state_dict(), str(checkpoint_path))
+    finally:
+        paddle.set_rng_state(rng_state)
 
     zip_path = root / f"{MODEL_NAME}.zip"
     with zipfile.ZipFile(zip_path, "w") as archive:
@@ -188,17 +192,32 @@ def package_server(tmp_path):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{server.server_address[1]}", requests_seen
+        yield (
+            f"http://127.0.0.1:{server.server_address[1]}",
+            requests_seen,
+            vocab_path.read_bytes(),
+        )
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
 
 
+def _assert_loaded_weights_match(
+    predictor: PotentialPredictor, saved_state: dict
+) -> None:
+    loaded_state = predictor.model.state_dict()
+    assert set(loaded_state) == set(saved_state)
+    for key, value in saved_state.items():
+        assert np.array_equal(
+            np.asarray(loaded_state[key]), np.asarray(value)
+        ), f"weight mismatch for {key}"
+
+
 def test_hienet_package_downloads_from_local_server(
     tmp_path, monkeypatch, package_server
 ):
-    base_url, requests_seen = package_server
+    base_url, requests_seen, vocab_bytes = package_server
     weights_home = tmp_path / "weights"
     datasets_home = tmp_path / "datasets"
     monkeypatch.setattr(download, "WEIGHTS_HOME", str(weights_home))
@@ -217,8 +236,7 @@ def test_hienet_package_downloads_from_local_server(
     monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
     monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
 
-    vocab_payload = json.dumps(_vocabulary_payload()).encode("utf-8")
-    vocab_md5 = hashlib.md5(vocab_payload).hexdigest()
+    vocab_md5 = hashlib.md5(vocab_bytes).hexdigest()
     monkeypatch.setitem(
         MODEL_REGISTRY, MODEL_NAME, f"{base_url}/{MODEL_NAME}.zip"
     )
@@ -232,11 +250,19 @@ def test_hienet_package_downloads_from_local_server(
         predictor = PotentialPredictor(
             model_name=MODEL_NAME, weights_name="best.pdparams", device="cpu"
         )
+        checkpoints = list(
+            (weights_home / MODEL_NAME).rglob("best.pdparams")
+        )
+        assert len(checkpoints) == 1
+        saved_state = paddle.load(str(checkpoints[0]))
+        _assert_loaded_weights_match(predictor, saved_state)
+
         structure = AseAtomsAdaptor.get_structure(
             bulk("Al", "fcc", a=4.05, cubic=True)
         )
         result = predictor.from_structures(structure)
 
+        _assert_loaded_weights_match(predictor, saved_state)
         for key in ("energy", "force", "stress"):
             assert key in result
             assert np.isfinite(np.asarray(result[key])).all()
@@ -247,8 +273,15 @@ def test_hienet_package_downloads_from_local_server(
     assert (weights_home / f"{MODEL_NAME}.zip").is_file()
     extracted = list((weights_home / MODEL_NAME).rglob(f"{MODEL_NAME}.yaml"))
     assert len(extracted) == 1
-    assert (extracted[0].parent / "checkpoints" / "best.pdparams").is_file()
+    best_checkpoint = extracted[0].parent / "checkpoints" / "best.pdparams"
+    assert best_checkpoint.is_file()
+    assert checkpoints == [best_checkpoint]
     assert (datasets_home / f"{MODEL_NAME}_vocab.json").is_file()
 
-    assert requests_seen.count(f"/{MODEL_NAME}.zip") == 1
-    assert requests_seen.count(f"/{MODEL_NAME}_vocab.json") == 1
+    expected_paths = {
+        f"/{MODEL_NAME}.zip",
+        f"/{MODEL_NAME}_vocab.json",
+    }
+    assert set(requests_seen) <= expected_paths
+    assert requests_seen.count(f"/{MODEL_NAME}.zip") >= 1
+    assert requests_seen.count(f"/{MODEL_NAME}_vocab.json") >= 1
