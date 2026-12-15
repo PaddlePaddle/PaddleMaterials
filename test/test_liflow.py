@@ -35,8 +35,8 @@ import ppmat.models as models_mod
 import ppmat.models.common.cinn as cinn_module
 from ppmat.datasets import build_dataloader
 from ppmat.datasets.collate_fn import DefaultCollator
-from ppmat.datasets.liflow_dataset import LiFlowDataset
-from ppmat.datasets.liflow_dataset import NoisedFrameDataset
+from ppmat.datasets.mdtrajectory_dataset import MDTrajectoryDataset
+from ppmat.datasets.mdtrajectory_dataset import NoisedFrameDataset
 from ppmat.metrics.liflow_metric import calculate_average_rdf
 from ppmat.metrics.liflow_metric import calculate_msd
 from ppmat.models import build_model
@@ -48,7 +48,7 @@ from ppmat.predictor import IntegratorSampler
 from ppmat.utils import download as download_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DATASET_CLASSES = [LiFlowDataset, NoisedFrameDataset]
+DATASET_CLASSES = [MDTrajectoryDataset, NoisedFrameDataset]
 N_ATOMS = 4
 MODEL_NAME = "liflow_universal"
 PROPAGATOR_CONFIG = (
@@ -163,18 +163,16 @@ def test_corrector_uses_clean_frame_and_noise(mini_dataset_path):
 
 
 def test_noised_dataset_builds_graph_from_noisy_frame(monkeypatch, mini_dataset_path):
-    import ppmat.datasets.liflow_dataset as liflow_dataset_module
+    import ppmat.datasets.mdtrajectory_dataset as mdtrajectory_dataset_module
 
     captured = {}
-    real_get_neighbor_list_batch = liflow_dataset_module.get_neighbor_list_batch
+    real_get_neighbor_list_batch = mdtrajectory_dataset_module.get_neighbor_list_batch
 
     def capture(positions_batch, *args, **kwargs):
         captured["positions"] = np.asarray(positions_batch[0], dtype=np.float32)
         return real_get_neighbor_list_batch(positions_batch, *args, **kwargs)
 
-    monkeypatch.setattr(
-        liflow_dataset_module, "get_neighbor_list_batch", capture
-    )
+    monkeypatch.setattr(mdtrajectory_dataset_module, "get_neighbor_list_batch", capture)
     dataset = NoisedFrameDataset(
         path=mini_dataset_path, split="train", seed=3, time_delay_steps=100
     )
@@ -192,12 +190,12 @@ def test_dataset_cache_is_reused(tmp_path, mini_dataset_path):
         "cache_path": str(cache_path),
         "cache_graphs": False,
     }
-    first = LiFlowDataset(**kwargs)
+    first = MDTrajectoryDataset(**kwargs)
     trajectory_files = sorted((cache_path / "trajectories").glob("*.pkl"))
     assert trajectory_files
     mtimes = {path.name: path.stat().st_mtime_ns for path in trajectory_files}
 
-    second = LiFlowDataset(**kwargs)
+    second = MDTrajectoryDataset(**kwargs)
     assert second.cache_exists
     assert {
         path.name: path.stat().st_mtime_ns
@@ -207,7 +205,7 @@ def test_dataset_cache_is_reused(tmp_path, mini_dataset_path):
 
 
 def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
-    dataset = LiFlowDataset(
+    dataset = MDTrajectoryDataset(
         path=mini_dataset_path, split="train", time_delay_steps=100
     )
     flow_times = {float(dataset[0]["graph"].node_feat["flow_time"][0]) for _ in range(20)}
@@ -218,7 +216,7 @@ def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
     assert len(starts) > 1
 
     def draw():
-        return LiFlowDataset(
+        return MDTrajectoryDataset(
             path=mini_dataset_path, split="train", time_delay_steps=100
         )[0]["graph"].node_feat["start_positions"]
 
@@ -229,7 +227,7 @@ def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
 
 
 def test_dataset_builds_connectivity_on_the_fly(mini_dataset_path, tmp_path):
-    dataset = LiFlowDataset(
+    dataset = MDTrajectoryDataset(
         path=mini_dataset_path,
         split="train",
         cache_path=str(tmp_path / "cache"),
@@ -239,6 +237,136 @@ def test_dataset_builds_connectivity_on_the_fly(mini_dataset_path, tmp_path):
     sample = dataset[0]
     assert sample["graph"].edges.shape[1] > 0
     assert not (tmp_path / "cache" / "graphs").exists()
+
+
+def test_existing_path_skips_download(mini_dataset_path, tmp_path, monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("download must not run when path exists")
+
+    monkeypatch.setattr(MDTrajectoryDataset, "_download", classmethod(fail))
+    dataset = MDTrajectoryDataset(
+        path=str(mini_dataset_path),
+        split="train",
+        cache_path=str(tmp_path / "cache"),
+        cache_graphs=False,
+    )
+    assert Path(dataset.path) == Path(mini_dataset_path)
+
+
+def test_custom_url_does_not_inherit_default_md5(
+    mini_dataset_path, tmp_path, monkeypatch
+):
+    calls = []
+
+    def fake_download(cls, path, url, md5):
+        calls.append((url, md5))
+        return str(mini_dataset_path)
+
+    monkeypatch.setattr(MDTrajectoryDataset, "_download", classmethod(fake_download))
+    monkeypatch.setattr(MDTrajectoryDataset, "url", "https://example.com/default.zip")
+    monkeypatch.setattr(MDTrajectoryDataset, "md5", "default-md5")
+
+    MDTrajectoryDataset(
+        path=str(tmp_path / "missing"),
+        url="https://example.com/custom.zip",
+        cache_path=str(tmp_path / "cache_custom"),
+        cache_graphs=False,
+    )
+    MDTrajectoryDataset(
+        path=str(tmp_path / "missing"),
+        cache_path=str(tmp_path / "cache_default"),
+        cache_graphs=False,
+    )
+    assert calls == [
+        ("https://example.com/custom.zip", None),
+        ("https://example.com/default.zip", "default-md5"),
+    ]
+
+
+def test_download_resolves_archive_root(tmp_path, monkeypatch):
+    root = tmp_path / "datasets" / "LiMDTrajectory"
+    nested = root / "LiMDTrajectory"
+    nested.mkdir(parents=True)
+    (nested / "element_index.npy").write_bytes(b"")
+    monkeypatch.setattr(
+        download_mod, "get_datasets_path_from_url", lambda url, md5: str(root)
+    )
+    assert MDTrajectoryDataset._download(
+        str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
+    ) == str(nested)
+
+    flat = tmp_path / "flat"
+    flat.mkdir()
+    (flat / "element_index.npy").write_bytes(b"")
+    monkeypatch.setattr(
+        download_mod, "get_datasets_path_from_url", lambda url, md5: str(flat)
+    )
+    assert MDTrajectoryDataset._download(
+        str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
+    ) == str(flat)
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    monkeypatch.setattr(
+        download_mod, "get_datasets_path_from_url", lambda url, md5: str(empty)
+    )
+    with pytest.raises(FileNotFoundError) as exc:
+        MDTrajectoryDataset._download(
+            str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
+        )
+    assert "element_index.npy" in str(exc.value)
+    assert str(empty / "LiMDTrajectory") in str(exc.value)
+
+
+def test_download_handles_real_zip_layout(tmp_path, monkeypatch):
+    archive_path = tmp_path / "LiMDTrajectory.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("LiMDTrajectory/", "")
+        archive.writestr("LiMDTrajectory/element_index.npy", b"")
+
+    extracted = download_mod._uncompress_file_zip(str(archive_path))
+    monkeypatch.setattr(
+        download_mod, "get_datasets_path_from_url", lambda url, md5: extracted
+    )
+    resolved = MDTrajectoryDataset._download(
+        str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
+    )
+    assert Path(resolved) == Path(extracted) / "LiMDTrajectory"
+    assert (Path(resolved) / "element_index.npy").exists()
+
+
+@pytest.mark.parametrize(
+    "config_name,split",
+    [
+        ("liflow_universal_propagator.yaml", "train"),
+        ("liflow_universal_propagator.yaml", "val"),
+        ("liflow_universal_propagator.yaml", "test"),
+        ("liflow_universal_corrector.yaml", "train"),
+        ("liflow_universal_corrector.yaml", "val"),
+    ],
+)
+def test_real_config_dataloaders(config_name, split, mini_dataset_path, tmp_path):
+    config_path = (
+        REPO_ROOT / "molecular_dynamics_integrator" / "configs" / "liflow" / config_name
+    )
+    cfg = OmegaConf.load(config_path)
+    split_cfg = cfg.Dataset[split]
+    init_params = split_cfg.dataset.__init_params__
+    init_params.path = str(mini_dataset_path)
+    init_params.cache_path = str(tmp_path / f"cache_{split}")
+    init_params.cache_graphs = False
+    split_cfg.loader.num_workers = 0
+    split_cfg.loader.use_shared_memory = False
+    split_cfg.sampler.__init_params__.batch_size = 2
+    split_cfg.sampler.__init_params__.shuffle = False
+
+    batches = list(build_dataloader(split_cfg))
+    assert batches
+    graph = batches[0]["graph"]
+    assert isinstance(graph, pgl.Graph)
+    assert graph.num_nodes > 0
+    assert graph.node_feat["start_positions"].shape[1] == 3
+    assert graph.node_feat["elements"].shape[0] == graph.num_nodes
 
 
 def test_zero_edge_graphs_batch_through_default_collator():

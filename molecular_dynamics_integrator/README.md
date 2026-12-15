@@ -21,24 +21,41 @@ temperature-dependent diffusion behaviour.
 
 LiFlow is trained on two datasets of crystalline lithium conductors:
 
-- **Universal** — a broad set of crystalline materials used to pre-train one
-  propagator that transfers across compositions.
+- **Universal** — a broad set of 4,186 crystalline materials used to pre-train
+  one propagator that transfers across compositions. The prepared archive
+  contains ab-initio trajectories at 600, 800, 1000 and 1200 K.
 - **LGPS** — the Li<sub>10</sub>Ge<sub>2</sub>S<sub>12</sub> solid electrolyte,
   which is the main benchmark for lithium transport. Trajectories are provided
   at several temperatures, so the same structure covers different diffusion
   regimes.
 
-The full Universal and LGPS trajectories are released on
-[Zenodo](https://zenodo.org/records/14889658) as five `data.tar.gz.part.*`
-files; concatenate and extract them before use. For a quick start,
-`LiFlowDataset` automatically downloads a small LGPS 1400 K subset
-(`liflow_lgps_1400k.zip`, 42 MB) when the configured `path` is absent.
+The full Universal release is available as a prepared 142.2 GiB archive on
+BCE:
+
+```text
+https://paddle-org.bj.bcebos.com/paddlematerials/datasets/MDTrajectory/LiMDTrajectory.zip
+```
+
+`MDTrajectoryDataset` downloads and extracts this archive automatically when
+the configured `path` is absent. The archive root is `LiMDTrajectory/`; after
+the shared extractor runs, the dataset root is
+`~/.paddlemat/datasets/LiMDTrajectory/LiMDTrajectory`. Set `path` to that
+directory (or to your own copy of it) to skip the download.
+
+The Universal split contains 14,312 train windows, 756 validation windows
+(189 held-out materials) and 1,676 test windows (419 held-out materials); the
+three splits are material-disjoint and each trajectory stores 2,501 frames.
+The raw Zenodo release is also available as five `data.tar.gz.part.*` files
+([Zenodo](https://zenodo.org/records/14889658)); concatenate and extract them
+if you want to prepare the archive yourself. For quick local checks, use the
+mini fixture in `test/test_liflow.py` or the LGPS trajectories from Zenodo
+instead of the full archive.
 
 A prepared dataset directory contains:
 
 - `train.csv`, `val.csv` and `test.csv`. Each row describes one trajectory
-  window with the columns `name`, `temp`, `t_start`, `t_end`, `prior_Li`,
-  `prior_frame` and optionally `comp`.
+  window with the columns `name`, `temp`, `t_start`, `t_end`, `comp`,
+  `msd_t_Li`, `msd_t_frame`, `prior_Li` and `prior_frame`.
 - `positions_<temp>K.npz` (or one `{name}/{name}.npz` per sample). Each archive
   stores `name -> [num_frames, num_atoms, 3]` Cartesian positions (`float64`
   in the released files; trajectories are converted to `float32` in the cache).
@@ -48,9 +65,9 @@ A prepared dataset directory contains:
 Set `path` in `molecular_dynamics_integrator/configs/liflow/*.yaml` to this
 directory. Trajectories are converted once into `{path}_cache/{split}` and
 reused on subsequent runs. Per-frame connectivity can additionally be cached
-with `cache_graphs: true`; the Universal configs disable it because the full
-release has ~15k trajectories x 2500 frames, and build the connectivity of a
-sampled frame on demand instead.
+with `cache_graphs: true`; it is disabled by default because the Universal
+release has ~15k windows x 2,500 frames, and the connectivity of a sampled
+frame is built on demand instead.
 
 ## Models
 

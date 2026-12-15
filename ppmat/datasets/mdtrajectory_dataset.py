@@ -40,25 +40,26 @@ from ppmat.utils import logger
 from ppmat.utils.misc import is_equal
 
 
-class LiFlowDataset(Dataset):
-    """LiFlow trajectory dataset.
+class MDTrajectoryDataset(Dataset):
+    """Molecular-dynamics trajectory dataset.
 
     **Dataset Overview**
-    The Universal and LGPS trajectories released with
-    [LiFlow](https://doi.org/10.1038/s42256-025-01125-4) contain ab-initio
-    molecular-dynamics frames for crystalline lithium conductors. Each CSV row
-    selects one trajectory window ``[t_start, t_end)`` at temperature ``temp``.
-    The dataset samples a frame pair ``(start, end)`` with a ``time_delay_steps``
-    gap, adds a temperature-dependent prior to ``start`` and trains the
-    propagator to predict ``end - (start + prior)``.
+    The default archive is the Universal release used to train LiFlow. It
+    contains ab-initio molecular-dynamics frames for 4,186 crystalline lithium
+    conductors at 600, 800, 1000 and 1200 K. Each CSV row selects one
+    trajectory window ``[t_start, t_end)`` at temperature ``temp``. The dataset
+    samples a frame pair ``(start, end)`` with a ``time_delay_steps`` gap, adds
+    a temperature-dependent prior to ``start`` and trains the propagator to
+    predict ``end - (start + prior)``.
 
     **Data Format**
     The dataset directory contains ``train.csv``, ``val.csv`` and ``test.csv``
-    with columns ``name``, ``temp``, ``t_start``, ``t_end``, ``prior_Li``,
-    ``prior_frame`` and optionally ``comp``, the trajectory files
+    with the columns ``name``, ``temp``, ``t_start``, ``t_end``, ``prior_Li``,
+    ``prior_frame`` and optional ``comp``, ``msd_t_Li`` and ``msd_t_frame``,
+    the trajectory files
     ``positions_<temp>K.npz`` (or one ``{name}/{name}.npz`` per sample), and the
     static lookup tables ``element_index.npy``, ``atomic_numbers.npy`` and
-    ``lattice.npy``.
+    ``lattice.npy``. The default archive root is ``LiMDTrajectory``.
 
     Trajectories and their per-frame connectivity are built once into
     ``{path}_cache/{split}`` (or ``cache_path``) and reused afterwards. The
@@ -81,20 +82,21 @@ class LiFlowDataset(Dataset):
         cache_path (Optional[str]): Directory used for trajectory and graph
             caches.
         overwrite (bool): Rebuild the caches when they already exist.
-        cache_graphs (bool): Pre-build the per-frame connectivity cache. This
-            is cheap for the bundled LGPS subset but not for the full Universal
-            release (~15k trajectories x 2500 frames); when ``False`` the
-            connectivity of a sampled frame is built on the fly.
+        cache_graphs (bool): Pre-build the per-frame connectivity cache. Off by
+            default because the full Universal release has ~15k trajectory
+            windows x 2500 frames; when ``False`` the connectivity of a sampled
+            frame is built on the fly. Enable it for small subsets.
         url (Optional[str]): Optional override of the archive URL.
-        md5 (Optional[str]): Optional override of the archive checksum.
+        md5 (Optional[str]): Optional checksum for a custom archive.
     """
 
-    name = "liflow"
+    name = "LiMDTrajectory"
     url = (
         "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/"
-        "liflow/liflow_lgps_1400k.zip"
+        "MDTrajectory/LiMDTrajectory.zip"
     )
-    md5 = "1d2ca909fcd5c9e8a86a74ea4ede03fb"
+    # The BCE object does not publish an MD5 checksum.
+    md5 = None
 
     def __init__(
         self,
@@ -111,7 +113,7 @@ class LiFlowDataset(Dataset):
         build_trajectory_cfg: Optional[Dict] = None,
         cache_path: Optional[str] = None,
         overwrite: bool = False,
-        cache_graphs: bool = True,
+        cache_graphs: bool = False,
         url: Optional[str] = None,
         md5: Optional[str] = None,
         **kwargs,
@@ -120,11 +122,13 @@ class LiFlowDataset(Dataset):
 
         if not osp.exists(path):
             logger.message("The dataset is not found. Will download it now.")
-            path = self._download(
-                path,
-                url if url is not None else self.url,
-                md5 if md5 is not None else self.md5,
-            )
+            if url is None:
+                download_url = self.url
+                download_md5 = self.md5 if md5 is None else md5
+            else:
+                download_url = url
+                download_md5 = md5
+            path = self._download(path, download_url, download_md5)
 
         self.path = path
         self.split = split
@@ -173,7 +177,7 @@ class LiFlowDataset(Dataset):
             try:
                 if not is_equal(self.load_from_cache(cache_cfg_path), cache_cfg):
                     logger.warning(
-                        "Cached LiFlow trajectories were built with different "
+                        "Cached MD trajectories were built with different "
                         "settings. Rebuilding the cache."
                     )
                     overwrite = True
@@ -186,7 +190,7 @@ class LiFlowDataset(Dataset):
             not osp.exists(trajectory_cache_path)
             or (self.cache_graphs and not osp.exists(graph_cache_path))
         ):
-            logger.warning("The LiFlow cache is incomplete. Rebuilding it.")
+            logger.warning("The MD trajectory cache is incomplete. Rebuilding it.")
             overwrite = True
         if overwrite or not self.cache_exists:
             if dist.get_rank() == 0:
@@ -237,16 +241,19 @@ class LiFlowDataset(Dataset):
         return AdaptiveMaxwellBoltzmannPrior()
 
     @classmethod
-    def _download(cls, path: str, url: str, md5: str) -> str:
+    def _download(cls, path: str, url: str, md5: Optional[str]) -> str:
         root = Path(download.get_datasets_path_from_url(url, md5))
-        # Archives with a top-level ``liflow`` directory are extracted into the
-        # parent directory, while flat archives return the dataset root itself.
-        for candidate in (root / cls.name, root):
+        # Archives with a top-level ``LiMDTrajectory`` directory are extracted
+        # into the parent directory, while flat archives return the dataset
+        # root itself.
+        candidates = (root / cls.name, root)
+        for candidate in candidates:
             if (candidate / "element_index.npy").exists():
                 return str(candidate)
+        checked = ", ".join(str(candidate) for candidate in candidates)
         raise FileNotFoundError(
             f"Downloaded archive at {str(root)!r} does not contain "
-            "`element_index.npy`."
+            f"`element_index.npy`; checked {checked}."
         )
 
     def read_data(self, path: str):
@@ -451,7 +458,7 @@ class LiFlowDataset(Dataset):
         }
 
 
-class NoisedFrameDataset(LiFlowDataset):
+class NoisedFrameDataset(MDTrajectoryDataset):
     """Corrector dataset built from one clean frame plus sampled noise.
 
     A trajectory frame is selected at least ``time_delay_steps`` after the

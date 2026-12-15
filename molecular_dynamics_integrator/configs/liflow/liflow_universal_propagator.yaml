@@ -52,7 +52,7 @@ Execution:
 Dataset:
   train:
     dataset:
-      __class_name__: LiFlowDataset
+      __class_name__: MDTrajectoryDataset
       __init_params__:
         path: data/liflow
         split: train
@@ -73,7 +73,7 @@ Dataset:
         drop_last: false
   val:
     dataset:
-      __class_name__: LiFlowDataset
+      __class_name__: MDTrajectoryDataset
       __init_params__:
         path: data/liflow
         split: val
@@ -94,7 +94,7 @@ Dataset:
         drop_last: false
   test:
     dataset:
-      __class_name__: LiFlowDataset
+      __class_name__: MDTrajectoryDataset
       __init_params__:
         path: data/liflow
         split: test
