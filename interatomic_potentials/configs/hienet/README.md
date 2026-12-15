@@ -6,7 +6,7 @@
 
 ## Abstract
 
-HIENet is a machine learning interatomic potential for crystalline materials that predicts total energy, per-atom forces, and the stress tensor from a periodic crystal graph. Rather than committing to a fully invariant or fully equivariant design, it mixes the two: one invariant message-passing layer (graph-transformer style, gated attention over scalar features) is followed by three equivariant layers built from tensor products with spherical harmonics up to l = 3. The energy is read out from invariant scalars, and forces and stress are computed as position and strain derivatives of the energy, so force conservation, force equilibrium, and stress symmetry hold by construction. Trained on the Materials Project Trajectory dataset, HIENet reports state-of-the-art energy/force/stress MAE with higher inference throughput than fully equivariant models such as EquiformerV2 and SevenNet. This directory contains the PaddlePaddle implementation.
+HIENet is a machine learning interatomic potential for crystalline materials that predicts total energy, per-atom forces, and the stress tensor from a periodic crystal graph. Rather than committing to a fully invariant or fully equivariant design, it mixes the two: one invariant message-passing layer (graph-transformer style, gated attention over scalar features) is followed by four equivariant layers built from tensor products with spherical harmonics up to l = 3. The energy is read out from invariant scalars, and forces and stress are computed as position and strain derivatives of the energy, so force conservation, force equilibrium, and stress symmetry hold by construction. Trained on the Materials Project Trajectory dataset, HIENet reports state-of-the-art energy/force/stress MAE with higher inference throughput than fully equivariant models such as EquiformerV2 and SevenNet. This directory contains the PaddlePaddle implementation.
 
 ## Datasets
 
@@ -25,7 +25,7 @@ $$
 \bm{h}_{ji} = \frac{2\sin\left(\frac{n\pi}{R_{\text{cut}}}\|\bm{r}_{ji}\|_{2}\right)}{R_{\text{cut}}\|\bm{r}_{ji}\|_{2}} f_{\text{poly}}\left(\|\bm{r}_{ji}\|_{2}, R_{\text{cut}}\right).
 $$
 
-The hybrid stack then runs one invariant layer followed by three equivariant layers:
+The hybrid stack then runs one invariant layer followed by four equivariant layers:
 
 - The invariant layer updates scalar node features through gated attention, with key/query/value projections taken from concatenated node and edge features.
 - Each equivariant layer carries node features as irreps `512x0e + 128x1e + 64x2e + 32x3e` and updates them with tensor products against spherical harmonics of the edge vectors (lmax = 3), followed by a gated skip connection.

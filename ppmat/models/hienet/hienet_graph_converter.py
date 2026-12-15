@@ -36,9 +36,8 @@ from ppmat.datasets.geometric_data_type import Data
 class HIENetGraphConverter:
     """Convert a structure into a ppmat Data (HIENet contract keys).
 
-    Accepts a single ase Atoms (the original HIENet entry type), a single
-    pymatgen Structure (converted to ase Atoms first, as in the m3gnet
-    converter), or a list of either. Attributes: atom_types [N] int64,
+    Accepts a single ase Atoms, a single pymatgen Structure (converted to
+    ase Atoms), or a list of either. Attributes: atom_types [N] int64,
     cart_coords [N,3] float32, lattice [1,3,3] float32, num_atoms [1]
     int64, edge_index [2,E] int64, pbc_offset [E,3] int64; plus energy
     [1] float64, force [N,3] float64, stress [3,3] float64 when calc

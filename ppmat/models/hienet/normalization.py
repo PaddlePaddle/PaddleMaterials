@@ -17,7 +17,7 @@
 """Normalization statistics of HIENet resolved from the training set.
 
 The symbolic ``shift``/``scale`` config entries name statistics of the
-training set, with the same recipe as the AIRS training entry:
+training set:
 
 - ``elemwise_reference_energies``: ridge regression (alpha 0.1, no intercept)
   of the total energy on the per-frame element counts; elements absent from
@@ -33,8 +33,6 @@ import math
 import numpy as np
 
 from ppmat.utils import logger
-
-from . import _keys as KEY
 
 RIDGE_ALPHA = 0.1
 ELEMWISE_REFERENCE_ENERGIES = "elemwise_reference_energies"
@@ -149,8 +147,8 @@ def resolve_normalization(config, train_dataset, energy_key="energy"):
     when there is nothing to resolve, otherwise a shallow copy; the caller's
     dict is never modified. Other strings raise ``ValueError``.
     """
-    shift = config[KEY.SHIFT]
-    scale = config[KEY.SCALE]
+    shift = config["shift"]
+    scale = config["scale"]
     need_shift = isinstance(shift, str)
     need_scale = isinstance(scale, str)
     if need_shift and shift != ELEMWISE_REFERENCE_ENERGIES:
@@ -166,16 +164,16 @@ def resolve_normalization(config, train_dataset, energy_key="energy"):
     if not (need_shift or need_scale):
         return config
 
-    num_species = config[KEY.NUM_SPECIES]
-    species_wise = config[KEY.USE_SPECIES_WISE_SHIFT_SCALE]
+    num_species = config["_number_of_species"]
+    species_wise = config["use_species_wise_shift_scale"]
     if need_shift and not species_wise:
         raise ValueError(
             f"{ELEMWISE_REFERENCE_ENERGIES} is a per-species vector and needs "
-            f"{KEY.USE_SPECIES_WISE_SHIFT_SCALE} to be true."
+            "use_species_wise_shift_scale to be true."
         )
     stats = None
     if train_dataset is not None:
-        stats = _FrameStatistics(config[KEY.TYPE_MAP], num_species, energy_key)
+        stats = _FrameStatistics(config["_type_map"], num_species, energy_key)
         for item in train_dataset:
             if need_shift:
                 stats.add_frame(item)
@@ -186,28 +184,28 @@ def resolve_normalization(config, train_dataset, energy_key="energy"):
     notes = []
     if need_shift:
         if stats is None:
-            resolved[KEY.SHIFT] = [0.0] * num_species
+            resolved["shift"] = [0.0] * num_species
             notes.append(
                 f"shift: {ELEMWISE_REFERENCE_ENERGIES} -> zero placeholder "
                 "(no training set)"
             )
         else:
-            resolved[KEY.SHIFT] = stats.reference_energies()
+            resolved["shift"] = stats.reference_energies()
             notes.append(
                 f"shift: {ELEMWISE_REFERENCE_ENERGIES} fitted on {stats.frames} frames"
             )
-        notes.append(f"shift = {resolved[KEY.SHIFT]}")
+        notes.append(f"shift = {resolved['shift']}")
     if need_scale:
         if stats is None:
-            resolved[KEY.SCALE] = [1.0] * num_species if species_wise else 1.0
+            resolved["scale"] = [1.0] * num_species if species_wise else 1.0
             notes.append(f"scale: {FORCE_RMS} -> one placeholder (no training set)")
         else:
             rms = stats.force_rms()
-            resolved[KEY.SCALE] = [rms] * num_species if species_wise else rms
+            resolved["scale"] = [rms] * num_species if species_wise else rms
             notes.append(
                 f"scale: {FORCE_RMS} = {rms:.6g} over {stats.force_components} "
                 "components"
             )
-        notes.append(f"scale = {resolved[KEY.SCALE]}")
+        notes.append(f"scale = {resolved['scale']}")
     logger.info("Normalization statistics: " + "; ".join(notes))
     return resolved

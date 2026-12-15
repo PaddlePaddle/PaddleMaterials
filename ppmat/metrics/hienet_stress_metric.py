@@ -14,33 +14,53 @@
 
 # Adapted from https://github.com/divelab/AIRS (OpenMat/HIENet)
 
-"""Stress metric for HIENet.
+"""Stress label convention for HIENet.
 
 The HIENet contract forward returns stress in Voigt layout ``[B, 6]``
 (``[xx, yy, zz, xy, yz, xz]``) while the dataset label keeps the raw 3x3
-stress tensor. This metric applies the same label transform as the embedded
-loss (negate + Voigt reorder), masks NaN labels, and reports the L1 (MAE)
-value — the semantics of ``IgnoreNanMetricWrapper`` wrapping
-``paddle.nn.L1Loss``. Self-contained on purpose: imports nothing from
-``ppmat.models`` to avoid a circular import through the registries.
+stress tensor. :func:`stress_to_voigt` is the single label transform (negate +
+Voigt reorder); the model loss and :class:`HIENetStressVoigtMetric` both
+apply it. :class:`HIENetStressVoigtMetric` is an ``IgnoreNanMetricWrapper``
+around ``paddle.nn.L1Loss`` that only casts and converts the label; the NaN
+masking and the MAE are the wrapper's.
 """
 
 import paddle
 
-# Raw 3x3 indices in the model's Voigt order [xx, yy, zz, xy, yz, xz].
-_STRESS_VOIGT_3X3 = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))
+from ppmat.metrics import IgnoreNanMetricWrapper
+
+STRESS_VOIGT_3X3 = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (0, 2))
 
 
-class HIENetStressVoigtMetric(paddle.nn.Layer):
+def stress_to_voigt(label):
+    """Map a raw ``[B, 3, 3]`` stress label to the negated ``[B, 6]`` Voigt
+    layout; a ``[B, 6]`` label is returned unchanged.
+
+    Args:
+        label (Tensor): raw 3x3 stress tensor ``[B, 3, 3]`` or an already
+            converted ``[B, 6]`` label.
+
+    Returns:
+        Tensor: stress in Voigt layout, shape [B, 6].
+    """
+    if label.ndim == 3 and label.shape[-1] == 3:
+        return -paddle.stack([label[:, i, j] for (i, j) in STRESS_VOIGT_3X3], axis=1)
+    return label
+
+
+class HIENetStressVoigtMetric(IgnoreNanMetricWrapper):
     """MAE between Voigt [B, 6] stress predictions and raw 3x3 labels."""
 
-    def forward(self, pred, label):
-        """Compute the NaN-masked L1 between ``pred`` and ``label``.
+    def __init__(self):
+        super().__init__(__class_name__="paddle.nn.L1Loss", __init_params__={})
+
+    def __call__(self, pred, label):
+        """NaN-masked L1 between ``pred`` and the converted ``label``.
 
         Args:
             pred (Tensor): stress in Voigt layout, shape [B, 6].
-            label (Tensor): raw 3x3 stress tensor, shape [B, 3, 3] (already
-                Voigt [B, 6] labels pass through unchanged).
+            label (Tensor): raw 3x3 stress tensor, shape [B, 3, 3] (an
+                already Voigt [B, 6] label passes through unchanged).
 
         Returns:
             Tensor: scalar MAE, or NaN when every label entry is NaN.
@@ -49,16 +69,4 @@ class HIENetStressVoigtMetric(paddle.nn.Layer):
             pred = paddle.to_tensor(pred)
         if not isinstance(label, paddle.Tensor):
             label = paddle.to_tensor(label)
-        label = paddle.cast(label, pred.dtype)
-        if label.ndim == 3 and label.shape[-1] == 3:
-            # Raw 3x3 label -> model Voigt convention: the same single
-            # transform as the embedded loss (negate + [xx,yy,zz,xy,yz,xz]).
-            label = -paddle.stack(
-                [label[:, i, j] for (i, j) in _STRESS_VOIGT_3X3], axis=1
-            )
-        valid = ~paddle.isnan(label)
-        valid_label = label[valid]
-        valid_pred = pred[valid]
-        if valid_label.numel() > 0:
-            return paddle.nn.functional.l1_loss(valid_pred, valid_label)
-        return paddle.nan
+        return super().__call__(pred, stress_to_voigt(label.cast(pred.dtype)))

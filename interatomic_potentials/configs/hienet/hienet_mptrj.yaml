@@ -56,16 +56,11 @@ Model:
         - '512x0e+128x1e+64x2e+32x3e'
         - '512x0e+128x1e+64x2e+32x3e'
         - '512x0e'
-      sh: "1x0e + 1x1e + 1x2e + 1x3e"
       inv_features: [384, 384]
-      triplet_features: 512
       num_invariant_conv: 1
       use_comf_embedding: False
-      use_edge_conv: False
-      use_cgcnn_embedding: False
       lmax: 3
       lmax_edge: -1
-      lmax_node: -1
       is_parity: False
       radial_basis:
         radial_basis_name: bessel
@@ -82,10 +77,7 @@ Model:
         o: tanh
       conv_denominator: 35.989574 # 'avg_num_neigh'
       weight_nn_hidden_neurons: [64, 64]
-      num_convolution_layer: 3
-      self_connection_type: linear
       use_bias_in_linear: False
-      readout_as_fcn: False
       _normalize_sph: True
       dropout: 0.04 # dropout for mlps
       dropout_attn: 0.08 # dropout on attention weigths
