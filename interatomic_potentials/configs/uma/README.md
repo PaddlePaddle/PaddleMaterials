@@ -18,7 +18,7 @@ energies in eV and atomic forces in eV/Å. Missing local data are downloaded
 automatically. OMat24 uses its validation split for evaluation. To select an
 AIMD/rattled subset, `sAlex`, or `1M`, set `subset` and the matching `path` in
 both splits; `path: null` enables automatic download. A local split directory
-loads all nested ASE-LMDB shards.
+loads all nested ASE-LMDB shards. The `1M` release also provides a test split.
 
 | Dataset | Train structures | Validation structures |
 | :-- | --: | --: |

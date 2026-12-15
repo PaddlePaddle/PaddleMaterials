@@ -70,8 +70,14 @@ def test_omat24_cached_split_archives_are_isolated(
     assert paths[0] != paths[2]
 
 
-@pytest.mark.parametrize("subset", OMat24Dataset.subsets)
-@pytest.mark.parametrize("split", ["train", "val"])
+@pytest.mark.parametrize(
+    "subset, split",
+    [
+        (subset, split)
+        for subset in OMat24Dataset.subsets
+        for split in (("train", "val", "test") if subset == "1M" else ("train", "val"))
+    ],
+)
 @pytest.mark.parametrize("rank", [0, 1])
 def test_omat24_all_release_layouts(
     database_path, dataset_cache, graph_cfg, monkeypatch, subset, split, rank
@@ -79,7 +85,9 @@ def test_omat24_all_release_layouts(
     if subset == "1M":
         cache_dir = dataset_cache / "OMat24" / subset
         filename = "omat24_1M_251210.tar.gz"
-        prefixes = ["./train/rattled-relax", "./val/rattled-relax"]
+        prefixes = [
+            f"./{partition}/rattled-relax" for partition in ("train", "val", "test")
+        ]
     elif subset == "sAlex":
         cache_dir = dataset_cache / "OMat24" / subset
         filename = f"{split}.tar.gz"

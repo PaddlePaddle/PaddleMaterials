@@ -356,7 +356,7 @@ class OMat24Dataset(ASELMDBDataset):
     """OMat24 materials data with energy and atomic force labels.
 
     The release contains train/val archives for the AIMD and rattled subsets,
-    separate sAlex train/val archives, and a 1M archive containing both splits.
+    separate sAlex train/val archives, and a 1M archive containing train/val/test.
     The default rattled-500 partition has 6,922,197 training and 71,522 validation
     structures. All releases use the ASE-LMDB format described above.
 
@@ -365,7 +365,7 @@ class OMat24Dataset(ASELMDBDataset):
             multiple subsets. A release root containing train/val is also accepted.
             Missing paths trigger download of the selected subset.
         subset: One of ``subsets``. Defaults to rattled-500.
-        split: Train or val partition. Defaults to train.
+        split: Train or val partition, or test for 1M. Defaults to train.
         **kwargs: Shared ASELMDBDataset options, including graph and cache settings.
     """
 
@@ -401,6 +401,7 @@ class OMat24Dataset(ASELMDBDataset):
         self.subset = subset
         self.archive_subdir = subset
         if subset == "1M":
+            self.splits = ("train", "val", "test")
             self.url += "1M/omat24_1M_251210.tar.gz"
             self.download_subdir = osp.join(self.name, subset)
             self.archive_subdir = "."
