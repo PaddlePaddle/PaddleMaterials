@@ -17,8 +17,12 @@ Trainer:
   log_freq: 50
   start_eval_epoch: 1
   eval_freq: 1
-  # Start from the converted MPtrj weights, not from random initialisation.
-  pretrained_model_path: ./weights/mace_mp0_medium_converted.pdparams
+  # Fine-tuning is initialised from the converted MACE-MP-0 medium weights.
+  # The checkpoint is not downloaded automatically; build it as described in
+  # the README section "Prepare weights" and pass it on the command line:
+  #   "Trainer.pretrained_model_path=/path/to/mace_mp0_medium_converted.pdparams"
+  # Without it the model starts from random weights.
+  pretrained_model_path: null
   pretrained_weight_name: null
   resume_from_checkpoint: null
   use_amp: False

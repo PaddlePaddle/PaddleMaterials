@@ -72,32 +72,78 @@ the stress label is `-0.1 * stress_kBar`.
             <td nowrap="nowrap">0.3106 / 0.3119</td>
             <td nowrap="nowrap">-</td>
             <td nowrap="nowrap"><a href="mace_mp0_medium_finetune.yaml">mace_mp0_medium_finetune</a></td>
-            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip">checkpoint | log</a></td>
+            <td nowrap="nowrap">- (starting point, see <a href="#prepare-weights">Prepare weights</a>)</td>
         </tr>
     </body>
 </table>
 
 `mace_mp0_medium/` in the package is trained for three epochs from the converted
-weights; `mace_mp0_medium_converted/` is the starting point obtained by
-converting the official PyTorch weights. Reproduction details are summarized in
-the [PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260).
+weights. `mace_mp0_medium_converted` is the converted starting point itself, so
+it has no separately published checkpoint; it is rebuilt with the command below.
+Reproduction details are summarized in the
+[PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260).
+
+## Prepare weights
+
+Fine-tuning starts from the official MACE-MP-0 medium weights, which were
+trained on MPtrj. Convert the release asset to a Paddle checkpoint once:
+
+```bash
+# PyTorch/MACE are needed for the conversion only.
+pip install torch mace-torch==0.3.17
+mkdir -p ./weights
+curl -LO https://github.com/ACEsuit/mace-mp/releases/download/mace_mp_0/2023-12-03-mace-128-L1_epoch-199.model
+python interatomic_potentials/convert_mace_weights.py \
+  --config interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml \
+  --input 2023-12-03-mace-128-L1_epoch-199.model \
+  --output ./weights/mace_mp0_medium_converted.pdparams
+```
+
+The Paddle model keeps the MACE parameter names, so every tensor the model uses
+is copied one to one and the official float64 weights are cast to float32. Run
+the command in the environment where PaddleMaterials is installed: the model is
+built from the configuration and the result is loaded back into it, so the saved
+file is known to match. The command prints `Converted 59 tensors` and lists the
+20 official tensors the model derives from the configuration instead
+(`interactions.<i>.avg_num_neighbors`, the cutoff radius, the empty e3nn biases
+and the w3j buffers).
 
 ### Training
 
 ```bash
-python interatomic_potentials/train.py -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml
+python interatomic_potentials/train.py \
+  -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml \
+  "Trainer.pretrained_model_path=./weights/mace_mp0_medium_converted.pdparams"
 ```
+
+`pretrained_model_path` is empty in the configuration, so the checkpoint has to
+be passed on the command line; without it the model starts from random weights.
+When the weights are loaded the log shows
+`Finish loading pretrained model from: ./weights/mace_mp0_medium_converted.pdparams`
+and no `missing keys` warning. A wrong path stops before training with
+`FileNotFoundError: Pretrained model path ... does not exists.`, which names the
+file that "Prepare weights" produces.
 
 ### Validation
 
 ```bash
-python interatomic_potentials/train.py -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml --Global.do_train=False --Global.do_eval=True
+python interatomic_potentials/train.py \
+  -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml \
+  Global.do_train=False Global.do_eval=True \
+  "Trainer.pretrained_model_path=./weights/mace_mp0_medium_converted.pdparams"
 ```
+
+Forces and stress are gradients of the energy, so evaluation keeps the autograd
+graph; lower `Dataset.val.sampler.__init_params__.batch_size` on a GPU without
+enough memory for the configured batch size.
 
 ### Testing
 
 ```bash
-python interatomic_potentials/train.py -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml --Global.do_train=False --Global.do_test=True
+python interatomic_potentials/train.py \
+  -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml \
+  Global.do_train=False Global.do_test=True \
+  "Trainer.pretrained_model_path=./weights/mace_mp0_medium_converted.pdparams"
 ```
 
 ### Prediction

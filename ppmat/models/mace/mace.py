@@ -14,7 +14,7 @@
 
 """Paddle port of the MACE-MP-0 ``ScaleShiftMACE`` model.
 
-The module tree, the parameter / buffer names and the forward pass follow
+The module tree, the parameter names and the forward pass follow
 ``mace.modules.models.ScaleShiftMACE`` one to one, so the official converted
 ``state_dict`` loads without renaming.  Only the features used by the released
 ``mace_mp_0`` (medium) checkpoint are implemented: no pair repulsion, no joint
@@ -347,6 +347,35 @@ class ScaleShiftBlock(nn.Layer):
         return scale[head] * x + shift[head]
 
 
+class MaceBesselBasis(SphericalBesselBasis):
+    """`SphericalBesselBasis` in the layout used by MACE checkpoints.
+
+    The common basis stores ``frequencies = pi * n`` and evaluates
+    ``sin(frequencies * d / r_max) / (d / r_max)``. MACE stores
+    ``bessel_weights = pi * n / r_max`` and evaluates ``sin(bessel_weights * d) / d``
+    on the raw distance, which is the same basis with a different
+    parameterisation. The MACE layout is kept so that the official and released
+    checkpoints load without rescaling the frequencies.
+    """
+
+    def __init__(self, num_radial: int, cutoff: float) -> None:
+        super().__init__(num_radial=num_radial, cutoff=cutoff)
+        dtype = paddle.get_default_dtype()
+        self.bessel_weights = self.create_parameter(
+            shape=[num_radial],
+            dtype=dtype,
+            default_initializer=nn.initializer.Assign(self.frequencies / cutoff),
+        )
+        del self.frequencies
+        # sqrt(2 / r_max**3) * r_max == sqrt(2 / r_max), as in MACE
+        self.prefactor = float(self.norm_const) * cutoff
+
+    def forward(self, edge_lengths: paddle.Tensor) -> paddle.Tensor:  # [n_edges, 1]
+        return self.prefactor * paddle.sin(self.bessel_weights * edge_lengths) / (
+            edge_lengths
+        )
+
+
 class RadialEmbeddingBlock(nn.Layer):
     """Bessel radial basis with a polynomial cutoff."""
 
@@ -363,7 +392,7 @@ class RadialEmbeddingBlock(nn.Layer):
             raise NotImplementedError(
                 f"MACE-MP-0 only uses the Bessel basis, got radial_type={radial_type}."
             )
-        self.bessel_fn = SphericalBesselBasis(num_radial=num_bessel, cutoff=r_max)
+        self.bessel_fn = MaceBesselBasis(num_radial=num_bessel, cutoff=r_max)
         self.cutoff_fn = PolynomialEnvelope(exponent=num_polynomial_cutoff)
         self.inv_r_max = 1.0 / r_max
         self.out_dim = num_bessel
@@ -376,9 +405,9 @@ class RadialEmbeddingBlock(nn.Layer):
         edge_index=None,
         atomic_numbers=None,
     ):
-        distances = edge_lengths.reshape([-1]) * self.inv_r_max
-        cutoff = self.cutoff_fn(distances).reshape([-1, 1])
-        radial = self.bessel_fn(distances)
+        lengths = edge_lengths.reshape([-1])
+        cutoff = self.cutoff_fn(lengths * self.inv_r_max).reshape([-1, 1])
+        radial = self.bessel_fn(edge_lengths)
         if not self.apply_cutoff:
             return radial, cutoff
         # The cutoff is folded into the radial features, so the interaction
