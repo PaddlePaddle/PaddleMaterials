@@ -30,6 +30,7 @@ from ppmat.utils import logger
 from ppmat.utils import misc
 from ppmat.utils.eager_comp_setting import setting_eager_mode
 from ppmat.utils.io import append_timestamp_to_output_dir
+from ppmat.vocab import build_vocab
 
 if dist.get_world_size() > 1:
     fleet.init(is_collective=True)
@@ -75,10 +76,6 @@ if __name__ == "__main__":
     white_list = config["Global"].get("prim_backward_white_list", None)
     setting_eager_mode(enabled, white_list)
 
-    # build model from config
-    model_cfg = config["Model"]
-    model = build_model(model_cfg)
-
     # build dataloader from config
     set_signal_handlers()
     if config["Global"].get("do_train", True):
@@ -108,6 +105,13 @@ if __name__ == "__main__":
         test_loader = build_dataloader(test_data_cfg)
     else:
         test_loader = None
+
+    # build model from config; the train dataset is passed as a runtime dependency
+    # when it exists
+    vocab = build_vocab(config.get("Vocabulary"))
+    train_dataset = None if train_loader is None else train_loader.dataset
+    model_cfg = config["Model"]
+    model = build_model(model_cfg, vocab=vocab, train_dataset=train_dataset)
 
     # build optimizer and learning rate scheduler from config
     if config.get("Optimizer") is not None and config["Global"].get("do_train", True):

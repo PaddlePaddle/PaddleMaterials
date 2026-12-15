@@ -38,6 +38,8 @@ from ppmat.models.diffnmr.diffnmr import NMRNetCLIP
 from ppmat.models.dimenetpp.dimenetpp import DimeNetPlusPlus
 from ppmat.models.gpwno.GPWNO import GPWNO
 from ppmat.models.gpwno.graph_converter import GPWNOGraphConverter
+from ppmat.models.hienet.hienet import HIENet
+from ppmat.models.hienet.hienet_graph_converter import HIENetGraphConverter
 from ppmat.models.infgcn.infgcn import InfGCN
 from ppmat.models.mattergen.mattergen import MatterGen
 from ppmat.models.mattergen.mattergen import MatterGenWithCondition
@@ -79,6 +81,8 @@ __all__ = [
     "GPWNOGraphConverter",
     "SFIN",
     "SphereNet",
+    "HIENet",
+    "HIENetGraphConverter",
 ]
 
 # Warning:
@@ -185,6 +189,7 @@ MODEL_REGISTRY = {
     "gpwno_mp": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/gpwno/gpwno_mp.zip",
     "gpwno_qm9": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/gpwno/gpwno_qm9.zip",
     "diffnmr_msdnmr_nless15": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/spectrum_elucidation/diffnmr/diffnmr_msdnmr_nless15.zip",
+    "hienet_mptrj": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/hienet/hienet_mptrj.zip",
 }
 
 
@@ -199,6 +204,7 @@ def build_graph_converter(cfg: Dict, vocab=None):
     cfg = copy.deepcopy(cfg)
     class_name = cfg.pop("__class_name__")
     init_params = cfg.pop("__init_params__")
+
     if vocab is not None:
         init_params["vocab"] = vocab
     graph_converter = eval(class_name)(**init_params)

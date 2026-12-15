@@ -102,6 +102,7 @@ and timings.
 | `DiffPrior` | `denoise_step` | SOT | no standalone registered workflow |
 | `DiffNMR` | `spectrum_encoder`, `denoise_step` | SOT | reverse diffusion |
 | `InfGCN` | none | eager only | CINN unavailable |
+| `HIENet` | `forward` | SOT falls back as a whole | eager only |
 
 ## Adding CINN support
 
