@@ -1,0 +1,42 @@
+Model:
+  __class_name__: LiFlow
+  __init_params__:
+    num_features: 64
+    num_radial_basis: 20
+    num_layers: 3
+    num_elements: 77
+    r_max: 5.0
+    r_offset: 0.5
+    ref_temp: 1000.0
+    prediction_mode: velocity
+
+Predict:
+  cutoff: 5.0
+  periodic: true
+  # Atomic number -> embedding index mapping can be read from the input .npz,
+  # from ``element_index.npy`` next to the input file, or from this key.
+  # element_index: path/to/element_index.npy
+  # Optional corrector loaded after the propagator.
+  # corrector_model: liflow_corrector
+  # corrector_config_path: path/to/liflow_universal_corrector.yaml
+  # corrector_checkpoint_path: path/to/best.pdparams
+  # Column indices into the adaptive prior scale table
+  # ``[[1.0, 10.0], [0.316, 3.16]]`` (``prior_Li``/``prior_frame`` in the split
+  # CSV). They may also be stored in the input .npz.
+  prior_Li: 0
+  prior_frame: 0
+  temperature: 800.0
+  steps: 25
+  flow_steps: 10
+  solver: euler
+  corrector_every: 1
+  # Remove the centre-of-mass displacement of each step (reference default).
+  fix_com: true
+  num_retries: 2
+  seed: 42
+  eval_with_no_grad: true
+
+Execution:
+  backend: eager
+  __init_params__:
+    full_graph: false

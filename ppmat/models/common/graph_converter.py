@@ -37,6 +37,89 @@ from ppmat.utils.crystal import atomic_number_from_symbol
 from ppmat.utils.crystal import lattice_params_to_matrix
 
 
+def get_unit_vectors_and_lengths(
+    positions,
+    edge_index,
+    shifts,
+    eps: float = 1e-8,
+):
+    """Return unit vectors and lengths for ``edges`` under periodic shifts."""
+
+    import paddle
+
+    idx_i, idx_j = edge_index[0], edge_index[1]
+    vectors = positions[idx_j] - positions[idx_i] + shifts
+    lengths = paddle.linalg.norm(vectors, axis=-1, keepdim=True)
+    unit_vectors = vectors / (lengths + eps)
+    return unit_vectors, lengths
+
+
+def get_neighbor_list_batch(
+    positions_batch: Sequence[np.ndarray],
+    lattice: np.ndarray,
+    cutoff: float = 5.0,
+    periodic: bool = True,
+):
+    """Build one neighbour list from one or more frames of the same cell.
+
+    The frames are merged into a single edge set, which lets a trajectory step
+    keep every contact present in either endpoint.
+    """
+
+    from ase import Atoms
+    from ase import neighborlist
+
+    edge_attrs_all = []
+    for positions in positions_batch:
+        atoms = Atoms(
+            numbers=np.ones(positions.shape[0], dtype=np.int64),
+            positions=np.asarray(positions, dtype=np.float64),
+            cell=np.asarray(lattice, dtype=np.float64),
+            pbc=periodic,
+        )
+        src, dst, image = neighborlist.neighbor_list(
+            "ijS", atoms, cutoff, self_interaction=False
+        )
+        edge_attrs_all.append(
+            np.hstack((src[:, None], dst[:, None], image)).astype(np.int64)
+        )
+    edge_attrs = np.unique(np.vstack(edge_attrs_all), axis=0)
+    edge_index = edge_attrs[:, :2].T
+    shifts = edge_attrs[:, 2:] @ lattice  # convert images to Cartesian
+    return edge_index, shifts
+
+
+def build_liflow_graph(
+    node_features: Dict[str, np.ndarray],
+    edge_index: np.ndarray,
+    shifts: np.ndarray,
+) -> pgl.Graph:
+    """Wrap trajectory node/edge arrays into a ``pgl.Graph``.
+
+    The dataset keeps every field as ``numpy``; the model converts the graph
+    to Paddle tensors with ``graph.tensor()``.
+    """
+
+    node_features = {key: np.asarray(value) for key, value in node_features.items()}
+    for key in ("atomic_numbers", "elements", "condition_positions", "start_positions"):
+        if key in node_features:
+            num_nodes = int(node_features[key].shape[0])
+            break
+    else:
+        raise KeyError(
+            "node_features must contain atomic_numbers, elements, "
+            "condition_positions or start_positions."
+        )
+    edge_index = np.asarray(edge_index, dtype=np.int64).reshape(2, -1)
+    shifts = np.asarray(shifts, dtype=np.float32).reshape(-1, 3)
+    return pgl.Graph(
+        num_nodes=num_nodes,
+        edges=edge_index.T,
+        node_feat=node_features,
+        edge_feat={"shifts": shifts},
+    )
+
+
 def _build_crystal_pgl_graph(
     structure: Structure,
     edge_indices,
