@@ -72,21 +72,36 @@ the stress label is `-0.1 * stress_kBar`.
             <td nowrap="nowrap">0.3106 / 0.3119</td>
             <td nowrap="nowrap">-</td>
             <td nowrap="nowrap"><a href="mace_mp0_medium_finetune.yaml">mace_mp0_medium_finetune</a></td>
-            <td nowrap="nowrap">- (starting point, see <a href="#prepare-weights">Prepare weights</a>)</td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip">checkpoint</a> (<code>mace_mp0_medium_converted/</code>, see <a href="#prepare-weights">Prepare weights</a>)</td>
         </tr>
     </body>
 </table>
 
-`mace_mp0_medium/` in the package is trained for three epochs from the converted
-weights. `mace_mp0_medium_converted` is the converted starting point itself, so
-it has no separately published checkpoint; it is rebuilt with the command below.
+The package holds two directories. `mace_mp0_medium/` is trained for three
+epochs from the converted weights and is what the inference command loads.
+`mace_mp0_medium_converted/` is the converted starting point itself, before any
+PaddleMaterials training step, and is what fine-tuning loads. Both contain the
+same `mace_mp0_medium.yaml` and a `best.pdparams`.
 Reproduction details are summarized in the
 [PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260).
 
 ## Prepare weights
 
 Fine-tuning starts from the official MACE-MP-0 medium weights, which were
-trained on MPtrj. Convert the release asset to a Paddle checkpoint once:
+trained on MPtrj. The Paddle conversion is published in the package above as
+`mace_mp0_medium_converted/checkpoints/best.pdparams`, so unpack it and use that
+file directly:
+
+```bash
+curl -LO https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip
+unzip mace_mp0_medium.zip   # mace_mp0_medium/ and mace_mp0_medium_converted/
+```
+
+Unpacking is also what the training commands below expect: the archive holds two
+`best.pdparams` files and `pretrained_weight_name` matches file names only, so a
+weight inside it cannot be picked unambiguously from the archive URL.
+
+To rebuild the converted checkpoint from the upstream release asset instead:
 
 ```bash
 # PyTorch/MACE are needed for the conversion only.
@@ -106,21 +121,24 @@ built from the configuration and the result is loaded back into it, so the saved
 file is known to match. The command prints `Converted 59 tensors` and lists the
 20 official tensors the model derives from the configuration instead
 (`interactions.<i>.avg_num_neighbors`, the cutoff radius, the empty e3nn biases
-and the w3j buffers).
+and the w3j buffers). Those 20 entries are what the published file carries on
+top of the 59 converted tensors.
 
 ### Training
 
 ```bash
 python interatomic_potentials/train.py \
   -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml \
-  "Trainer.pretrained_model_path=./weights/mace_mp0_medium_converted.pdparams"
+  "Trainer.pretrained_model_path=mace_mp0_medium_converted/checkpoints/best.pdparams"
 ```
 
 `pretrained_model_path` is empty in the configuration, so the checkpoint has to
 be passed on the command line, either as an absolute path or relative to the
-working directory; without it the model starts from random weights.
+working directory; without it the model starts from random weights. Pass
+`./weights/mace_mp0_medium_converted.pdparams` instead if you rebuilt the file
+with the conversion script.
 When the weights are loaded the log shows
-`Finish loading pretrained model from: ./weights/mace_mp0_medium_converted.pdparams`
+`Finish loading pretrained model from: mace_mp0_medium_converted/checkpoints/best.pdparams`
 and no `missing keys` warning. A wrong path stops before training with
 `FileNotFoundError: Pretrained model path ... does not exists.`, which names the
 file that "Prepare weights" produces.
@@ -131,7 +149,7 @@ file that "Prepare weights" produces.
 python interatomic_potentials/train.py \
   -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml \
   Global.do_train=False Global.do_eval=True \
-  "Trainer.pretrained_model_path=./weights/mace_mp0_medium_converted.pdparams"
+  "Trainer.pretrained_model_path=mace_mp0_medium_converted/checkpoints/best.pdparams"
 ```
 
 Forces and stress are gradients of the energy, so evaluation keeps the autograd
@@ -144,7 +162,7 @@ enough memory for the configured batch size.
 python interatomic_potentials/train.py \
   -c interatomic_potentials/configs/mace/mace_mp0_medium_finetune.yaml \
   Global.do_train=False Global.do_test=True \
-  "Trainer.pretrained_model_path=./weights/mace_mp0_medium_converted.pdparams"
+  "Trainer.pretrained_model_path=mace_mp0_medium_converted/checkpoints/best.pdparams"
 ```
 
 ### Prediction
@@ -173,7 +191,9 @@ python interatomic_potentials/predict.py \
 Loading reports four redundant buffers (`bessel_fn.r_max`, `bessel_fn.prefactor`,
 `cutoff_fn.p`, `cutoff_fn.r_max`); they are constants derived from the cutoff and
 are ignored on purpose. On the LiMnO2 example the command prints about
-`-6.61 eV/atom` and writes `result.csv` with energy, forces and stress.
+`-6.61 eV/atom` and writes `result.csv` with energy, forces and stress. The same
+archive also contains `mace_mp0_medium_converted/`; that directory is the
+fine-tuning starting point, so inference uses `mace_mp0_medium/`.
 
 ## Citation
 

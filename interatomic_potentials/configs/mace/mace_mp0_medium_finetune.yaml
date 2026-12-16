@@ -18,9 +18,11 @@ Trainer:
   start_eval_epoch: 1
   eval_freq: 1
   # Fine-tuning is initialised from the converted MACE-MP-0 medium weights.
-  # The checkpoint is not downloaded automatically; build it as described in
-  # the README section "Prepare weights" and pass it on the command line:
-  #   "Trainer.pretrained_model_path=/path/to/mace_mp0_medium_converted.pdparams"
+  # They are published in mace_mp0_medium.zip under
+  # mace_mp0_medium_converted/checkpoints/best.pdparams; unpack it as described
+  # in the README section "Prepare weights" and pass the file on the command
+  # line:
+  #   "Trainer.pretrained_model_path=mace_mp0_medium_converted/checkpoints/best.pdparams"
   # Without it the model starts from random weights.
   pretrained_model_path: null
   pretrained_weight_name: null
