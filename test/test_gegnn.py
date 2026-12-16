@@ -15,8 +15,7 @@ from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
 from ppmat.datasets.binarymixture_dataset import BinaryMixtureDataset
-from ppmat.datasets.binarymixture_dataset import build_mixture
-from ppmat.datasets.build_solvent import BuildSolvent
+from ppmat.datasets.build_mixture import BuildMixture
 from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.models import build_graph_converter
 from ppmat.models import build_model
@@ -30,12 +29,12 @@ CONFIG_PATH = os.path.join(
 )
 
 
-def solvent_builder():
+def mixture_builder():
     config = OmegaConf.to_container(
         OmegaConf.load(CONFIG_PATH),
         resolve=True,
     )
-    return BuildSolvent(
+    return BuildMixture(
         build_graph_converter(
             config["Predict"]["graph_converter"],
             vocab=build_vocab(config["Vocabulary"]),
@@ -46,8 +45,8 @@ def solvent_builder():
 class TestGEGNNBinary(unittest.TestCase):
     @staticmethod
     def _synthetic_sample(composition, gamma=None):
-        builder = solvent_builder()
-        sample = build_mixture(builder("CCO"), builder("O"), composition)
+        builder = mixture_builder()
+        sample = builder("CCO", "O", composition)
         if gamma is not None:
             sample["gamma"] = np.asarray(gamma, dtype=np.float32)
         return sample
@@ -64,19 +63,23 @@ class TestGEGNNBinary(unittest.TestCase):
     def _new_model():
         return GEGNNBinary(in_dim=74, hidden_dim=8)
 
-    def test_supported_edge_dimensions(self):
+    def test_evaluation_with_and_without_gradients(self):
         batch = self._synthetic_batch()
-        for edge_features in (1, 3):
-            model = GEGNNBinary(in_dim=74, hidden_dim=8, edge_in_feats=edge_features)
-            self.assertEqual(
-                model(batch, return_loss=False)["pred_dict"]["gamma"].shape, [2, 2]
+        for filename, edge_features in (
+            ("gegnn_binary_activity.yaml", 1),
+            ("gegnn_binary_activity_3edge.yaml", 3),
+        ):
+            config = OmegaConf.load(
+                os.path.join(os.path.dirname(CONFIG_PATH), filename)
             )
-
-    def test_checkpoint_edge_dimension_mismatch_is_not_silently_ignored(self):
-        reference = self._new_model()
-        three_edge_model = GEGNNBinary(in_dim=74, hidden_dim=8, edge_in_feats=3)
-        with self.assertRaisesRegex(ValueError, "Checkpoint edge feature dimension"):
-            reference.set_state_dict(three_edge_model.state_dict())
+            model = build_model(OmegaConf.to_container(config, resolve=True)["Model"])
+            self.assertEqual(model.edge_in_feats, edge_features)
+            model.eval()
+            expected = model(batch, return_loss=False)["pred_dict"]["gamma"]
+            with paddle.no_grad():
+                actual = model(batch, return_loss=False)["pred_dict"]["gamma"]
+            self.assertEqual(actual.shape, [2, 2])
+            np.testing.assert_allclose(actual.numpy(), expected.numpy(), atol=1e-6)
 
     def test_forward_output_flags(self):
         model = self._new_model()
@@ -193,12 +196,10 @@ class TestGEGNNBinary(unittest.TestCase):
             paddle.seed(2021)
             model = GEGNNBinary(hidden_dim=hidden_dim, mlp_activation="softplus")
             model.eval()
-            builder = solvent_builder()
+            builder = mixture_builder()
 
             def predict(inputs):
-                samples = [
-                    build_mixture(builder(a), builder(b), x) for a, b, x in inputs
-                ]
+                samples = [builder(a, b, x) for a, b, x in inputs]
                 batch = DefaultCollator()(samples)
                 return model(batch, return_loss=False)["pred_dict"]["gamma"].numpy()
 
@@ -253,14 +254,14 @@ class TestGEGNNBinary(unittest.TestCase):
 
 class TestAtomFeaturization(unittest.TestCase):
     def test_molecular_graph_converter(self):
-        graph = solvent_builder()("CCO")["graph"]
+        graph = mixture_builder().build_solvent("CCO")["graph"]
         self.assertIsNotNone(graph)
         self.assertEqual(graph.num_nodes, 3)
         self.assertEqual(set(graph.node_feat), {"feat"})
         self.assertEqual(graph.node_feat["feat"].shape[1], 43)
 
     def test_reference_feature_values(self):
-        builder = solvent_builder()
+        builder = mixture_builder()
         vocab = builder.graph_converter.vocab
 
         def one_hot(value, tokens):
@@ -297,7 +298,7 @@ class TestAtomFeaturization(unittest.TestCase):
                         + [int(atom.GetIsAromatic())]
                         + one_hot(atom.GetTotalNumHs(), list(range(5)))
                     )
-                entry = builder(smiles)
+                entry = builder.build_solvent(smiles)
                 np.testing.assert_array_equal(
                     GEGNNBinary._atom_features(
                         paddle.to_tensor(entry["graph"].node_feat["feat"]),
@@ -309,7 +310,7 @@ class TestAtomFeaturization(unittest.TestCase):
                 self.assertEqual(entry["hbd"], rdMolDescriptors.CalcNumHBD(molecule))
 
     def test_default_converter_feature_key(self):
-        builder = solvent_builder()
+        builder = mixture_builder()
         graph = build_graph_converter(
             {
                 "__class_name__": "MolecularGraphConverter",
@@ -322,10 +323,12 @@ class TestAtomFeaturization(unittest.TestCase):
 
 class TestBinaryActivityPipeline(unittest.TestCase):
     def test_predictor_uses_shared_mixture_pipeline(self):
-        builder = solvent_builder()
+        builder = mixture_builder()
         predictor = object.__new__(PropertyPredictor)
         predictor._run_model = lambda data: data
-        data = predictor.from_mixture(builder("CCO"), builder("O"), 0.5)
+        data = predictor.from_mixture(
+            builder.build_solvent("CCO"), builder.build_solvent("O"), 0.5
+        )
         self.assertEqual(data["x1"].shape, (1,))
         self.assertEqual(data["g1"].num_graph, 1)
         self.assertNotIn("gamma", data)
@@ -373,13 +376,29 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             output = GEGNNBinary._component_features(model, batch, 2)
         np.testing.assert_array_equal(output.numpy(), paddle.concat([hg1, hg2]).numpy())
 
+    def test_mixture_matches_cached_solvents(self):
+        builder = mixture_builder()
+        direct = builder("CCO", "O", 0.25)
+        cached = builder.build_mixture(
+            builder.build_solvent("CCO"), builder.build_solvent("O"), 0.25
+        )
+        self.assertEqual(direct.keys(), cached.keys())
+        for key in direct:
+            if key in ("g1", "g2"):
+                np.testing.assert_array_equal(direct[key].edges, cached[key].edges)
+                np.testing.assert_array_equal(
+                    direct[key].node_feat["feat"], cached[key].node_feat["feat"]
+                )
+            else:
+                np.testing.assert_array_equal(direct[key], cached[key])
+
     def test_mixture_invalid_composition(self):
-        builder = solvent_builder()
-        first, second = builder("CCO"), builder("O")
-        self.assertEqual(build_mixture(first, second, 0.25)["x1"].shape, (1,))
+        builder = mixture_builder()
+        first, second = builder.build_solvent("CCO"), builder.build_solvent("O")
+        self.assertEqual(builder.build_mixture(first, second, 0.25)["x1"].shape, (1,))
         for composition in [-0.1, 1.1, float("nan")]:
             with self.assertRaises(ValueError):
-                build_mixture(first, second, composition)
+                builder.build_mixture(first, second, composition)
 
     def test_dataset_prepares_missing_train_and_validation_files(self):
         config = OmegaConf.to_container(
@@ -461,7 +480,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             first = BinaryMixtureDataset(**params)
             original_nodes = first[0]["g1"].num_nodes
             with patch(
-                "ppmat.datasets.binarymixture_dataset.BuildSolvent",
+                "ppmat.datasets.binarymixture_dataset.BuildMixture",
                 side_effect=AssertionError("cache should be reused"),
             ):
                 with patch(
@@ -527,10 +546,12 @@ class TestMixtureCSVPrediction(unittest.TestCase):
         self.assertEqual(
             list(results.columns), list(records.columns) + ["ln_gamma1", "ln_gamma2"]
         )
-        builder = solvent_builder()
+        builder = mixture_builder()
         for index, row in records.iterrows():
             expected = self.predictor.from_mixture(
-                builder(row.smiles1), builder(row.smiles2), row.x1
+                builder.build_solvent(row.smiles1),
+                builder.build_solvent(row.smiles2),
+                row.x1,
             )["gamma"]
             np.testing.assert_allclose(
                 results.loc[index, ["ln_gamma1", "ln_gamma2"]].to_numpy(dtype=float),

@@ -24,8 +24,7 @@ import paddle
 import torch
 from omegaconf import OmegaConf
 
-from ppmat.datasets.binarymixture_dataset import build_mixture
-from ppmat.datasets.build_solvent import BuildSolvent
+from ppmat.datasets.build_mixture import BuildMixture
 from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.models import build_graph_converter
 from ppmat.models.gegnn import GEGNNBinary
@@ -57,13 +56,13 @@ config = OmegaConf.to_container(
     ),
     resolve=True,
 )
-builder = BuildSolvent(
+builder = BuildMixture(
     build_graph_converter(
         config["Predict"]["graph_converter"], vocab=build_vocab(config["Vocabulary"])
     )
 )
 pairs = [("CCO", "O", 0.25, [0.1, -0.05]), ("CC(=O)C", "c1ccncc1", 0.75, [0.2, 0.15])]
-samples = [build_mixture(builder(a), builder(b), x) for a, b, x, _ in pairs]
+samples = [builder(a, b, x) for a, b, x, _ in pairs]
 for sample, (_, _, _, gamma) in zip(samples, pairs):
     sample["gamma"] = np.asarray(gamma, dtype=np.float32)
 pd_data = DefaultCollator()(samples)

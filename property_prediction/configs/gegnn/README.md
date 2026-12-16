@@ -2,11 +2,11 @@
 
 [Thermodynamics-consistent graph neural networks](https://doi.org/10.1039/D4SC04554H)
 
-## Model
+## Abstract
+
+GE-GNN predicts the activity coefficients of both components in a binary mixture. A shared graph neural network encodes each molecule. A second graph represents hydrogen-bond interactions between the components. The model combines these features with the mole fractions to estimate the excess Gibbs energy. Differentiating this energy with respect to composition gives the two log activity coefficients and enforces the Gibbs-Duhem relation.
 
 ![GE-GNN architecture](../../docs/gegnn.png)
-
-Figure 1 from Jan G. Rittig and Alexander Mitsos, [arXiv:2407.18372v1](https://arxiv.org/html/2407.18372v1#S2.F1), reproduced without modification under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Datasets
 
@@ -14,44 +14,73 @@ binaryGamma contains 280,000 records covering 700 solvents. The [mixture data](h
 
 | Dataset | Train | Val | Properties |
 | --- | ---: | ---: | --- |
-| binaryGamma (fold 0, seed 2021) | 224,000 | 56,000 | ln(gamma1), ln(gamma2) |
+| binaryGamma (composition split, fold 0) | 224,000 | 56,000 | ln(gamma1), ln(gamma2) |
+| binaryGamma (full dataset) | 280,000 | None | ln(gamma1), ln(gamma2) |
 
 ## Results
 
-| Model Name | Dataset | Property | MAE (Val) | Config |
-| --- | --- | --- | --- | --- |
-| gegnn_binary_activity | binaryGamma | ln(gamma1), ln(gamma2) | 0.024247 (five-fold mean) | [config](gegnn_binary_activity.yaml) |
-
-The validation MAE was measured with one edge feature.
+<table>
+    <thead>
+        <tr>
+            <th>Model Name</th>
+            <th>Dataset</th>
+            <th>Property</th>
+            <th>MAE (Val / Test dataset)</th>
+            <th>GPUs</th>
+            <th>Training time</th>
+            <th>Config</th>
+            <th>Checkpoint | Log</th>
+        </tr>
+    </thead>
+    <tbody>
+        <tr>
+            <td>gegnn_binary_activity</td>
+            <td>binaryGamma (five folds)</td>
+            <td>ln(gamma1), ln(gamma2)</td>
+            <td>0.024247 (mean validation MAE) / N/A</td>
+            <td>Not recorded</td>
+            <td>Not recorded</td>
+            <td><a href="gegnn_binary_activity.yaml">1 edge feature</a></td>
+            <td>Not published</td>
+        </tr>
+        <tr>
+            <td>gegnn_binary_activity_3edge</td>
+            <td>binaryGamma (full dataset)</td>
+            <td>ln(gamma1), ln(gamma2)</td>
+            <td>N/A (training MAE 0.018032 at epoch 100)</td>
+            <td>Not recorded</td>
+            <td>Not recorded</td>
+            <td><a href="gegnn_binary_activity_3edge.yaml">3 edge features</a></td>
+            <td><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip">checkpoint</a></td>
+        </tr>
+    </tbody>
+</table>
 
 ### Training
 
-The first run downloads binaryGamma and prepares the composition split (fold 0). Other folds can be prepared with the [split script](../../../ppmat/datasets/split_binary_activity_data.py).
+The first command prepares fold 0 with seed 2021. The second uses all 280,000 rows.
 
 ```bash
 python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity.yaml
+python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity_3edge.yaml
 ```
 
 ### Validation
 
-Replace `YOUR_TRAINING_RUN` with the run directory created under `output/`.
-
 ```bash
-python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity.yaml Global.do_train=False Global.do_eval=True Global.do_test=False Trainer.pretrained_model_path=output/YOUR_TRAINING_RUN/checkpoints
+python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity.yaml Global.do_eval=True Global.do_train=False Global.do_test=False Trainer.pretrained_model_path='path/to/best.pdparams'
 ```
 
 ### Prediction
 
-The [example CSV](../../example_data/binary_mixtures.csv) contains `smiles1`, `smiles2` and `x1`. The default output file is `results/result.csv`, with prediction columns `ln_gamma1` and `ln_gamma2`.
+The [example CSV](../../example_data/binary_mixtures.csv) contains `smiles1`, `smiles2` and `x1`. Predictions are saved to `results/result.csv` as `ln_gamma1` and `ln_gamma2`.
 
 ```bash
-python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity.yaml --checkpoint_path=output/YOUR_TRAINING_RUN/checkpoints/best.pdparams --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
-```
+# Published checkpoint
+python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity_3edge.yaml --checkpoint_path=https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
 
-The [published checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip) was trained on the full dataset with three edge features. Use the repository config with `edge_in_feats=3`.
-
-```bash
-python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity.yaml --checkpoint_path=https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv Model.__init_params__.edge_in_feats=3
+# Local checkpoint from a composition split
+python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity.yaml --checkpoint_path='path/to/best.pdparams' --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
 ```
 
 ## Citation
@@ -67,3 +96,5 @@ python property_prediction/predict.py --config_path=property_prediction/configs/
   doi={10.1039/D4SC04554H}
 }
 ```
+
+Architecture image: [Rittig and Mitsos, Figure 1](https://arxiv.org/html/2407.18372v1#S2.F1) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).

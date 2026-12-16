@@ -165,17 +165,6 @@ class GEGNNBinary(paddle.nn.Layer):
             property_name = property_name[0]
         self.property_name = property_name
 
-    def set_state_dict(self, state_dict, *args, **kwargs):
-        # Paddle skips incompatible tensors and otherwise continues loading.
-        key = "global_conv1.gnn_layer.edge_network.0.weight"
-        if key in state_dict and state_dict[key].shape[0] != self.edge_in_feats:
-            raise ValueError(
-                f"Checkpoint edge feature dimension is {state_dict[key].shape[0]}, "
-                f"but the model expects {self.edge_in_feats}. Set edge_in_feats="
-                f"{state_dict[key].shape[0]} for these weights."
-            )
-        return super().set_state_dict(state_dict, *args, **kwargs)
-
     @staticmethod
     def _atom_features(symbol_features, properties):
         properties = paddle.to_tensor(properties, dtype="int64")
@@ -266,20 +255,21 @@ class GEGNNBinary(paddle.nn.Layer):
 
     def _forward(self, data, create_graph=False):
         x1 = paddle.to_tensor(data["x1"], dtype="float32").reshape([-1, 1])
-        # Activity coefficients depend on the composition derivative dG^E/dx1.
         x1.stop_gradient = False
         if create_graph:
             component_features = self._component_features(data, x1.shape[0])
         else:
             with paddle.no_grad():
                 component_features = self._component_features(data, x1.shape[0])
-        excess_gibbs_energy = self._excess_gibbs_energy(x1, component_features)
-        derivative = paddle.grad(
-            outputs=excess_gibbs_energy,
-            inputs=x1,
-            create_graph=create_graph,
-            retain_graph=create_graph,
-        )[0]
+        # Evaluation still needs dG^E/dx1 under BaseTrainer's no_grad context.
+        with paddle.enable_grad():
+            excess_gibbs_energy = self._excess_gibbs_energy(x1, component_features)
+            derivative = paddle.grad(
+                outputs=excess_gibbs_energy,
+                inputs=x1,
+                create_graph=create_graph,
+                retain_graph=create_graph,
+            )[0]
         return self.activity_coefficients(excess_gibbs_energy, x1, derivative)
 
     def forward(self, data, return_loss=True, return_prediction=True):

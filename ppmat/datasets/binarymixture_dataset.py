@@ -29,8 +29,7 @@ import paddle.distributed as dist
 import pandas as pd
 from paddle.io import Dataset
 
-from ppmat.datasets.build_solvent import BuildSolvent
-from ppmat.datasets.custom_data_type import ConcatNumpyWarper
+from ppmat.datasets.build_mixture import BuildMixture
 from ppmat.models import build_graph_converter
 from ppmat.utils import download
 from ppmat.utils import logger
@@ -40,24 +39,6 @@ from ppmat.utils.misc import is_equal
 from ppmat.vocab import build_vocab
 
 __all__ = ["BinaryMixtureDataset"]
-
-
-def build_mixture(solvent1, solvent2, x1):
-    """Assemble two cached solvents and their composition."""
-    x1 = float(x1)
-    if not 0.0 <= x1 <= 1.0:
-        raise ValueError("Mole fraction x1 must be finite and in [0, 1].")
-    return {
-        "g1": solvent1["graph"],
-        "g2": solvent2["graph"],
-        "atom_properties1": ConcatNumpyWarper(solvent1["atom_properties"]),
-        "atom_properties2": ConcatNumpyWarper(solvent2["atom_properties"]),
-        "hba1": np.asarray([solvent1["hba"]], dtype=np.float32),
-        "hbd1": np.asarray([solvent1["hbd"]], dtype=np.float32),
-        "hba2": np.asarray([solvent2["hba"]], dtype=np.float32),
-        "hbd2": np.asarray([solvent2["hbd"]], dtype=np.float32),
-        "x1": np.asarray([x1], dtype=np.float32),
-    }
 
 
 class BinaryMixtureDataset(Dataset):
@@ -248,13 +229,13 @@ class BinaryMixtureDataset(Dataset):
                     logger.warning(f"Cannot read graph cache metadata: {error}")
 
             os.makedirs(graph_cache_path, exist_ok=True)
-            build_solvent = BuildSolvent(
+            builder = BuildMixture(
                 build_graph_converter(self.build_graph_cfg),
                 self.build_molecule_cfg,
             )
             for graph_path, solvent_id in zip(self.graphs, self.solvent_ids):
                 self.save_to_cache(
-                    graph_path, build_solvent(self.solvent_smiles[solvent_id])
+                    graph_path, builder.build_solvent(self.solvent_smiles[solvent_id])
                 )
             self.save_to_cache(config_cache_path, cache_config)
             logger.info(f"Save {self.num_solvents} graphs to {graph_cache_path}")
@@ -306,7 +287,7 @@ class BinaryMixtureDataset(Dataset):
         if isinstance(idx, paddle.Tensor):
             idx = idx.item()
         first, second = self.mixture_indices[idx]
-        data = build_mixture(
+        data = BuildMixture.build_mixture(
             self.load_from_cache(self.graphs[first]),
             self.load_from_cache(self.graphs[second]),
             self.compositions[idx],
