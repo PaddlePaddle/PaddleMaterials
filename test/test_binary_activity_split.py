@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from ppmat.datasets.binarymixture_dataset import BinaryMixtureDataset
 from ppmat.datasets.split_binary_activity_data import prepare_splits
 from ppmat.datasets.split_binary_activity_data import split_binary_activity
 
@@ -112,3 +113,31 @@ def test_missing_split_files_can_be_restored_without_overwriting(tmp_path):
         prepare_splits(source, output, seed=42, reuse_existing=True)
     assert not (output / "val.csv").exists()
     assert (output / "train.csv").read_bytes() == before["train.csv"]
+
+
+def test_extra_data_excludes_seen_pairs_in_either_order(tmp_path):
+    pd.DataFrame({"solv1_smiles": ["O"], "solv2_smiles": ["CO"]}).to_csv(
+        tmp_path / "output_binary_with_inf_all.csv", index=False
+    )
+    metadata = tmp_path / "solvent_list.csv"
+    pd.DataFrame({"solvent_id": [1, 2, 3], "smiles_can": ["O", "CO", "CC"]}).to_csv(
+        metadata, index=False
+    )
+    path = tmp_path / BinaryMixtureDataset.extra_file
+    pd.DataFrame(
+        {
+            "SMILES_x": ["O", "CO", "CC", "CC"],
+            "SMILES_y": ["CO", "O", "O", "O"],
+            "x(1)": [0.5, 0.5, 0.0, 1.0],
+            "ln_gamma_1": [1, 2, 3, 4],
+            "ln_gamma_2": [5, 6, 7, 8],
+        }
+    ).to_csv(path, index=False)
+    dataset = BinaryMixtureDataset(
+        path=str(path), solvent_list_path=str(metadata), vocab="gegnn_binary_activity"
+    )
+    assert len(dataset) == 2
+    assert dataset.solvent_ids == [3, 1]
+    np.testing.assert_array_equal(dataset.compositions, [0, 1])
+    np.testing.assert_array_equal(dataset[0]["gamma"], [3, 7])
+    np.testing.assert_array_equal(dataset[1]["gamma"], [4, 8])

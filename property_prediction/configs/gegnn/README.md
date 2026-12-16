@@ -17,6 +17,8 @@ binaryGamma contains 280,000 records covering 700 solvents. The [mixture data](h
 | binaryGamma (composition split, fold 0) | 224,000 | 56,000 | ln(gamma1), ln(gamma2) |
 | binaryGamma (full dataset) | 280,000 | None | ln(gamma1), ln(gamma2) |
 
+The [supplementary CSV](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/output_binary_with_inf_all_extra.csv) contains 105 solvent pairs. Testing excludes the 22 pairs present in binaryGamma in either order, leaving 913 compositions of 83 pairs.
+
 ## Results
 
 <table>
@@ -25,7 +27,7 @@ binaryGamma contains 280,000 records covering 700 solvents. The [mixture data](h
             <th>Model Name</th>
             <th>Dataset</th>
             <th>Property</th>
-            <th>MAE (Val / Test dataset)</th>
+            <th>MAE (Test)</th>
             <th>GPUs</th>
             <th>Training time</th>
             <th>Config</th>
@@ -34,23 +36,23 @@ binaryGamma contains 280,000 records covering 700 solvents. The [mixture data](h
     </thead>
     <tbody>
         <tr>
-            <td>gegnn_binary_activity</td>
-            <td>binaryGamma (five folds)</td>
+            <td>gegnn_binary_activity_1edge</td>
+            <td>binaryGamma (fold 0)</td>
             <td>ln(gamma1), ln(gamma2)</td>
-            <td>0.024247 (mean validation MAE) / N/A</td>
-            <td>Not recorded</td>
-            <td>Not recorded</td>
-            <td><a href="gegnn_binary_activity.yaml">1 edge feature</a></td>
-            <td>Not published</td>
+            <td>0.054057</td>
+            <td>-</td>
+            <td>-</td>
+            <td><a href="gegnn_binary_activity.yaml">config</a></td>
+            <td>-</td>
         </tr>
         <tr>
             <td>gegnn_binary_activity_3edge</td>
             <td>binaryGamma (full dataset)</td>
             <td>ln(gamma1), ln(gamma2)</td>
-            <td>N/A (training MAE 0.018032 at epoch 100)</td>
-            <td>Not recorded</td>
-            <td>Not recorded</td>
-            <td><a href="gegnn_binary_activity_3edge.yaml">3 edge features</a></td>
+            <td>0.047731</td>
+            <td>-</td>
+            <td>-</td>
+            <td><a href="gegnn_binary_activity_3edge.yaml">config</a></td>
             <td><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip">checkpoint</a></td>
         </tr>
     </tbody>
@@ -69,6 +71,13 @@ python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_b
 
 ```bash
 python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity.yaml Global.do_eval=True Global.do_train=False Global.do_test=False Trainer.pretrained_model_path='path/to/best.pdparams'
+```
+
+### Testing
+
+```bash
+python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity.yaml Global.do_test=True Global.do_train=False Global.do_eval=False Trainer.pretrained_model_path='path/to/fold_0/best.pdparams'
+python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity_3edge.yaml Global.do_test=True Global.do_train=False Global.do_eval=False Trainer.pretrained_model_path='path/to/3edge/best.pdparams'
 ```
 
 ### Prediction

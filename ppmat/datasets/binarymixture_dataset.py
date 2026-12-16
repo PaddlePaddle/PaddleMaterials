@@ -67,7 +67,9 @@ class BinaryMixtureDataset(Dataset):
     activity_properties = ("solv1_gamma", "solv2_gamma")
     name = "binary_activity"
     url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/"  # noqa
+    extra_file = "output_binary_with_inf_all_extra.csv"
     md5 = {
+        extra_file: "4121021da4fd2e324568b6f64d10d9b9",
         "output_binary_with_inf_all.csv": "67c7b4112cb248c7284004bab14398a4",
         "solvent_list.csv": "5fdb2e2295b327cd111cea5e19db9fcf",
     }
@@ -242,7 +244,40 @@ class BinaryMixtureDataset(Dataset):
 
     def read_data(self, path):
         """Read the binary-mixture records."""
-        return pd.read_csv(path, low_memory=False)
+        data = pd.read_csv(path, low_memory=False)
+        if osp.basename(path) != self.extra_file:
+            return data
+
+        # Exclude both orderings of every solvent pair in the training source.
+        source = "output_binary_with_inf_all.csv"
+        source_path = osp.join(osp.dirname(path), source)
+        if not osp.exists(source_path):
+            source_path = download.get_path_from_url(
+                self.url + source,
+                osp.join(DATASETS_HOME, self.name),
+                md5sum=self.md5[source],
+                decompress=False,
+            )
+        pairs = pd.read_csv(source_path, usecols=["solv1_smiles", "solv2_smiles"])
+        seen = {frozenset(pair) for pair in pairs.itertuples(index=False, name=None)}
+        keep = [
+            frozenset(pair) not in seen
+            for pair in zip(data["SMILES_x"], data["SMILES_y"])
+        ]
+        data = data.loc[keep].reset_index(drop=True)
+        solvents = pd.read_csv(self.solvent_list_path)
+        ids = solvents.drop_duplicates("smiles_can").set_index("smiles_can")[
+            "solvent_id"
+        ]
+        data["solv1"] = data["SMILES_x"].map(ids)
+        data["solv2"] = data["SMILES_y"].map(ids)
+        return data.rename(
+            columns={
+                "x(1)": "solv1_x",
+                "ln_gamma_1": "solv1_gamma",
+                "ln_gamma_2": "solv2_gamma",
+            }
+        )
 
     def read_property_data(self, data: pd.DataFrame, property_names: list[str]):
         return {

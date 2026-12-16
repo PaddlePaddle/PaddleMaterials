@@ -115,3 +115,19 @@ Dataset:
         shuffle: False
         drop_last: False
         batch_size: 256
+
+  test:
+    dataset:
+      __class_name__: BinaryMixtureDataset
+      __init_params__:
+        path: ./data/binary_activity/output_binary_with_inf_all_extra.csv
+        solvent_list_path: ./data/binary_activity/solvent_list.csv
+        vocab: ${Vocabulary}
+        build_graph_cfg: *molecular_graph
+    loader: *activity_loader
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: False
+        drop_last: False
+        batch_size: 256
