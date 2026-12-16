@@ -424,14 +424,14 @@ class TestBinaryActivityPipeline(unittest.TestCase):
                 {"solvent_id": ["s2", "s7"], "smiles_can": ["CCO", "O"]}
             ).to_csv(solvent_list, index=False)
 
-            def download_source(url, root_dir, md5sum=None, decompress=True):
+            def download_source(url, md5sum):
                 self.assertTrue(url.endswith("output_binary_with_inf_all.csv"))
                 records.to_csv(source, index=False)
                 return source
 
             datasets = {}
             with patch(
-                "ppmat.datasets.binarymixture_dataset.download.get_path_from_url",
+                "ppmat.datasets.binarymixture_dataset.download.get_datasets_path_from_url",
                 side_effect=download_source,
             ) as download:
                 for role in ("train", "val"):

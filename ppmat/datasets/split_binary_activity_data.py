@@ -87,11 +87,11 @@ def prepare_splits(
     if not input_path.exists():
         if input_path.name not in BinaryMixtureDataset.md5:
             raise FileNotFoundError(input_path)
-        download.get_path_from_url(
-            BinaryMixtureDataset.url + input_path.name,
-            str(input_path.parent),
-            md5sum=BinaryMixtureDataset.md5[input_path.name],
-            decompress=False,
+        input_path = Path(
+            download.get_datasets_path_from_url(
+                BinaryMixtureDataset.url + input_path.name,
+                BinaryMixtureDataset.md5[input_path.name],
+            )
         )
     data = pd.read_csv(input_path, low_memory=False)
     train, val = split_binary_activity(data, mode, fold, num_splits, seed)

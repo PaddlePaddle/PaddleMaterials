@@ -141,3 +141,39 @@ def test_extra_data_excludes_seen_pairs_in_either_order(tmp_path):
     np.testing.assert_array_equal(dataset.compositions, [0, 1])
     np.testing.assert_array_equal(dataset[0]["gamma"], [3, 7])
     np.testing.assert_array_equal(dataset[1]["gamma"], [4, 8])
+
+
+def test_default_download_uses_shared_dataset_directory(tmp_path, monkeypatch):
+    from ppmat.utils import download
+    from ppmat.vocab import build_vocab
+
+    build_vocab("gegnn_binary_activity")
+    monkeypatch.chdir(tmp_path)
+    cache = tmp_path / "datasets"
+    cache.mkdir()
+    source = cache / "output_binary_with_inf_all.csv"
+    records = activity_records()
+    records["solv1"] = "A"
+    records.to_csv(source, index=False)
+    pd.DataFrame({"solvent_id": ["A", "B"], "smiles_can": ["O", "CC"]}).to_csv(
+        cache / "solvent_list.csv", index=False
+    )
+
+    def cached_file(url, md5sum):
+        name = url.rsplit("/", 1)[-1]
+        assert md5sum == BinaryMixtureDataset.md5[name]
+        return str(cache / name)
+
+    monkeypatch.setattr(download, "get_datasets_path_from_url", cached_file)
+    root = Path("data/binary_activity")
+    for role in ("train", "val"):
+        dataset = BinaryMixtureDataset(
+            path=str(root / "fold_0" / f"{role}.csv"),
+            split_cfg={"input_path": str(root / source.name)},
+            vocab="gegnn_binary_activity",
+        )
+        assert (
+            Path(dataset.path) == cache / "binary_activity" / "fold_0" / f"{role}.csv"
+        )
+        assert Path(dataset.solvent_list_path) == cache / "solvent_list.csv"
+    assert not root.exists()

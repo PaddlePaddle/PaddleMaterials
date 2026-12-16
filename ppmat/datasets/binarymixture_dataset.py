@@ -33,7 +33,6 @@ from ppmat.datasets.build_mixture import BuildMixture
 from ppmat.models import build_graph_converter
 from ppmat.utils import download
 from ppmat.utils import logger
-from ppmat.utils.download import DATASETS_HOME
 from ppmat.utils.misc import RankZeroOnly
 from ppmat.utils.misc import is_equal
 from ppmat.vocab import build_vocab
@@ -101,18 +100,28 @@ class BinaryMixtureDataset(Dataset):
                 split_cfg = dict(split_cfg)
                 input_path = split_cfg.pop("input_path")
                 input_name = osp.basename(input_path)
-                logger.message("The dataset split is not found. Preparing it now.")
                 if not osp.exists(input_path):
                     if input_name not in self.md5:
                         raise FileNotFoundError(input_path)
-                    input_path = download.get_path_from_url(
-                        self.url + input_name,
-                        osp.dirname(input_path) or ".",
-                        md5sum=self.md5[input_name],
-                        decompress=False,
+                    input_path = download.get_datasets_path_from_url(
+                        self.url + input_name, self.md5[input_name]
                     )
+                    # Keep generated folds beside the downloaded source.
+                    fold_dir = osp.dirname(path)
+                    if osp.normpath(osp.dirname(fold_dir)) == osp.join(
+                        "data", self.name
+                    ) and not any(
+                        osp.exists(osp.join(fold_dir, name))
+                        for name in ("train.csv", "val.csv", "split.json")
+                    ):
+                        path = osp.join(
+                            osp.dirname(input_path),
+                            self.name,
+                            osp.basename(fold_dir),
+                            osp.basename(path),
+                        )
                 with RankZeroOnly() as is_master:
-                    if is_master:
+                    if is_master and not osp.exists(path):
                         prepare_splits(
                             input_path,
                             osp.dirname(path),
@@ -127,24 +136,15 @@ class BinaryMixtureDataset(Dataset):
                     "CSV files with ppmat.datasets.split_binary_activity_data first."
                 )
             logger.message("The dataset is not found. Will download it now.")
-            root_path = osp.join(DATASETS_HOME, self.name)
-            os.makedirs(root_path, exist_ok=True)
-            path = download.get_path_from_url(
-                self.url + osp.basename(path),
-                root_path,
-                md5sum=self.md5.get(osp.basename(path)),
-                decompress=False,
+            filename = osp.basename(path)
+            path = download.get_datasets_path_from_url(
+                self.url + filename, self.md5[filename]
             )
         if solvent_list_path is None:
             solvent_list_path = osp.join(osp.dirname(path), "solvent_list.csv")
         if not osp.exists(solvent_list_path):
-            root_path = osp.join(DATASETS_HOME, self.name)
-            os.makedirs(root_path, exist_ok=True)
-            solvent_list_path = download.get_path_from_url(
-                self.url + "solvent_list.csv",
-                root_path,
-                md5sum=self.md5.get("solvent_list.csv"),
-                decompress=False,
+            solvent_list_path = download.get_datasets_path_from_url(
+                self.url + "solvent_list.csv", self.md5["solvent_list.csv"]
             )
 
         self.path = path
@@ -252,11 +252,8 @@ class BinaryMixtureDataset(Dataset):
         source = "output_binary_with_inf_all.csv"
         source_path = osp.join(osp.dirname(path), source)
         if not osp.exists(source_path):
-            source_path = download.get_path_from_url(
-                self.url + source,
-                osp.join(DATASETS_HOME, self.name),
-                md5sum=self.md5[source],
-                decompress=False,
+            source_path = download.get_datasets_path_from_url(
+                self.url + source, self.md5[source]
             )
         pairs = pd.read_csv(source_path, usecols=["solv1_smiles", "solv2_smiles"])
         seen = {frozenset(pair) for pair in pairs.itertuples(index=False, name=None)}

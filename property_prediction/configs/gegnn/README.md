@@ -43,7 +43,7 @@ The [supplementary CSV](https://paddle-org.bj.bcebos.com/paddlematerials/dataset
             <td>-</td>
             <td>-</td>
             <td><a href="gegnn_binary_activity.yaml">config</a></td>
-            <td>-</td>
+            <td><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity_1edge.zip">checkpoint | log</a></td>
         </tr>
         <tr>
             <td>gegnn_binary_activity_3edge</td>
@@ -53,7 +53,7 @@ The [supplementary CSV](https://paddle-org.bj.bcebos.com/paddlematerials/dataset
             <td>-</td>
             <td>-</td>
             <td><a href="gegnn_binary_activity_3edge.yaml">config</a></td>
-            <td><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip">checkpoint</a></td>
+            <td><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity_3edge.zip">checkpoint | log</a></td>
         </tr>
     </tbody>
 </table>
@@ -85,8 +85,9 @@ python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_b
 The [example CSV](../../example_data/binary_mixtures.csv) contains `smiles1`, `smiles2` and `x1`. Predictions are saved to `results/result.csv` as `ln_gamma1` and `ln_gamma2`.
 
 ```bash
-# Published checkpoint
-python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity_3edge.yaml --checkpoint_path=https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity.zip --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
+# Published checkpoints
+python property_prediction/predict.py --model_name=gegnn_binary_activity_1edge --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
+python property_prediction/predict.py --model_name=gegnn_binary_activity_3edge --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
 
 # Local checkpoint from a composition split
 python property_prediction/predict.py --config_path=property_prediction/configs/gegnn/gegnn_binary_activity.yaml --checkpoint_path='path/to/best.pdparams' --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
