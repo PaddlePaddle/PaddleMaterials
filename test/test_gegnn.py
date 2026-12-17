@@ -472,6 +472,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             )
             first = BinaryMixtureDataset(**params)
             original_nodes = first[0]["g1"].num_nodes
+            original_edges = first[0]["g1"].num_edges
             with patch(
                 "ppmat.datasets.binarymixture_dataset.BuildMixture",
                 side_effect=AssertionError("cache should be reused"),
@@ -484,6 +485,14 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             np.testing.assert_array_equal(
                 first[0]["g1"].node_feat["feat"], cached[0]["g1"].node_feat["feat"]
             )
+            with patch.object(
+                BinaryMixtureDataset, "save_to_cache", wraps=first.save_to_cache
+            ) as save:
+                BinaryMixtureDataset(**params, overwrite=True)
+                self.assertTrue(save.called)
+            params["build_graph_cfg"]["__init_params__"]["add_self_loops"] = False
+            changed = BinaryMixtureDataset(**params)
+            self.assertLess(changed[0]["g1"].num_edges, original_edges)
             params["build_molecule_cfg"] = {"format": "smiles", "add_hs": True}
             rebuilt = BinaryMixtureDataset(**params)
             self.assertGreater(rebuilt[0]["g1"].num_nodes, original_nodes)

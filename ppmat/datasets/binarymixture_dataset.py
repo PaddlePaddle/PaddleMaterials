@@ -34,8 +34,6 @@ from ppmat.utils import logger
 from ppmat.utils.misc import RankZeroOnly
 from ppmat.utils.misc import is_equal
 
-__all__ = ["BinaryMixtureDataset", "BinaryActivityDataset"]
-
 
 class BinaryMixtureDataset(Dataset):
     """Binary-mixture activity-coefficient dataset.
@@ -55,6 +53,10 @@ class BinaryMixtureDataset(Dataset):
             ``_cache`` sibling of the data directory.
         overwrite: Whether to rebuild the cache even if it exists.
     """
+
+    name = None
+    url = None
+    md5 = None
 
     def __init__(
         self,
@@ -92,6 +94,7 @@ class BinaryMixtureDataset(Dataset):
                 osp.splitext(osp.basename(path))[0],
             )
         logger.info(f"Cache path: {self.cache_path}")
+        self.cache_exists = osp.exists(self.cache_path)
 
         self.row_data = self.read_data(path)
         self.property_names = property_names if property_names is not None else []
@@ -136,28 +139,34 @@ class BinaryMixtureDataset(Dataset):
         with RankZeroOnly() as is_master:
             if not is_master:
                 return
-            if not overwrite and osp.exists(config_cache_path):
+            if self.cache_exists and not overwrite:
                 try:
                     cached_config = self.load_from_cache(config_cache_path)
-                    if is_equal(cached_config, cache_config) and all(
-                        osp.exists(path) for path in self.graphs
-                    ):
+                    if not is_equal(cached_config, cache_config):
+                        logger.info("Graph configuration changed. Rebuilding graphs.")
+                        overwrite = True
+                    elif not all(osp.exists(path) for path in self.graphs):
+                        logger.info("Graph cache incomplete. Rebuilding graphs.")
+                        overwrite = True
+                    else:
                         logger.info("Reusing cached molecular graphs.")
-                        return
                 except (OSError, EOFError, pickle.UnpicklingError) as error:
                     logger.warning(f"Cannot read graph cache metadata: {error}")
+                    overwrite = True
 
-            os.makedirs(graph_cache_path, exist_ok=True)
-            builder = BuildMixture(
-                build_graph_converter(self.build_graph_cfg, vocab=self.vocab),
-                self.build_molecule_cfg,
-            )
-            for graph_path, solvent_id in zip(self.graphs, self.solvent_ids):
-                self.save_to_cache(
-                    graph_path, builder.build_solvent(self.solvent_smiles[solvent_id])
+            if overwrite or not self.cache_exists:
+                os.makedirs(graph_cache_path, exist_ok=True)
+                builder = BuildMixture(
+                    build_graph_converter(self.build_graph_cfg, vocab=self.vocab),
+                    self.build_molecule_cfg,
                 )
-            self.save_to_cache(config_cache_path, cache_config)
-            logger.info(f"Save {self.num_solvents} graphs to {graph_cache_path}")
+                for graph_path, solvent_id in zip(self.graphs, self.solvent_ids):
+                    self.save_to_cache(
+                        graph_path,
+                        builder.build_solvent(self.solvent_smiles[solvent_id]),
+                    )
+                self.save_to_cache(config_cache_path, cache_config)
+                logger.info(f"Save {self.num_solvents} graphs to {graph_cache_path}")
 
     def read_data(self, path):
         """Read the binary-mixture records."""
