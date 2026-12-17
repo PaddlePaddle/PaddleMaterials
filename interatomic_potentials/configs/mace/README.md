@@ -70,9 +70,8 @@ energy gradients with respect to positions and strain.
 
 `mace_mp0_medium` is trained from scratch on MPtrj for three epochs;
 `mace_mp0_medium_converted` is the converted official MACE-MP-0 medium weights
-before any PaddleMaterials training, evaluated with the same validation fold.
-Both are registered in `MODEL_REGISTRY`, so inference can load either one by
-name. Reproduction details are kept in the
+before any PaddleMaterials training. Both are registered in `MODEL_REGISTRY`,
+so inference can load either one by name. Reproduction details are kept in the
 [PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260).
 
 ### Training
