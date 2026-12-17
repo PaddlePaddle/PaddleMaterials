@@ -27,6 +27,7 @@ from omegaconf import OmegaConf
 
 from ppmat.datasets import build_dataloader
 from ppmat.models import build_model
+from ppmat.vocab import build_vocab
 
 
 class _TensorGraphView:
@@ -130,7 +131,8 @@ def main():
         parser.error("Batch sizes and timing counts must be positive.")
     paddle.set_device("gpu:0")
     config = OmegaConf.to_container(OmegaConf.load(args.config_path), resolve=True)
-    model = build_model(config["Model"])
+    vocab = build_vocab(config.get("Vocabulary"))
+    model = build_model(config["Model"], vocab=vocab)
     model.set_state_dict(paddle.load(args.checkpoint_path))
     model.eval()
     eager = GEGNNTensorPredictor(model)
@@ -158,7 +160,7 @@ def main():
     for size in args.batch_sizes:
         dataset = copy.deepcopy(config["Dataset"]["val"])
         dataset["sampler"]["__init_params__"]["batch_size"] = size
-        batch = next(iter(build_dataloader(dataset)))
+        batch = next(iter(build_dataloader(dataset, vocab=vocab)))
         inputs = eager.pack(batch)
         reference = model(batch, return_loss=False)["pred_dict"][
             model.property_name

@@ -22,6 +22,7 @@ from ppmat.models import build_model
 from ppmat.models.gegnn import GEGNNBinary
 from ppmat.predictor.property_predictor import PropertyPredictor
 from ppmat.vocab import build_vocab
+from property_prediction.train import read_independent_dataloader_config
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(
@@ -405,7 +406,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             OmegaConf.load(CONFIG_PATH),
             resolve=True,
         )
-        build_vocab(config["Vocabulary"])
+        vocab = build_vocab(config["Vocabulary"])
         with tempfile.TemporaryDirectory() as root:
             source = os.path.join(root, "output_binary_with_inf_all.csv")
             splits = os.path.join(root, "fold_0")
@@ -429,7 +430,6 @@ class TestBinaryActivityPipeline(unittest.TestCase):
                 records.to_csv(source, index=False)
                 return source
 
-            datasets = {}
             with patch(
                 "ppmat.datasets.binarymixture_dataset.download.get_datasets_path_from_url",
                 side_effect=download_source,
@@ -439,10 +439,14 @@ class TestBinaryActivityPipeline(unittest.TestCase):
                     params["path"] = os.path.join(splits, role + ".csv")
                     params["solvent_list_path"] = solvent_list
                     params["split_cfg"]["input_path"] = source
-                    datasets[role] = BinaryMixtureDataset(**params)
+                    self.assertNotIn("vocab", params)
+                train, val, _ = read_independent_dataloader_config(config, vocab=vocab)
+                datasets = {"train": train.dataset, "val": val.dataset}
                 download.assert_called_once()
 
             for dataset in datasets.values():
+                self.assertIs(dataset.vocab, vocab)
+                self.assertNotIn("vocab", dataset.build_graph_cfg["__init_params__"])
                 np.testing.assert_array_equal(
                     np.asarray(dataset.solvent_ids)[dataset.mixture_indices],
                     dataset.row_data[["solv1", "solv2"]].to_numpy(),
@@ -461,6 +465,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             resolve=True,
         )
         params = config["Dataset"]["train"]["dataset"]["__init_params__"]
+        params["vocab"] = build_vocab(config["Vocabulary"])
         with tempfile.TemporaryDirectory() as root:
             params["path"] = os.path.join(root, "train.csv")
             params["cache_path"] = os.path.join(root, "cache")

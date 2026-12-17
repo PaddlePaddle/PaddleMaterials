@@ -24,6 +24,7 @@ import pytest
 from ppmat.datasets.binarymixture_dataset import BinaryMixtureDataset
 from ppmat.datasets.split_binary_activity_data import prepare_splits
 from ppmat.datasets.split_binary_activity_data import split_binary_activity
+from ppmat.vocab import build_vocab
 
 
 def activity_records():
@@ -134,7 +135,9 @@ def test_extra_data_excludes_seen_pairs_in_either_order(tmp_path):
         }
     ).to_csv(path, index=False)
     dataset = BinaryMixtureDataset(
-        path=str(path), solvent_list_path=str(metadata), vocab="gegnn_binary_activity"
+        path=str(path),
+        solvent_list_path=str(metadata),
+        vocab=build_vocab("gegnn_binary_activity"),
     )
     assert len(dataset) == 2
     assert dataset.solvent_ids == [3, 1]
@@ -145,7 +148,6 @@ def test_extra_data_excludes_seen_pairs_in_either_order(tmp_path):
 
 def test_default_download_uses_shared_dataset_directory(tmp_path, monkeypatch):
     from ppmat.utils import download
-    from ppmat.vocab import build_vocab
 
     vocab = build_vocab("gegnn_binary_activity")
     monkeypatch.chdir(tmp_path)
@@ -170,7 +172,7 @@ def test_default_download_uses_shared_dataset_directory(tmp_path, monkeypatch):
         dataset = BinaryMixtureDataset(
             path=str(root / "fold_0" / f"{role}.csv"),
             split_cfg={"input_path": str(root / source.name)},
-            vocab="gegnn_binary_activity",
+            vocab=vocab,
         )
         assert (
             Path(dataset.path) == cache / "binary_activity" / "fold_0" / f"{role}.csv"
@@ -182,7 +184,7 @@ def test_default_download_uses_shared_dataset_directory(tmp_path, monkeypatch):
     root.mkdir(parents=True)
     (root / source.name).write_text("unrelated data")
     for dataset in (
-        BinaryMixtureDataset(),
+        BinaryMixtureDataset(vocab=vocab),
         BinaryMixtureDataset(path=None, vocab=vocab),
     ):
         assert Path(dataset.path) == source

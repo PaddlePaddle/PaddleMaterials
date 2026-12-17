@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import copy
 import os
 import os.path as osp
 import pickle
@@ -35,7 +34,6 @@ from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils.misc import RankZeroOnly
 from ppmat.utils.misc import is_equal
-from ppmat.vocab import build_vocab
 
 __all__ = ["BinaryMixtureDataset"]
 
@@ -51,7 +49,7 @@ class BinaryMixtureDataset(Dataset):
         split_cfg: Options for preparing missing train/validation CSVs.
         solvent_list_path: Path to the solvent metadata CSV. Defaults to a
             ``solvent_list.csv`` sibling of ``path``.
-        vocab: Registered vocabulary name or a vocabulary from the dataloader.
+        vocab: Vocabulary supplied by the dataloader.
         build_molecule_cfg: Options for BuildMolecule. Defaults to SMILES.
         build_graph_cfg: Config for building molecular graphs.
         property_names: CSV columns to expose as labels. Defaults to both activity
@@ -78,7 +76,7 @@ class BinaryMixtureDataset(Dataset):
         self,
         path: Optional[str] = None,
         solvent_list_path: Optional[str] = None,
-        vocab: Optional[str | Dict] = None,
+        vocab: Optional[Dict] = None,
         build_graph_cfg: Optional[Dict] = None,
         build_molecule_cfg: Optional[Dict] = None,
         property_names: Optional[list[str]] = None,
@@ -91,10 +89,7 @@ class BinaryMixtureDataset(Dataset):
         super().__init__()
         if path is None and split_cfg is not None:
             raise ValueError("Specify a train.csv or val.csv path with split_cfg.")
-        if vocab is None and build_graph_cfg is None:
-            vocab = "gegnn_binary_activity"
-        if isinstance(vocab, str):
-            vocab = build_vocab(vocab)
+        self.vocab = vocab
 
         if split_cfg is not None and osp.basename(path) in ("train.csv", "val.csv"):
             from ppmat.datasets.split_binary_activity_data import prepare_splits
@@ -154,20 +149,14 @@ class BinaryMixtureDataset(Dataset):
 
         self.path = path
         self.solvent_list_path = solvent_list_path
-        self.build_graph_cfg = (
-            copy.deepcopy(build_graph_cfg)
-            if build_graph_cfg is not None
-            else {
-                "__class_name__": "MolecularGraphConverter",
-                "__init_params__": {
-                    "remove_h": False,
-                    "add_self_loops": True,
-                    "edge_mode": "bidirectional",
-                },
-            }
-        )
-        if vocab is not None and "__init_params__" in self.build_graph_cfg:
-            self.build_graph_cfg["__init_params__"]["vocab"] = vocab
+        self.build_graph_cfg = build_graph_cfg or {
+            "__class_name__": "MolecularGraphConverter",
+            "__init_params__": {
+                "remove_h": False,
+                "add_self_loops": True,
+                "edge_mode": "bidirectional",
+            },
+        }
         self.build_molecule_cfg = build_molecule_cfg or {"format": "smiles"}
         self.transforms = transforms
 
@@ -212,6 +201,7 @@ class BinaryMixtureDataset(Dataset):
 
         cache_config = {
             "build_graph_cfg": self.build_graph_cfg,
+            "vocab": self.vocab,
             "build_molecule_cfg": self.build_molecule_cfg,
             "format": "molecular_graph_and_atom_properties",
             "solvent_ids": self.solvent_ids,
@@ -237,7 +227,7 @@ class BinaryMixtureDataset(Dataset):
 
             os.makedirs(graph_cache_path, exist_ok=True)
             builder = BuildMixture(
-                build_graph_converter(self.build_graph_cfg),
+                build_graph_converter(self.build_graph_cfg, vocab=self.vocab),
                 self.build_molecule_cfg,
             )
             for graph_path, solvent_id in zip(self.graphs, self.solvent_ids):

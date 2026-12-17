@@ -28,6 +28,7 @@ from omegaconf import OmegaConf
 
 from ppmat.datasets import build_dataloader
 from ppmat.models import build_model
+from ppmat.vocab import build_vocab
 
 
 def prediction_metrics(predictions, targets):
@@ -68,6 +69,7 @@ def sha256(path):
 def evaluate_folds(config_path, checkpoint_dir, data_root, output_path, device="gpu:0"):
     paddle.set_device(device)
     config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=True)
+    vocab = build_vocab(config.get("Vocabulary"))
     data_root, checkpoint_dir, output_path = map(
         Path, (data_root, checkpoint_dir, output_path)
     )
@@ -122,8 +124,8 @@ def evaluate_folds(config_path, checkpoint_dir, data_root, output_path, device="
         params = val_config["dataset"]["__init_params__"]
         params["path"] = str(val_path)
         params["solvent_list_path"] = str(data_root / "solvent_list.csv")
-        loader = build_dataloader(val_config)
-        model = build_model(config["Model"])
+        loader = build_dataloader(val_config, vocab=vocab)
+        model = build_model(config["Model"], vocab=vocab)
         checkpoint = checkpoint_dir / f"gegnn_binary_gamma_fold{fold}_best.pdparams"
         state = paddle.load(str(checkpoint))
         current = model.state_dict()
