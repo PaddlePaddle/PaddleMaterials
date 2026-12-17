@@ -73,10 +73,9 @@ Optimizer:
 Dataset:
   train:
     dataset:
-      __class_name__: BinaryMixtureDataset
+      __class_name__: BinaryActivityDataset
       __init_params__:
-        path: ./data/binary_activity/output_binary_with_inf_all.csv
-        solvent_list_path: ./data/binary_activity/solvent_list.csv
+        path: ./data/binary_activity/all.csv
         property_names: [solv1_gamma, solv2_gamma]
         build_molecule_cfg:
           format: smiles
@@ -93,10 +92,10 @@ Dataset:
 
   test:
     dataset:
-      __class_name__: BinaryMixtureDataset
+      __class_name__: BinaryActivityDataset
       __init_params__:
-        path: ./data/binary_activity/output_binary_with_inf_all_extra.csv
-        solvent_list_path: ./data/binary_activity/solvent_list.csv
+        path: ./data/binary_activity/test.csv
+        property_names: [solv1_gamma, solv2_gamma]
         build_graph_cfg: *molecular_graph
     loader: *activity_loader
     sampler:

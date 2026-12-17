@@ -24,7 +24,6 @@ from typing import Optional
 
 import numpy as np
 import paddle
-import paddle.distributed as dist
 import pandas as pd
 from paddle.io import Dataset
 
@@ -35,7 +34,7 @@ from ppmat.utils import logger
 from ppmat.utils.misc import RankZeroOnly
 from ppmat.utils.misc import is_equal
 
-__all__ = ["BinaryMixtureDataset"]
+__all__ = ["BinaryMixtureDataset", "BinaryActivityDataset"]
 
 
 class BinaryMixtureDataset(Dataset):
@@ -44,33 +43,18 @@ class BinaryMixtureDataset(Dataset):
     Molecular graphs are built once and cached as indexed pickle files.
 
     Args:
-        path: Local CSV path. If omitted, load the full binaryGamma dataset
-            from the shared dataset cache.
-        split_cfg: Options for preparing missing train/validation CSVs.
-        solvent_list_path: Path to the solvent metadata CSV. Defaults to a
-            ``solvent_list.csv`` sibling of ``path``.
+        path: Local mixture CSV.
+        solvent_list_path: CSV mapping solvent IDs to SMILES.
         vocab: Vocabulary supplied by the dataloader.
         build_molecule_cfg: Options for BuildMolecule. Defaults to SMILES.
         build_graph_cfg: Config for building molecular graphs.
-        property_names: CSV columns to expose as labels. Defaults to both activity
-            coefficients.
+        property_names: CSV columns to expose as labels, in component order.
         transforms: Optional transform applied to each assembled sample.
         filter_unvalid: Exclude rows with nonfinite selected labels.
         cache_path: Directory for cached molecular graphs. Defaults to a
             ``_cache`` sibling of the data directory.
         overwrite: Whether to rebuild the cache even if it exists.
     """
-
-    activity_properties = ("solv1_gamma", "solv2_gamma")
-    name = "binary_activity"
-    url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/"  # noqa
-    source_file = "output_binary_with_inf_all.csv"
-    extra_file = "output_binary_with_inf_all_extra.csv"
-    md5 = {
-        extra_file: "4121021da4fd2e324568b6f64d10d9b9",
-        source_file: "67c7b4112cb248c7284004bab14398a4",
-        "solvent_list.csv": "5fdb2e2295b327cd111cea5e19db9fcf",
-    }
 
     def __init__(
         self,
@@ -84,69 +68,9 @@ class BinaryMixtureDataset(Dataset):
         cache_path: Optional[str] = None,
         overwrite: bool = False,
         filter_unvalid: bool = True,
-        split_cfg: Optional[Dict] = None,
     ):
         super().__init__()
-        if path is None and split_cfg is not None:
-            raise ValueError("Specify a train.csv or val.csv path with split_cfg.")
         self.vocab = vocab
-
-        if split_cfg is not None and osp.basename(path) in ("train.csv", "val.csv"):
-            from ppmat.datasets.split_binary_activity_data import prepare_splits
-
-            missing = [not osp.exists(path)]
-            if dist.is_initialized():
-                dist.broadcast_object_list(missing, src=0)
-            if missing[0]:
-                split_cfg = dict(split_cfg)
-                input_path = split_cfg.pop("input_path")
-                input_name = osp.basename(input_path)
-                if not osp.exists(input_path):
-                    if input_name not in self.md5:
-                        raise FileNotFoundError(input_path)
-                    input_path = download.get_datasets_path_from_url(
-                        self.url + input_name, self.md5[input_name]
-                    )
-                    # Keep generated folds beside the downloaded source.
-                    fold_dir = osp.dirname(path)
-                    if osp.normpath(osp.dirname(fold_dir)) == osp.join(
-                        "data", self.name
-                    ) and not any(
-                        osp.exists(osp.join(fold_dir, name))
-                        for name in ("train.csv", "val.csv", "split.json")
-                    ):
-                        path = osp.join(
-                            osp.dirname(input_path),
-                            self.name,
-                            osp.basename(fold_dir),
-                            osp.basename(path),
-                        )
-                with RankZeroOnly() as is_master:
-                    if is_master and not osp.exists(path):
-                        prepare_splits(
-                            input_path,
-                            osp.dirname(path),
-                            reuse_existing=True,
-                            **split_cfg,
-                        )
-
-        if path is None or not osp.exists(path):
-            filename = self.source_file if path is None else osp.basename(path)
-            if filename not in self.md5:
-                raise FileNotFoundError(
-                    f"Dataset file {path} does not exist. Prepare the train/validation "
-                    "CSV files with ppmat.datasets.split_binary_activity_data first."
-                )
-            path = download.get_datasets_path_from_url(
-                self.url + filename, self.md5[filename]
-            )
-        if solvent_list_path is None:
-            solvent_list_path = osp.join(osp.dirname(path), "solvent_list.csv")
-        if not osp.exists(solvent_list_path):
-            solvent_list_path = download.get_datasets_path_from_url(
-                self.url + "solvent_list.csv", self.md5["solvent_list.csv"]
-            )
-
         self.path = path
         self.solvent_list_path = solvent_list_path
         self.build_graph_cfg = build_graph_cfg or {
@@ -170,9 +94,7 @@ class BinaryMixtureDataset(Dataset):
         logger.info(f"Cache path: {self.cache_path}")
 
         self.row_data = self.read_data(path)
-        self.property_names = (
-            list(self.activity_properties) if property_names is None else property_names
-        )
+        self.property_names = property_names if property_names is not None else []
         if isinstance(self.property_names, str):
             self.property_names = [self.property_names]
         self.property_data = self.read_property_data(self.row_data, self.property_names)
@@ -239,37 +161,7 @@ class BinaryMixtureDataset(Dataset):
 
     def read_data(self, path):
         """Read the binary-mixture records."""
-        data = pd.read_csv(path, low_memory=False)
-        if osp.basename(path) != self.extra_file:
-            return data
-
-        # Exclude both orderings of every solvent pair in the training source.
-        source = self.source_file
-        source_path = osp.join(osp.dirname(path), source)
-        if not osp.exists(source_path):
-            source_path = download.get_datasets_path_from_url(
-                self.url + source, self.md5[source]
-            )
-        pairs = pd.read_csv(source_path, usecols=["solv1_smiles", "solv2_smiles"])
-        seen = {frozenset(pair) for pair in pairs.itertuples(index=False, name=None)}
-        keep = [
-            frozenset(pair) not in seen
-            for pair in zip(data["SMILES_x"], data["SMILES_y"])
-        ]
-        data = data.loc[keep].reset_index(drop=True)
-        solvents = pd.read_csv(self.solvent_list_path)
-        ids = solvents.drop_duplicates("smiles_can").set_index("smiles_can")[
-            "solvent_id"
-        ]
-        data["solv1"] = data["SMILES_x"].map(ids)
-        data["solv2"] = data["SMILES_y"].map(ids)
-        return data.rename(
-            columns={
-                "x(1)": "solv1_x",
-                "ln_gamma_1": "solv1_gamma",
-                "ln_gamma_2": "solv2_gamma",
-            }
-        )
+        return pd.read_csv(path, low_memory=False)
 
     def read_property_data(self, data: pd.DataFrame, property_names: list[str]):
         return {
@@ -325,9 +217,9 @@ class BinaryMixtureDataset(Dataset):
                 for name, values in self.property_data.items()
             }
         )
-        if all(name in self.property_data for name in self.activity_properties):
+        if len(self.property_names) == 2:
             data["gamma"] = np.asarray(
-                [self.property_data[name][idx] for name in self.activity_properties],
+                [self.property_data[name][idx] for name in self.property_names],
                 dtype=np.float32,
             )
         data["id"] = self.row_data["id"].iloc[idx] if "id" in self.row_data else idx
@@ -335,3 +227,28 @@ class BinaryMixtureDataset(Dataset):
 
     def __len__(self):
         return self.num_samples
+
+
+class BinaryActivityDataset(BinaryMixtureDataset):
+    """Preprocessed binaryGamma data with five composition folds."""
+
+    name = "binary_activity"
+    url = (
+        "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/"
+        "thermodynamic_data_of_binary_mixtures/binary_activity.zip"
+    )
+    md5 = "943b11bacf2a2a1058563471491071a7"
+
+    def __init__(self, path=None, solvent_list_path=None, **kwargs):
+        if path is None or not osp.exists(path):
+            root = download.get_datasets_path_from_url(self.url, self.md5)
+            filename = osp.basename(path) if path is not None else "all.csv"
+            if filename in ("train.csv", "val.csv"):
+                filename = osp.join(osp.basename(osp.dirname(path)), filename)
+            path = osp.join(root, self.name, filename)
+        if solvent_list_path is None:
+            directory = osp.dirname(path)
+            if osp.basename(directory).startswith("fold_"):
+                directory = osp.dirname(directory)
+            solvent_list_path = osp.join(directory, "solvent_list.csv")
+        super().__init__(path=path, solvent_list_path=solvent_list_path, **kwargs)

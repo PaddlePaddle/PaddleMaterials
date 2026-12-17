@@ -73,15 +73,9 @@ Optimizer:
 Dataset:
   train:
     dataset:
-      __class_name__: BinaryMixtureDataset
+      __class_name__: BinaryActivityDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/train.csv
-        split_cfg: &activity_split
-          input_path: ./data/binary_activity/output_binary_with_inf_all.csv
-          mode: comp_inter
-          fold: 0
-          seed: 2021
-        solvent_list_path: ./data/binary_activity/solvent_list.csv
         property_names: [solv1_gamma, solv2_gamma]
         build_molecule_cfg:
           format: smiles
@@ -97,11 +91,9 @@ Dataset:
         batch_size: 256
   val:
     dataset:
-      __class_name__: BinaryMixtureDataset
+      __class_name__: BinaryActivityDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/val.csv
-        split_cfg: *activity_split
-        solvent_list_path: ./data/binary_activity/solvent_list.csv
         property_names: [solv1_gamma, solv2_gamma]
         build_molecule_cfg:
           format: smiles
@@ -116,10 +108,10 @@ Dataset:
 
   test:
     dataset:
-      __class_name__: BinaryMixtureDataset
+      __class_name__: BinaryActivityDataset
       __init_params__:
-        path: ./data/binary_activity/output_binary_with_inf_all_extra.csv
-        solvent_list_path: ./data/binary_activity/solvent_list.csv
+        path: ./data/binary_activity/test.csv
+        property_names: [solv1_gamma, solv2_gamma]
         build_graph_cfg: *molecular_graph
     loader: *activity_loader
     sampler:

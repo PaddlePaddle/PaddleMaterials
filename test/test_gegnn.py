@@ -401,14 +401,13 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             with self.assertRaises(ValueError):
                 builder.build_mixture(first, second, composition)
 
-    def test_dataset_prepares_missing_train_and_validation_files(self):
+    def test_dataset_reads_prepared_train_and_validation_files(self):
         config = OmegaConf.to_container(
             OmegaConf.load(CONFIG_PATH),
             resolve=True,
         )
         vocab = build_vocab(config["Vocabulary"])
         with tempfile.TemporaryDirectory() as root:
-            source = os.path.join(root, "output_binary_with_inf_all.csv")
             splits = os.path.join(root, "fold_0")
             solvent_list = os.path.join(root, "solvent_list.csv")
             records = pd.DataFrame(
@@ -425,24 +424,14 @@ class TestBinaryActivityPipeline(unittest.TestCase):
                 {"solvent_id": ["s2", "s7"], "smiles_can": ["CCO", "O"]}
             ).to_csv(solvent_list, index=False)
 
-            def download_source(url, md5sum):
-                self.assertTrue(url.endswith("output_binary_with_inf_all.csv"))
-                records.to_csv(source, index=False)
-                return source
-
-            with patch(
-                "ppmat.datasets.binarymixture_dataset.download.get_datasets_path_from_url",
-                side_effect=download_source,
-            ) as download:
-                for role in ("train", "val"):
-                    params = config["Dataset"][role]["dataset"]["__init_params__"]
-                    params["path"] = os.path.join(splits, role + ".csv")
-                    params["solvent_list_path"] = solvent_list
-                    params["split_cfg"]["input_path"] = source
-                    self.assertNotIn("vocab", params)
-                train, val, _ = read_independent_dataloader_config(config, vocab=vocab)
-                datasets = {"train": train.dataset, "val": val.dataset}
-                download.assert_called_once()
+            os.makedirs(splits)
+            for role, rows in (("train", records.iloc[:8]), ("val", records.iloc[8:])):
+                params = config["Dataset"][role]["dataset"]["__init_params__"]
+                params["path"] = os.path.join(splits, role + ".csv")
+                rows.to_csv(params["path"], index=False)
+                self.assertNotIn("vocab", params)
+            train, val, _ = read_independent_dataloader_config(config, vocab=vocab)
+            datasets = {"train": train.dataset, "val": val.dataset}
 
             for dataset in datasets.values():
                 self.assertIs(dataset.vocab, vocab)
@@ -453,7 +442,6 @@ class TestBinaryActivityPipeline(unittest.TestCase):
                 )
             self.assertEqual(len(datasets["train"]), 8)
             self.assertEqual(len(datasets["val"]), 2)
-            self.assertTrue(os.path.isfile(os.path.join(splits, "split.json")))
             train_labels = set(datasets["train"].property_data["solv1_gamma"])
             val_labels = set(datasets["val"].property_data["solv1_gamma"])
             self.assertFalse(train_labels & val_labels)

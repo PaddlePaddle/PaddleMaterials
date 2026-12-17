@@ -73,7 +73,7 @@ def evaluate_folds(config_path, checkpoint_dir, data_root, output_path, device="
     data_root, checkpoint_dir, output_path = map(
         Path, (data_root, checkpoint_dir, output_path)
     )
-    source_path = data_root / "output_binary_with_inf_all.csv"
+    source_path = data_root / "all.csv"
     source_hash = sha256(source_path)
     source = pd.read_csv(source_path, low_memory=False)
     report = {

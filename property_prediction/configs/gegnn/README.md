@@ -10,7 +10,13 @@ GE-GNN predicts the activity coefficients of both components in a binary mixture
 
 ## Datasets
 
-binaryGamma contains 280,000 records covering 700 solvents. The [mixture data](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/output_binary_with_inf_all.csv) include the two solvent IDs, the mole fraction of the first solvent and both log activity coefficients. The IDs refer to the [solvent list](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/solvent_list.csv).
+The binaryGamma archive contains 280,000 compositions, 700 solvent records, five composition folds and a separate test set. Each fold includes `train.csv`, `val.csv` and `split.json` with the source checksum and row indices.
+
+To build the archive and local CSVs from the original data, run the following command from the repository root in a fresh output directory.
+
+```bash
+python -m ppmat.datasets.split_binary_activity_data --output_dir data
+```
 
 | Dataset | Train | Val | Properties |
 | --- | ---: | ---: | --- |
@@ -60,7 +66,7 @@ The [supplementary CSV](https://paddle-org.bj.bcebos.com/paddlematerials/dataset
 
 ### Training
 
-The first command prepares fold 0 with seed 2021. The second uses all 280,000 rows.
+The first command reads fold 0 (seed 2021). The second uses all 280,000 rows.
 
 ```bash
 python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_binary_activity.yaml
