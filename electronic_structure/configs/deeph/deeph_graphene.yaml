@@ -76,7 +76,7 @@ Dataset:
       __init_params__: &deeph_dataset_params
         path: ./data/deeph/graphene/processed
         split: train
-        split_file: null
+        split_file: graphene_split.json
         build_structure_cfg:
           format: ase_atoms
           primitive: false

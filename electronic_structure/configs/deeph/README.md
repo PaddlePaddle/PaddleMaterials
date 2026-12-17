@@ -24,9 +24,15 @@ Hamiltonian matrix blocks.
 | --- | --- | --- | --- | --- |
 | Graphene | 270 | 90 | 90 | [Dataset](https://git.aistudio.baidu.com/api/v1/repos/beluga/DeepH-PaddleMaterials/media/packages%2Fdeeph_graphene_dataset.zip) |
 
-The dataset is downloaded automatically if the configured data directory is
-missing. The fixed partition is read from `graphene_split.json` in the
-checkpoint package.
+Download and extract the dataset to `data/deeph` before training:
+
+```bash
+mkdir -p data/deeph
+unzip deeph_graphene_dataset.zip -d data/deeph
+```
+
+The archive provides `graphene/processed` and `graphene/graphene_split.json`.
+The fixed partition is read from the dataset, independently of the checkpoint.
 
 ## Model
 
@@ -95,7 +101,7 @@ CIF prediction builds periodic radius edges and local frames from geometry.
 The example uses the checkpoint's carbon `C6.0-s2p2d1` basis (13 orbitals per atom).
 Processed inputs read basis information from `orbital_types.dat` and retain
 the supplied local frames; `rh.npz` labels are not required.
-OpenMX integration is described in [the inference example](../../../ppmatSim/configs/deeph/README.md).
+OpenMX integration is described in [the simulation guide](../../../ppmatSim/README.md#3-hamiltonian-prediction-with-openmx-and-deeph).
 
 ## Citation
 

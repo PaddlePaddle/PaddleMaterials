@@ -1,6 +1,5 @@
-_target_: ppmat.calculator.deeph.DeepHDFTCalculator
-type: deeph_dft
-calculator_cls: ase.calculators.openmx.OpenMX
+_target_: ppmat.calculator.openmx.OpenMXCalculator
+type: openmx
 calculator_kwargs:
   xc: PBE
   scf_kgrid: [1, 1, 1]
@@ -8,5 +7,5 @@ calculator_kwargs:
   definition_of_atomic_species:
     - [C, C6.0-s2p2d1, C_PBE19]
 command: null
-output_filename: openmx.log
+output_filename: openmx.out
 overlap_pattern: output/overlaps_*.h5

@@ -15,32 +15,22 @@
 from __future__ import annotations
 
 import glob
-import importlib
 import json
 import os
 import re
 from pathlib import Path
 
+import h5py
 import numpy as np
 from ase import Atoms
 from ase.calculators.calculator import all_changes
+from ase.calculators.openmx import OpenMX
 from ase.data import atomic_numbers
 from ase.io import write
 from pymatgen.io.ase import AseAtomsAdaptor
 
 from ppmat.models.deeph.lcmp import build_local_coordinates
 from ppmat.utils import logger
-
-
-def _import_h5py():
-    try:
-        import h5py
-    except ImportError as exc:
-        raise ImportError(
-            "OpenMX overlap processing requires h5py. Install the dependencies "
-            "from requirements.txt."
-        ) from exc
-    return h5py
 
 
 def _parse_openmx_metadata(output_path):
@@ -119,7 +109,6 @@ def _parse_openmx_metadata(output_path):
 
 
 def _read_openmx_overlaps(raw_dir, overlap_pattern):
-    h5py = _import_h5py()
     overlap_paths = sorted(glob.glob(os.path.join(raw_dir, overlap_pattern)))
     if not overlap_paths:
         raise FileNotFoundError(
@@ -181,10 +170,10 @@ def preprocess_openmx_overlap(
     return output_dir
 
 
-class DeepHDFTInferenceTask:
+class HamiltonianInferenceTask:
     def __init__(
         self,
-        output_dir="deeph_dft_results",
+        output_dir="hamiltonian_results",
         run_dft=True,
         processed_dirs=None,
     ):
@@ -193,33 +182,35 @@ class DeepHDFTInferenceTask:
         self.processed_dirs = processed_dirs
 
     def __call__(self, interface_obj, structures):
-        logger.info("Run OpenMX overlap calculation and Paddle DeepH inference.")
+        logger.info("Run Hamiltonian inference.")
         interface_obj.run_deeph_inference(
             structures=structures,
             output_dir=self.output_dir,
             run_dft=self.run_dft,
             processed_dirs=self.processed_dirs,
         )
-        logger.info("All DeepH DFT inference tasks finished successfully.")
+        logger.info("All Hamiltonian inference tasks finished successfully.")
 
 
-class DeepHDFTCalculator:
+class OpenMXCalculator:
     """Run overlap-only DFT through ASE and infer Hamiltonians with DeepH."""
 
     def __init__(
         self,
         predictor,
-        calculator_cls="ase.calculators.openmx.OpenMX",
         calculator_kwargs=None,
         command=None,
-        output_filename="openmx.log",
+        output_filename="openmx.out",
         overlap_pattern="output/overlaps_*.h5",
         **kwargs,
     ):
         del kwargs
         self.predictor = predictor
-        self.calculator_cls = calculator_cls
         self.calculator_kwargs = dict(calculator_kwargs or {})
+        if "scf_kgrid" in self.calculator_kwargs:
+            self.calculator_kwargs["scf_kgrid"] = tuple(
+                self.calculator_kwargs["scf_kgrid"]
+            )
         self.command = command
         self.output_filename = output_filename
         self.overlap_pattern = overlap_pattern
@@ -231,13 +222,11 @@ class DeepHDFTCalculator:
         return AseAtomsAdaptor.get_atoms(structure)
 
     def _build_calculator(self, dft_dir):
-        module_name, class_name = self.calculator_cls.rsplit(".", 1)
-        calculator_class = getattr(importlib.import_module(module_name), class_name)
         kwargs = dict(self.calculator_kwargs)
         kwargs.setdefault("label", os.path.join(dft_dir, "openmx"))
         if self.command is not None:
             kwargs.setdefault("command", self.command)
-        return calculator_class(**kwargs)
+        return OpenMX(**kwargs)
 
     def _run_dft(self, structure, dft_dir):
         os.makedirs(dft_dir, exist_ok=True)
@@ -302,7 +291,7 @@ class DeepHDFTCalculator:
                 )
 
             os.makedirs(sample_dir, exist_ok=True)
-            self.predictor.predict_hamiltonian(
+            self.predictor.from_hamiltonian_dir(
                 processed_dir=processed_dir,
                 output_path=os.path.join(sample_dir, "rh_pred.npz"),
             )

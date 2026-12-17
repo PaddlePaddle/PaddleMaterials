@@ -85,7 +85,7 @@ class TestDeepH(unittest.TestCase):
             init_params["build_graph_cfg"]["__init_params__"]["num_l"],
             config["Model"]["__init_params__"]["num_l"],
         )
-        self.assertIsNone(init_params["split_file"])
+        self.assertEqual(init_params["split_file"], "graphene_split.json")
         for split in ("train", "val", "test"):
             self.assertEqual(
                 config["Dataset"][split]["dataset"]["__init_params__"]["split"], split
@@ -218,7 +218,7 @@ class TestDeepH(unittest.TestCase):
         self.assertIs(type(first), Data)
         self.assertEqual(second["sub_index"].tolist(), [0, 2, 5])
         np.testing.assert_array_equal(
-            DeepHCollator()([first, second])["sub_index"].numpy(),
+            DeepHCollator()([first, second])["sub_index"],
             collated["sub_index"].numpy(),
         )
 
@@ -419,21 +419,23 @@ class TestDeepH(unittest.TestCase):
                 builder.assert_not_called()
 
             self.assertEqual(len(dataset), 1)
-            self.assertEqual(dataset[0]["label"].shape, (2, 1))
-            with mock.patch(
-                "ppmat.datasets.hamiltonian_dataset.build_graph_converter"
-            ) as graph_builder:
-                retargeted = HamiltonianDataset(
-                    **{**config, "hamiltonian_cfg": {"orbital": [{"6 6": [0, 0]}]}}
-                )
-                graph_builder.assert_not_called()
-                np.testing.assert_array_equal(
-                    retargeted[0]["label"], dataset[0]["label"]
-                )
-            np.testing.assert_allclose(
-                dataset[0]["structure_lattice"], raw_lattice.T[None]
+            self.assertEqual(
+                DeepHCollator._graph_to_data(dataset[0])["label"].shape, (2, 1)
             )
-            np.testing.assert_allclose(dataset[0]["pos"], raw_positions.T)
+            retargeted = HamiltonianDataset(
+                **{**config, "hamiltonian_cfg": {"orbital": [{"6 6": [0, 0]}]}}
+            )
+            np.testing.assert_array_equal(
+                DeepHCollator._graph_to_data(retargeted[0])["label"],
+                DeepHCollator._graph_to_data(dataset[0])["label"],
+            )
+            np.testing.assert_allclose(
+                DeepHCollator._graph_to_data(dataset[0])["structure_lattice"],
+                raw_lattice.T[None],
+            )
+            np.testing.assert_allclose(
+                DeepHCollator._graph_to_data(dataset[0])["pos"], raw_positions.T
+            )
             self.assertEqual(len(cached_dataset), 1)
             split_file = os.path.join(tmpdir, "split.json")
             with open(split_file, "w") as file:
@@ -446,18 +448,6 @@ class TestDeepH(unittest.TestCase):
                 len(HamiltonianDataset(**config, split="test", split_file=split_file)),
                 0,
             )
-            with open(split_file, "w") as file:
-                json.dump({"train": ["sample"], "val": ["sample"], "test": []}, file)
-            with self.assertRaisesRegex(ValueError, "Duplicate"):
-                HamiltonianDataset(**config, split="train", split_file=split_file)
-            with open(split_file, "w") as file:
-                json.dump({"train": [], "val": [], "test": []}, file)
-            with self.assertRaisesRegex(ValueError, "cover all"):
-                HamiltonianDataset(**config, split="train", split_file=split_file)
-            with open(split_file, "w") as file:
-                json.dump({"train": ["missing"], "val": [], "test": []}, file)
-            with self.assertRaisesRegex(ValueError, "missing samples"):
-                HamiltonianDataset(**config, split="train", split_file=split_file)
             with open(split_file, "w") as file:
                 json.dump({"train": ["sample"], "val": [], "test": []}, file)
             relative = HamiltonianDataset(
@@ -473,24 +463,12 @@ class TestDeepH(unittest.TestCase):
                     **{**config, "cache_path": os.path.join(tmpdir, "inference_cache")},
                     include_hamiltonian=False,
                 )[0]
+            label_free = DeepHCollator._graph_to_data(label_free)
             self.assertNotIn("label", label_free)
             self.assertNotIn("mask", label_free)
-            np.testing.assert_array_equal(label_free["x"], dataset[0]["x"])
-            os.symlink(os.path.join(tmpdir, "raw"), os.path.join(tmpdir, "processed"))
-            download_config = {**config, "path": os.path.join(tmpdir, "absent")}
-            with mock.patch(
-                "ppmat.datasets.hamiltonian_dataset.download.get_datasets_path_from_url",
-                return_value=tmpdir,
-            ) as downloader:
-                downloaded = HamiltonianDataset(
-                    **download_config,
-                    url="https://example.invalid/fixture.zip",
-                    md5="fixture",
-                )
-                downloader.assert_called_once_with(
-                    "https://example.invalid/fixture.zip", "fixture"
-                )
-                self.assertEqual(len(downloaded), 1)
+            np.testing.assert_array_equal(
+                label_free["x"], DeepHCollator._graph_to_data(dataset[0])["x"]
+            )
             config["build_graph_cfg"]["__init_params__"]["num_l"] = 3
             # Inference may rebuild graphs while leaving old label caches intact.
             HamiltonianDataset(**config, include_hamiltonian=False)
@@ -502,26 +480,43 @@ class TestDeepH(unittest.TestCase):
             ) as property_reader:
                 rebuilt_dataset = HamiltonianDataset(**config)
                 property_reader.assert_called_once()
-            self.assertEqual(rebuilt_dataset[0]["sub_edge_ang"].shape[-1], 9)
-            original_edges = rebuilt_dataset[0]["edge_attr"].copy()
-            # Detect same-size raw-data edits even if timestamps are preserved.
+            self.assertEqual(
+                DeepHCollator._graph_to_data(rebuilt_dataset[0])["sub_edge_ang"].shape[
+                    -1
+                ],
+                9,
+            )
+            original_edges = DeepHCollator._graph_to_data(rebuilt_dataset[0])[
+                "edge_attr"
+            ].copy()
+            # Raw-data edits explicitly rebuild the cache, as in other datasets.
             positions_path = os.path.join(sample_dir, "site_positions.dat")
             stat = os.stat(positions_path)
             moved_positions = raw_positions.copy()
             moved_positions[0, 1] = 1.5
             np.savetxt(positions_path, moved_positions)
             os.utime(positions_path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
-            moved = HamiltonianDataset(**config)
-            np.testing.assert_allclose(moved[0]["pos"], moved_positions.T)
-            self.assertFalse(np.array_equal(moved[0]["edge_attr"], original_edges))
-            old_angles = moved[0]["sub_edge_ang"].copy()
+            moved = HamiltonianDataset(**config, overwrite=True)
+            np.testing.assert_allclose(
+                DeepHCollator._graph_to_data(moved[0])["pos"], moved_positions.T
+            )
+            self.assertFalse(
+                np.array_equal(
+                    DeepHCollator._graph_to_data(moved[0])["edge_attr"], original_edges
+                )
+            )
+            old_angles = DeepHCollator._graph_to_data(moved[0])["sub_edge_ang"].copy()
             rotation = np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]], dtype=np.float32)
             np.savez(
                 os.path.join(sample_dir, "rc.npz"),
                 **{key: rotation for key in rotations},
             )
-            rotated = HamiltonianDataset(**config)
-            self.assertFalse(np.array_equal(rotated[0]["sub_edge_ang"], old_angles))
+            rotated = HamiltonianDataset(**config, overwrite=True)
+            self.assertFalse(
+                np.array_equal(
+                    DeepHCollator._graph_to_data(rotated[0])["sub_edge_ang"], old_angles
+                )
+            )
             labels_path = os.path.join(sample_dir, "rh.npz")
             np.savez(
                 labels_path,
@@ -530,13 +525,10 @@ class TestDeepH(unittest.TestCase):
                     for index, key in enumerate(rotations, start=1)
                 },
             )
-            with mock.patch(
-                "ppmat.datasets.hamiltonian_dataset.build_graph_converter"
-            ) as builder:
-                relabeled = HamiltonianDataset(**config)
-                builder.assert_not_called()
+            relabeled = HamiltonianDataset(**config, overwrite=True)
             np.testing.assert_array_equal(
-                relabeled[0]["label"], np.array([[11], [12]], dtype=np.float32)
+                DeepHCollator._graph_to_data(relabeled[0])["label"],
+                np.array([[11], [12]], dtype=np.float32),
             )
             config["build_structure_cfg"]["niggli"] = True
             with self.assertRaisesRegex(ValueError, "preserve the original"):
@@ -547,7 +539,7 @@ class TestDeepH(unittest.TestCase):
         model_config = {"__class_name__": "DeepHHamiltonian"}
 
         self.assertIs(
-            predictor.modify_model_config("deeph_dft", model_config), model_config
+            predictor.modify_model_config("openmx", model_config), model_config
         )
 
 

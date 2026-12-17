@@ -14,12 +14,9 @@
 
 """Single-structure Hamiltonian prediction using the common predictor runtime."""
 
-from copy import deepcopy
-
 from pymatgen.core.structure import Structure
 
 from ppmat.datasets.build_structure import BuildStructure
-from ppmat.models import build_graph_converter
 from ppmat.predictor.base import BasePredictor
 from ppmat.utils.hamiltonian import basis_by_species
 from ppmat.utils.hamiltonian import build_orbital_mapping
@@ -61,39 +58,7 @@ class HamiltonianPredictor(BasePredictor):
         if getattr(self, "model", None) is not None:
             return
         super().load_inference_model(interface_type=interface_type)
-        self.hamiltonian_cfg = self.predict_config.get("hamiltonian_cfg", {})
-        # The published package predates Predict.graph_converter. Adapt its
-        # metadata once at the loading boundary, retaining the hosted weights.
-        legacy = (
-            self.config.get("Dataset", {})
-            .get("train", {})
-            .get("dataset", {})
-            .get("__init_params__", {})
-        )
-        if self.graph_converter_fn is None:
-            graph_cfg = deepcopy(legacy.get("build_graph_cfg"))
-            if graph_cfg is None:
-                raise ValueError("Configure Predict.graph_converter.")
-            params = graph_cfg["__init_params__"]
-            legacy_species = params.pop("species", legacy.get("species"))
-            orbital = params.pop("orbital", None)
-            params.pop("interface", None)
-            if self.model.species is None and legacy_species is not None:
-                self.model.species = list(legacy_species)
-            if not self.hamiltonian_cfg:
-                self.hamiltonian_cfg = legacy.get(
-                    "hamiltonian_cfg", {"orbital": orbital}
-                )
-            self.graph_converter_fn = build_graph_converter(graph_cfg)
-        if self.model.species is None:
-            species = legacy.get("species") or (
-                legacy.get("build_graph_cfg", {})
-                .get("__init_params__", {})
-                .get("species")
-            )
-            if species is None:
-                raise ValueError("Configure the checkpoint's species embedding order.")
-            self.model.species = list(species)
+        self.hamiltonian_cfg = self.predict_config.get("hamiltonian_cfg") or {}
 
     def _predict_blocks(self, graph, atomic_numbers, orbital_counts):
         basis = basis_by_species(
@@ -110,7 +75,7 @@ class HamiltonianPredictor(BasePredictor):
             orbital,
         )
 
-    def predict_hamiltonian(self, processed_dir, output_path):
+    def from_hamiltonian_dir(self, processed_dir, output_path):
         """Read one processed structure and export predictions without labels."""
         raw = read_structure(processed_dir)
         structure = BuildStructure(

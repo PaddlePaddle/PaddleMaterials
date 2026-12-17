@@ -130,3 +130,46 @@ python ppmatSim/main.py --config-name optimizer_ase Model.config_path='your conf
 
 python ppmatSim/main.py --config-name optimizer_ase Model.config_path='your config path(*.yaml)' Model.checkpoint_path='your checkpoint path(*.pdparams)'
 ```
+
+## 3. Hamiltonian Prediction with OpenMX and DeepH
+
+DeepH predicts Hamiltonian blocks from structures containing `lat.dat`,
+`site_positions.dat`, `element.dat`, `orbital_types.dat`, and `rc.npz`.
+Hamiltonian labels (`rh.npz`) are not required for inference.
+
+```python
+from ppmat.predictor import HamiltonianPredictor
+
+predictor = HamiltonianPredictor(model_name="deeph_graphene", device="gpu:0")
+predictor.from_hamiltonian_dir(
+    processed_dir="data/deeph/graphene/processed/1000",
+    output_path="rh_pred.npz",
+)
+```
+
+To calculate overlaps from CIF structures, install the
+[overlap-output OpenMX build](https://github.com/mzjb/overlap-only-OpenMX#usage).
+A regular OpenMX executable does not produce the required `overlaps_*.h5`
+files. The graphene checkpoint uses `C6.0-s2p2d1` and `C_PBE19`; their PAO
+and VPS files must be available in `DFT_DATA19`.
+
+```bash
+export OPENMX_DFT_DATA_PATH=/absolute/path/to/DFT_DATA19
+
+python ppmatSim/main.py --config-name deeph_openmx \
+  Model.model_name=deeph_graphene \
+  Calculator.command='mpirun -np 4 /absolute/path/to/openmx_overlap' \
+  System.file_path=/absolute/path/to/inference_cifs
+```
+
+Configure external calculator parameters in
+[the OpenMX calculator](configs/Calculator/deeph_openmx.yaml), output paths
+and scheduling in [the inference task](configs/Task/deeph_dft_inference.yaml),
+and model graph/orbital parameters in `Predict` of the model configuration.
+The [simulation configuration](configs/deeph_openmx.yaml) enables the DFT graph
+input without duplicating those model parameters.
+
+Each structure produces OpenMX output, processed geometry, and `rh_pred.npz`
+under `hamiltonian_results/<sample_id>/` in the Hydra run directory.
+The result contains periodic atom-pair keys `[Rx, Ry, Rz, atom_i, atom_j]`
+and 13-by-13 Hamiltonian blocks for the graphene checkpoint.

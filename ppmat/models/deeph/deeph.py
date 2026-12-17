@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import paddle
 import paddle.nn.functional as F
 from paddle import nn
@@ -319,6 +320,10 @@ class DeepHHamiltonian(RuntimeMixin, nn.Layer):
 
     def forward(self, batch, return_loss=True, return_prediction=True):
         assert return_loss or return_prediction
+        batch = {
+            key: paddle.to_tensor(value) if isinstance(value, np.ndarray) else value
+            for key, value in batch.items()
+        }
         atom_attr = batch["x"]
         if self.species is not None:
             numbers = batch["structure_atomic_numbers"]
@@ -352,14 +357,23 @@ class DeepHHamiltonian(RuntimeMixin, nn.Layer):
     def predict(self, samples):
         if isinstance(samples, dict):
             return self.forward(samples, return_loss=False)["pred_dict"]
-        from ppmat.datasets.collate_fn import DeepHCollator
-        from ppmat.models.deeph.utils import graph_to_data
-
         is_list = isinstance(samples, list)
         graphs = samples if is_list else [samples]
         results = []
         for graph in graphs:
-            batch = DeepHCollator()([graph_to_data(graph)])
+            graph = graph.tensor(inplace=False)
+            nodes, edges = graph.node_feat, graph.edge_feat
+            batch = {
+                "x": nodes["atom_types"],
+                "structure_atomic_numbers": nodes["atom_types"],
+                "edge_index": graph.edges.T,
+                "edge_attr": edges["edge_attr"],
+                "batch": graph.graph_node_id,
+                "sub_atom_idx": edges["subgraph_atom_idx"],
+                "sub_edge_idx": edges["subgraph_edge_idx"],
+                "sub_edge_ang": edges["subgraph_edge_ang"],
+                "sub_index": edges["subgraph_index"],
+            }
             prediction = self.forward(batch, return_loss=False)["pred_dict"]
             results.append({key: value.numpy() for key, value in prediction.items()})
         return results if is_list else results[0]

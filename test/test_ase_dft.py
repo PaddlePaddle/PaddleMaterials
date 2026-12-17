@@ -17,13 +17,15 @@ import os
 import tempfile
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 import h5py
 import numpy as np
 from ase import Atoms
+from ase.calculators.emt import EMT
 
-from ppmat.calculator.deeph import DeepHDFTCalculator
-from ppmat.calculator.deeph import preprocess_openmx_overlap
+from ppmat.calculator.openmx import OpenMXCalculator
+from ppmat.calculator.openmx import preprocess_openmx_overlap
 from ppmat.datasets.collate_fn import DeepHCollator
 from ppmat.datasets.hamiltonian_dataset import HamiltonianDataset
 from ppmat.models.common.graph_converter import DeepHGraphConverter
@@ -71,11 +73,15 @@ index element x y z
             pbc=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            calculator = DeepHDFTCalculator(
+            calculator = OpenMXCalculator(
                 predictor=SimpleNamespace(),
-                calculator_cls="ase.calculators.emt.EMT",
+                calculator_kwargs={"scf_kgrid": [1, 1, 1]},
             )
-            calculator._run_dft(atoms, tmpdir)
+            self.assertEqual(calculator.calculator_kwargs["scf_kgrid"], (1, 1, 1))
+            self.assertEqual(calculator.output_filename, "openmx.out")
+            # Exercise scheduling without requiring an installed DFT executable.
+            with mock.patch.object(calculator, "_build_calculator", return_value=EMT()):
+                calculator._run_dft(atoms, tmpdir)
             self.assertTrue(os.path.exists(os.path.join(tmpdir, "structure.xyz")))
 
     def test_openmx_overlap_to_deeph_inference(self):
@@ -128,7 +134,7 @@ index element x y z
             )
             predictor.eval_with_no_grad = True
             predictor.post_process = lambda data: data
-            calculator = DeepHDFTCalculator(predictor=predictor)
+            calculator = OpenMXCalculator(predictor=predictor)
             calculator.run_deeph_inference(
                 structures=[Atoms("C3")],
                 output_dir=os.path.join(tmpdir, "result"),
