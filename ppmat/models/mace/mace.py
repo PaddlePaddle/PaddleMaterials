@@ -153,7 +153,12 @@ class RealAgnosticResidualInteractionBlock(nn.Layer):
         self.edge_feats_irreps = o3.Irreps(edge_feats_irreps)
         self.target_irreps = o3.Irreps(target_irreps)
         self.hidden_irreps = o3.Irreps(hidden_irreps)
-        self.avg_num_neighbors = avg_num_neighbors
+        self.register_buffer(
+            "avg_num_neighbors",
+            paddle.to_tensor(
+                float(avg_num_neighbors), dtype=paddle.get_default_dtype()
+            ),
+        )
         if radial_MLP is None:
             radial_MLP = [64, 64, 64]
         self.radial_MLP = radial_MLP
@@ -473,7 +478,6 @@ class MACE(nn.Layer):
         super().__init__()
 
         self.num_elements = num_elements
-        self.avg_num_neighbors = float(avg_num_neighbors)
 
         self.property_names = list(
             property_names or ["energy_per_atom", "force", "stress"]
@@ -777,11 +781,7 @@ class MACE(nn.Layer):
         if return_loss:
             loss = paddle.to_tensor(0.0, dtype="float32")
             for property_name, pred in pred_dict.items():
-                if property_name not in data:
-                    continue
                 label = data[property_name]
-                if label is None:
-                    continue
                 pred_flat = pred.reshape([-1])
                 if not isinstance(label, paddle.Tensor):
                     label = paddle.to_tensor(label, dtype=pred_flat.dtype)

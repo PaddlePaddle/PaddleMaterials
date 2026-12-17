@@ -1,6 +1,6 @@
 Global:
   do_train: True
-  do_eval: True
+  do_eval: False
   do_test: False
   label_names: ['energy_per_atom', 'force', 'stress']
   graph_converter:
@@ -10,20 +10,13 @@ Global:
   prim_eager_enabled: True
 
 Trainer:
-  max_epochs: 1
+  max_epochs: 200
   seed: 42
-  output_dir: ./output/mace_mp0_medium_finetune
-  save_freq: 1
-  log_freq: 50
+  output_dir: ./output/mace_mp0_medium
+  save_freq: 10
+  log_freq: 100
   start_eval_epoch: 1
-  eval_freq: 1
-  # Fine-tuning is initialised from the converted MACE-MP-0 medium weights.
-  # They are published in mace_mp0_medium.zip under
-  # mace_mp0_medium_converted/checkpoints/best.pdparams; unpack it as described
-  # in the README section "Prepare weights" and pass the file on the command
-  # line:
-  #   "Trainer.pretrained_model_path=mace_mp0_medium_converted/checkpoints/best.pdparams"
-  # Without it the model starts from random weights.
+  eval_freq: 5
   pretrained_model_path: null
   pretrained_weight_name: null
   resume_from_checkpoint: null
@@ -61,9 +54,12 @@ Model:
 Optimizer:
   __class_name__: Adam
   __init_params__:
-    # constant 1e-6: the training rate, three orders of magnitude below the
-    # from-scratch recipe, so the starting weights are not destroyed
-    lr: 1e-6
+    lr:
+      __class_name__: Cosine
+      __init_params__:
+        learning_rate: 1e-3
+        eta_min: 1e-6
+        by_epoch: False
     weight_decay: 0.0
 
 Metric:
@@ -88,7 +84,7 @@ Dataset:
     dataset:
       __class_name__: MPTrjDataset
       __init_params__:
-        path: "./data/MPtrj_2022.9_full/train_subset_40k.json"
+        path: "./data/MPtrj_2022.9_full/train.json"
         property_names: ${Global.label_names}
         build_structure_cfg:
           format: dict
@@ -96,9 +92,11 @@ Dataset:
           niggli: False
           # Keep the original Cartesian frame from the JSON so that the
           # force/stress labels stay consistent with the graph orientation.
+          # The default (canocial=True) rebuilds the lattice from
+          # (a, b, c, alpha, beta, gamma), which silently rotates the frame.
           canocial: False
           num_cpus: 10
-        cache_path: "./data/MPtrj_2022.9_full_cache/train_subset_40k"
+        cache_path: "./data/MPtrj_2022.9_full_cache/train"
         build_graph_cfg: ${Global.graph_converter}
         filter_unvalid: False
         energy_source: uncorrected_total_energy
@@ -107,7 +105,7 @@ Dataset:
             __init_params__:
               scale: -0.1
               apply_keys: ['stress']
-      num_workers: 0
+      num_workers: 2
       use_shared_memory: False
     sampler:
       __class_name__: BatchSampler
@@ -119,12 +117,16 @@ Dataset:
     dataset:
       __class_name__: MPTrjDataset
       __init_params__:
-        path: "./data/MPtrj_2022.9_full/val_subset_754.json"
+        path: "./data/MPtrj_2022.9_full/val.json"
         property_names: ${Global.label_names}
         build_structure_cfg:
           format: dict
           primitive: False
           niggli: False
+          # Keep the original Cartesian frame from the JSON so that the
+          # force/stress labels stay consistent with the graph orientation.
+          # The default (canocial=True) rebuilds the lattice from
+          # (a, b, c, alpha, beta, gamma), which silently rotates the frame.
           canocial: False
           num_cpus: 10
         cache_path: "./data/MPtrj_2022.9_full_cache/val"
@@ -136,7 +138,7 @@ Dataset:
             __init_params__:
               scale: -0.1
               apply_keys: ['stress']
-      num_workers: 0
+      num_workers: 2
       use_shared_memory: False
     sampler:
       __class_name__: BatchSampler
@@ -148,12 +150,16 @@ Dataset:
     dataset:
       __class_name__: MPTrjDataset
       __init_params__:
-        path: "./data/MPtrj_2022.9_full/test_subset_340.json"
+        path: "./data/MPtrj_2022.9_full/test.json"
         property_names: ${Global.label_names}
         build_structure_cfg:
           format: dict
           primitive: False
           niggli: False
+          # Keep the original Cartesian frame from the JSON so that the
+          # force/stress labels stay consistent with the graph orientation.
+          # The default (canocial=True) rebuilds the lattice from
+          # (a, b, c, alpha, beta, gamma), which silently rotates the frame.
           canocial: False
           num_cpus: 10
         cache_path: "./data/MPtrj_2022.9_full_cache/test"
@@ -165,7 +171,7 @@ Dataset:
             __init_params__:
               scale: -0.1
               apply_keys: ['stress']
-      num_workers: 0
+      num_workers: 2
       use_shared_memory: False
     sampler:
       __class_name__: BatchSampler
