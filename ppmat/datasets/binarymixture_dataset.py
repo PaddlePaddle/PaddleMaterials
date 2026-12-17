@@ -46,12 +46,12 @@ class BinaryMixtureDataset(Dataset):
     Molecular graphs are built once and cached as indexed pickle files.
 
     Args:
-        path: Path to the binary activity CSV. If it does not exist, the
-            dataset will be downloaded.
+        path: Local CSV path. If omitted, load the full binaryGamma dataset
+            from the shared dataset cache.
         split_cfg: Options for preparing missing train/validation CSVs.
         solvent_list_path: Path to the solvent metadata CSV. Defaults to a
             ``solvent_list.csv`` sibling of ``path``.
-        vocab: Vocabulary package provided by the shared vocabulary builder.
+        vocab: Registered vocabulary name or a vocabulary from the dataloader.
         build_molecule_cfg: Options for BuildMolecule. Defaults to SMILES.
         build_graph_cfg: Config for building molecular graphs.
         property_names: CSV columns to expose as labels. Defaults to both activity
@@ -66,18 +66,19 @@ class BinaryMixtureDataset(Dataset):
     activity_properties = ("solv1_gamma", "solv2_gamma")
     name = "binary_activity"
     url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/"  # noqa
+    source_file = "output_binary_with_inf_all.csv"
     extra_file = "output_binary_with_inf_all_extra.csv"
     md5 = {
         extra_file: "4121021da4fd2e324568b6f64d10d9b9",
-        "output_binary_with_inf_all.csv": "67c7b4112cb248c7284004bab14398a4",
+        source_file: "67c7b4112cb248c7284004bab14398a4",
         "solvent_list.csv": "5fdb2e2295b327cd111cea5e19db9fcf",
     }
 
     def __init__(
         self,
-        path: str = "./data/binary_activity/output_binary_with_inf_all.csv",
+        path: Optional[str] = None,
         solvent_list_path: Optional[str] = None,
-        vocab: Optional[Dict] = None,
+        vocab: Optional[str | Dict] = None,
         build_graph_cfg: Optional[Dict] = None,
         build_molecule_cfg: Optional[Dict] = None,
         property_names: Optional[list[str]] = None,
@@ -88,7 +89,12 @@ class BinaryMixtureDataset(Dataset):
         split_cfg: Optional[Dict] = None,
     ):
         super().__init__()
-        vocab = build_vocab(vocab)
+        if path is None and split_cfg is not None:
+            raise ValueError("Specify a train.csv or val.csv path with split_cfg.")
+        if vocab is None and build_graph_cfg is None:
+            vocab = "gegnn_binary_activity"
+        if isinstance(vocab, str):
+            vocab = build_vocab(vocab)
 
         if split_cfg is not None and osp.basename(path) in ("train.csv", "val.csv"):
             from ppmat.datasets.split_binary_activity_data import prepare_splits
@@ -129,14 +135,13 @@ class BinaryMixtureDataset(Dataset):
                             **split_cfg,
                         )
 
-        if not osp.exists(path):
-            if osp.basename(path) not in self.md5:
+        if path is None or not osp.exists(path):
+            filename = self.source_file if path is None else osp.basename(path)
+            if filename not in self.md5:
                 raise FileNotFoundError(
                     f"Dataset file {path} does not exist. Prepare the train/validation "
                     "CSV files with ppmat.datasets.split_binary_activity_data first."
                 )
-            logger.message("The dataset is not found. Will download it now.")
-            filename = osp.basename(path)
             path = download.get_datasets_path_from_url(
                 self.url + filename, self.md5[filename]
             )
@@ -249,7 +254,7 @@ class BinaryMixtureDataset(Dataset):
             return data
 
         # Exclude both orderings of every solvent pair in the training source.
-        source = "output_binary_with_inf_all.csv"
+        source = self.source_file
         source_path = osp.join(osp.dirname(path), source)
         if not osp.exists(source_path):
             source_path = download.get_datasets_path_from_url(

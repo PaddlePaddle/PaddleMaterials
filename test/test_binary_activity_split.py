@@ -147,7 +147,7 @@ def test_default_download_uses_shared_dataset_directory(tmp_path, monkeypatch):
     from ppmat.utils import download
     from ppmat.vocab import build_vocab
 
-    build_vocab("gegnn_binary_activity")
+    vocab = build_vocab("gegnn_binary_activity")
     monkeypatch.chdir(tmp_path)
     cache = tmp_path / "datasets"
     cache.mkdir()
@@ -177,3 +177,16 @@ def test_default_download_uses_shared_dataset_directory(tmp_path, monkeypatch):
         )
         assert Path(dataset.solvent_list_path) == cache / "solvent_list.csv"
     assert not root.exists()
+
+    # An unrelated local CSV must not override the shared default.
+    root.mkdir(parents=True)
+    (root / source.name).write_text("unrelated data")
+    for dataset in (
+        BinaryMixtureDataset(),
+        BinaryMixtureDataset(path=None, vocab=vocab),
+    ):
+        assert Path(dataset.path) == source
+        assert len(dataset) == len(records)
+        assert dataset[0]["g1"].num_nodes == 1
+    with pytest.raises(ValueError, match="split_cfg"):
+        BinaryMixtureDataset(split_cfg={"input_path": str(source)})
