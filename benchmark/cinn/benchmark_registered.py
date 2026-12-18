@@ -70,8 +70,9 @@ def build_graph(predictor, input_format: str, input_path: Path):
 
 
 # Force and stress models differentiate inside the compiled boundary, where SOT
-# capture can split paddle.grad from its input; they need full-graph capture.
-FULL_GRAPH_PREFIXES = ("mattersim_", "chgnet_", "spherenet_md17_")
+# capture can split paddle.grad from its input; autoregressive sampling changes
+# its input shape at every step. Both need full-graph capture.
+FULL_GRAPH_PREFIXES = ("mattersim_", "chgnet_", "spherenet_md17_", "crystallm_")
 
 
 def build_workflow(model_name: str, backend: str):
@@ -139,6 +140,18 @@ def build_workflow(model_name: str, backend: str):
         )
         batch = next(iter(sampler._sample_loader))
         return sampler, lambda: sampler.sample(batch), "full_reverse_diffusion"
+
+    if model_name.startswith("crystallm_"):
+        sampler = StructureSampler(
+            model_name=model_name,
+            config_overrides=overrides,
+        )
+        batch = {"prompt": ["data_"], "id": ["benchmark"]}
+
+        def call():
+            return sampler.sample(batch, sample_params={"max_new_tokens": 8})
+
+        return sampler, call, "eight_token_sampling"
 
     if model_name.startswith(("diffcsp_", "mattergen_")):
         sampler = StructureSampler(

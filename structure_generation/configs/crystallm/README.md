@@ -86,6 +86,22 @@ python structure_generation/sample.py --model_name crystallm_perov_5_small --wei
 
 ---
 
+## CINN execution
+
+Sampling grows the token sequence by one at every step. When running this model with `Execution.backend=cinn`, set `Execution.__init_params__.full_graph=true` so that the whole boundary is captured as one graph:
+
+```yaml
+Execution:
+  backend: cinn
+  __init_params__:
+    full_graph: true
+    dynamic_shape: true  # default
+```
+
+Without `full_graph`, `sample()` raises an error, because the default SOT capture compiles again at every new sequence length; the training and validation forward pass can use the default capture.
+
+The boundary declares the batch and sequence axes of the token ids as dynamic. In eval mode and sampling the prompt length can change between calls without a new compilation; training keeps static shapes. CINN does not support mixed precision, which the config enables, so turn `Trainer.use_amp` off when training with CINN. See [CINN execution backend](../../../docs/cinn.md) for details.
+
 ## Citation
 
 ```

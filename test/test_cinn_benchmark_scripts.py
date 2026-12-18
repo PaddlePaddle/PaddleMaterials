@@ -35,14 +35,12 @@ def test_supported_models_cover_every_qualified_registered_weight():
     models = runner.supported_models()
 
     assert len(MODEL_REGISTRY) == 93
-    assert len(models) == 79
+    assert len(models) == 80
     unsupported = {
-        name
-        for name in MODEL_REGISTRY
-        if name.startswith(("infgcn_", "gpwno_", "crystallm_"))
+        name for name in MODEL_REGISTRY if name.startswith(("infgcn_", "gpwno_"))
     }
     assert set(MODEL_REGISTRY) - set(models) == unsupported
-    assert "crystallm_perov_5_small" in unsupported
+    assert "crystallm_perov_5_small" in models
 
 
 def test_valid_result_requires_matching_success_record(tmp_path):
