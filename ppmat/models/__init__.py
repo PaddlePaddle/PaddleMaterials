@@ -46,6 +46,7 @@ from ppmat.models.mattersim.m3gnet_graph_converter import M3GNetGraphConvertor
 from ppmat.models.megnet.megnet import MEGNetPlus
 from ppmat.models.sfin.sfin import SFIN
 from ppmat.models.spherenet.spherenet import SphereNet
+from ppmat.models.uma.escn_md import UMA
 from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils import save_load
@@ -79,6 +80,7 @@ __all__ = [
     "GPWNOGraphConverter",
     "SFIN",
     "SphereNet",
+    "UMA",
 ]
 
 # Warning:
@@ -144,6 +146,8 @@ MODEL_REGISTRY = {
     "dimenetpp_qm9_Cv": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/dimenet++/dimenetpp_qm9_Cv.zip",
     "mattersim_1M": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/interatomic_potentials/mattersim/mattersim_1M.zip",
     "mattersim_5M": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/interatomic_potentials/mattersim/mattersim_5M.zip",
+    "uma_oc20_200k_s2ef": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma_oc20_200k_s2ef.zip",
+    "uma_omat24_r500": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma_omat24_r500_s2ef.zip",
     "mattergen_ml2ddb": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/MatterGen/mattergen_ml2ddb.zip",
     "mattergen_ml2ddb_chemical_system": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/MatterGen/mattergen_ml2ddb_chemical_system.zip",
     "mattergen_ml2ddb_space_group": "https://paddle-org.bj.bcebos.com/paddlematerial/workflow/ml2ddb/mattergen_ml2ddb_space_group.zip",
@@ -281,10 +285,12 @@ def build_model_from_name(
     weights_name: Optional[str] = None,
     model_config_modifier: Optional[Callable[[Dict[str, Any]], Dict[str, Any]]] = None,
 ):
-    extracted_path = download.get_weights_path_from_url(MODEL_REGISTRY[model_name])
-    path = resolve_model_package_dir(model_name, extracted_path)
+    url = MODEL_REGISTRY[model_name]
+    package_name = url.rsplit("/", 1)[-1].removesuffix(".zip")
+    extracted_path = download.get_weights_path_from_url(url)
+    path = resolve_model_package_dir(package_name, extracted_path)
     logger.info(f"Save model and configuration files in path: {path}")
-    config_path = get_model_config_path(model_name, path)
+    config_path = get_model_config_path(package_name, path)
 
     config = OmegaConf.load(config_path)
     config = OmegaConf.to_container(config, resolve=True)

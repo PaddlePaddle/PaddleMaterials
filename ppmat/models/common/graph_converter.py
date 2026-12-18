@@ -113,6 +113,8 @@ class FindPointsInSpheres:
             Defaults to None.
         eps (float, optional): Floating-point tolerance for numerical comparisons.
             Defaults to 1e-8.
+        max_neighbors (Optional[int], optional): Maximum number of nearest neighbors
+            retained for each center atom. Defaults to None.
         **kwargs: Reserved for future expansion (currently unused parameters)
     """
 
@@ -122,10 +124,13 @@ class FindPointsInSpheres:
         pbc: tuple[int, int, int] = (1, 1, 1),
         num_cpus: Optional[int] = None,
         eps: float = 1e-8,
+        *,
+        max_neighbors: Optional[int] = None,
         **kwargs,
     ) -> None:
         self.cutoff = cutoff
         self.pbc = np.array(pbc, dtype=int)
+        self.max_neighbors = max_neighbors
         self.num_cpus = num_cpus
         self.eps = eps
 
@@ -170,6 +175,21 @@ class FindPointsInSpheres:
                 images[exclude_self],
                 bond_dist[exclude_self],
             )
+            if self.max_neighbors is not None and self.max_neighbors > 0:
+                keep = []
+                for center in np.unique(src_id):
+                    center_edges = np.flatnonzero(src_id == center)
+                    order = np.argsort(bond_dist[center_edges], kind="stable")[
+                        : self.max_neighbors
+                    ]
+                    keep.extend(center_edges[order])
+                keep = np.asarray(sorted(keep), dtype=np.int64)
+                src_id, dst_id, images, bond_dist = (
+                    src_id[keep],
+                    dst_id[keep],
+                    images[keep],
+                    bond_dist[keep],
+                )
 
             edge_indices = [(u, v) for u, v in zip(src_id, dst_id)]
             to_jimages = np.array(images, dtype="float32")
