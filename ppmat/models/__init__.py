@@ -36,6 +36,7 @@ from ppmat.models.diffnmr.diffnmr import DiffPrior
 from ppmat.models.diffnmr.diffnmr import MolecularGraphFormer
 from ppmat.models.diffnmr.diffnmr import NMRNetCLIP
 from ppmat.models.dimenetpp.dimenetpp import DimeNetPlusPlus
+from ppmat.models.gegnn import GEGNNBinary
 from ppmat.models.gpwno.GPWNO import GPWNO
 from ppmat.models.gpwno.graph_converter import GPWNOGraphConverter
 from ppmat.models.infgcn.infgcn import InfGCN
@@ -74,6 +75,7 @@ __all__ = [
     "NMRNetCLIP",
     "DiffPrior",
     "DiffNMR",
+    "GEGNNBinary",
     "InfGCN",
     "GPWNO",
     "GPWNOGraphConverter",
@@ -93,6 +95,8 @@ __all__ = [
 #         ├── best.pdparams
 #         └── latest.pdparams
 MODEL_REGISTRY = {
+    "gegnn_binary_activity_1edge": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity_1edge.zip",
+    "gegnn_binary_activity_3edge": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/ge-gnn/gegnn_binary_activity_3edge.zip",
     "comformer_mp2018_train_60k_e_form": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/property_prediction/comformer/comformer_mp2018_train_60k_e_form.zip",
     "comformer_mp2018_train_60k_band_gap": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/comformer/comformer_mp2018_train_60k_band_gap.zip",
     "comformer_mp2018_train_60k_G": "https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/property_prediction/comformer/comformer_mp2018_train_60k_G.zip",
