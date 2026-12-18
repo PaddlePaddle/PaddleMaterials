@@ -35,6 +35,7 @@ from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 from ppmat.metrics.utils import smact_validity
 from ppmat.metrics.utils import structure_validity
 from ppmat.utils import logger
+from ppmat.utils.cif import check_material_ids
 from ppmat.utils.cif import extract_data_formula
 from ppmat.utils.cif import extract_space_group_symbol
 from ppmat.utils.cif import replace_symmetry_operators
@@ -311,8 +312,9 @@ class CrystaLLMMetric:
 
     Args:
         gt_file_path (str): Path of the CSV file with the ground truth; it
-            needs the columns ``material_id`` and ``cif``. A path that does
-            not exist is taken from the registered data package.
+            needs the columns ``material_id``, holding every id once and none
+            of them with ``/`` or ``\\``, and ``cif``. A path that does not
+            exist is taken from the registered data package.
         stol (float): Site tolerance of the structure matcher.
         angle_tol (float): Angle tolerance of the structure matcher, in
             degrees.
@@ -341,10 +343,8 @@ class CrystaLLMMetric:
         missing = {"material_id", "cif"} - set(table.columns)
         if missing:
             raise ValueError(f"{gt_file_path} is missing the columns {sorted(missing)}")
-        self.gt_cifs = {
-            str(material_id): cif
-            for material_id, cif in zip(table["material_id"], table["cif"])
-        }
+        ids = check_material_ids(table["material_id"], gt_file_path)
+        self.gt_cifs = dict(zip(ids, table["cif"]))
 
     def _is_valid_cif(self, cif: str) -> bool:
         try:

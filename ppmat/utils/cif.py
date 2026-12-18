@@ -20,6 +20,10 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
+from typing import Any
+from typing import Iterable
+from typing import List
 from typing import Union
 
 from pymatgen.core import Composition
@@ -396,3 +400,48 @@ def round_numbers(cif_str: str, decimal_places: int = 4) -> str:
         return format(rounded, ".{}f".format(decimal_places))
 
     return re.sub(pattern, round_number, cif_str)
+
+
+def _format_material_ids(material_ids: Iterable[str]) -> str:
+    """Sort material ids and join up to ten of them for an error message."""
+    return ", ".join(sorted(material_ids)[:10])
+
+
+def check_material_ids(material_ids: Iterable[Any], path: str) -> List[str]:
+    """Check that the ``material_id`` column of a CSV can name the sampled files.
+
+    Every id must occur once and must not contain ``/`` or ``\\``: the sampler
+    stores the CIFs generated for an id under its name. The ids are compared
+    as text, the way the file names and the metric use them.
+
+    Args:
+        material_ids: The values of the ``material_id`` column.
+        path: The CSV file they come from, named in the error message.
+
+    Returns:
+        The ids as text.
+
+    Raises:
+        ValueError: When an id occurs more than once or contains a path
+            separator. The message states the number of offending ids and
+            lists up to ten of them.
+    """
+    ids = [str(material_id) for material_id in material_ids]
+    counts = Counter(ids)
+    duplicated = [material_id for material_id, count in counts.items() if count > 1]
+    if duplicated:
+        raise ValueError(
+            f"{path} has {len(duplicated)} duplicated material_id: "
+            + _format_material_ids(duplicated)
+        )
+    unsafe = [
+        material_id
+        for material_id in counts
+        if "/" in material_id or "\\" in material_id
+    ]
+    if unsafe:
+        raise ValueError(
+            f"{path} has {len(unsafe)} material_id with '/' or '\\': "
+            + _format_material_ids(unsafe)
+        )
+    return ids

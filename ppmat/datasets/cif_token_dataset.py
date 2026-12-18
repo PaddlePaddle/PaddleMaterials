@@ -18,16 +18,19 @@ from __future__ import annotations
 
 import os
 import os.path as osp
+import pickle
 from typing import Any
 from typing import Dict
 from typing import Optional
 
 import numpy as np
+import paddle.distributed as dist
 import pandas as pd
 from paddle.io import Dataset
 
 from ppmat.utils import download
 from ppmat.utils import logger
+from ppmat.utils.misc import is_equal
 from ppmat.vocab import build_vocab
 
 
@@ -59,12 +62,18 @@ class CIFTokenDataset(Dataset):
             tokenized with it. If None, the published vocabulary is used.
             Defaults to None.
         cache_path (Optional[str], optional): Directory that holds files derived
-            from this token stream. If None, it is the directory of ``path``
-            joined with ``<file name>_cache``. For a CSV ``path`` the converted
-            token stream ``tokens.bin`` and the CIF starts ``starts.npy`` are
-            written there on first use. Defaults to None.
+            from this token stream. If None, it is ``<directory>_cache/<file
+            name>`` of ``path``, without the extension of the file name. For a
+            CSV ``path`` the converted token stream ``tokens.bin``, the CIF
+            starts ``starts.npy`` and a record of the ``vocab`` and ``oxi`` of
+            the conversion (``build_tokens_cfg.pkl``) are written there. They
+            are reused while the record equals the current ``vocab`` and
+            ``oxi``; otherwise the CSV is converted again. Defaults to None.
         oxi (bool, optional): Whether the CIFs of a CSV ``path`` carry oxidation
             states. Ignored for a token stream file. Defaults to False.
+        overwrite (bool, optional): Whether to convert the CSV again although
+            the cache holds the token stream of the same ``vocab`` and ``oxi``.
+            Defaults to False.
     """
 
     name = "perov_5_tokens"
@@ -86,6 +95,7 @@ class CIFTokenDataset(Dataset):
         vocab: Optional[Dict[str, Dict[str, Any]]] = None,
         cache_path: Optional[str] = None,
         oxi: bool = False,
+        overwrite: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__()
@@ -113,14 +123,14 @@ class CIFTokenDataset(Dataset):
             self.cache_path = str(cache_path)
         else:
             # path = ./data/perov_5_tokens/train.bin
-            # cache_path = ./data/perov_5_tokens/train_cache
+            # cache_path = ./data/perov_5_tokens_cache/train
             self.cache_path = osp.join(
-                osp.split(path)[0],
-                osp.splitext(osp.basename(path))[0] + "_cache",
+                osp.split(path)[0] + "_cache",
+                osp.splitext(osp.basename(path))[0],
             )
 
         if is_csv:
-            path = self._convert_csv(path, self.cache_path, vocab, oxi)
+            path = self._convert_csv(path, self.cache_path, vocab, oxi, overwrite)
 
         # The token stream that is read: the given file or the converted CSV.
         self.path = path
@@ -162,63 +172,106 @@ class CIFTokenDataset(Dataset):
         cache_path: str,
         vocab: Optional[Dict[str, Dict[str, Any]]],
         oxi: bool,
+        overwrite: bool,
     ) -> str:
-        """Convert a CSV of CIFs into the cached token stream.
+        """Return the token stream converted from a CSV of CIFs.
 
-        The CIFs are preprocessed and tokenized on the first call; later calls
-        find the token stream in ``cache_path`` and return it as is.
+        The cache in ``cache_path`` is reused when ``overwrite`` is false, it
+        holds all three files and its record equals the current ``vocab`` and
+        ``oxi``. Otherwise rank 0 converts the CSV again and the other ranks
+        wait for it at a barrier.
 
         Args:
             csv_path: The CSV file with the ``material_id`` and ``cif`` columns.
             cache_path: The directory that receives ``tokens.bin`` (the uint16
-                token stream) and ``starts.npy`` (the int64 CIF starts).
+                token stream), ``starts.npy`` (the int64 CIF starts) and
+                ``build_tokens_cfg.pkl`` (the ``vocab`` and ``oxi``).
             vocab: The vocabulary package, or None for the published one.
             oxi: Whether the CIFs carry oxidation states.
+            overwrite: Whether to convert the CSV although the cache matches.
 
         Returns:
             The path of the cached token stream.
 
         Raises:
-            ValueError: If a column is missing or no CIF survives the
-                preprocessing.
+            ValueError: If the cache is not reused and the CSV is gone, if a
+                column is missing or if no CIF survives the preprocessing.
         """
         tokens_file = osp.join(cache_path, "tokens.bin")
         starts_file = osp.join(cache_path, "starts.npy")
-        if osp.isfile(tokens_file):
-            return tokens_file
-
-        # Imported here because the models package is heavy to import.
-        from ppmat.datasets.cif_preprocess import preprocess_cifs
-        from ppmat.datasets.cif_preprocess import tokenize_cifs
-        from ppmat.models.crystallm.tokenizer import CIFTokenizer
-
-        frame = pd.read_csv(csv_path)
-        for column in ("material_id", "cif"):
-            if column not in frame.columns:
-                raise ValueError(
-                    f"{csv_path} must have a {column!r} column, "
-                    f"but has {list(frame.columns)}"
-                )
+        cfg_file = osp.join(cache_path, "build_tokens_cfg.pkl")
         if vocab is None:
             vocab = build_vocab("crystallm_cif")
+        cfg = {"vocab": vocab, "oxi": oxi}
 
-        cifs = preprocess_cifs(frame["cif"].tolist(), oxi=oxi)
-        tokens, starts = tokenize_cifs(cifs, CIFTokenizer(vocab))
-        if len(starts) == 0:
-            raise ValueError(f"no CIF in {csv_path} could be preprocessed")
+        if not overwrite and osp.isfile(tokens_file) and osp.isfile(starts_file):
+            try:
+                with open(cfg_file, "rb") as file_obj:
+                    cached_cfg = pickle.load(file_obj)
+            except Exception as e:
+                logger.warning(e)
+                logger.warning(
+                    "Failed to load build_tokens_cfg.pkl from cache. "
+                    "Will convert the CSV again."
+                )
+            else:
+                if is_equal(cached_cfg, cfg):
+                    logger.info(
+                        "The cached token stream was built with the current "
+                        "vocab and oxi. Reusing it."
+                    )
+                    return tokens_file
+                logger.warning(
+                    "vocab or oxi differ from build_tokens_cfg.pkl. "
+                    "Will convert the CSV again."
+                )
 
-        os.makedirs(cache_path, exist_ok=True)
-        # The starts go first: a reader takes the cache as complete once the
-        # token stream is in place.
-        with open(starts_file + ".tmp", "wb") as file_obj:
-            np.save(file_obj, starts)
-        tokens.tofile(tokens_file + ".tmp")
-        os.replace(starts_file + ".tmp", starts_file)
-        os.replace(tokens_file + ".tmp", tokens_file)
-        logger.message(
-            f"Converted {len(starts)} of {len(cifs)} CIFs of {csv_path} into "
-            f"{len(tokens)} tokens, cache path: {cache_path}"
-        )
+        if not osp.isfile(csv_path):
+            raise ValueError(
+                f"The cache in {cache_path} does not hold the token stream of "
+                f"the current vocab and oxi={oxi}, and the CSV {csv_path} does "
+                "not exist, so it cannot be converted again"
+            )
+
+        # Only rank 0 converts the CSV.
+        if dist.get_rank() == 0:
+            # Imported here because the models package is heavy to import.
+            from ppmat.datasets.cif_preprocess import preprocess_cifs
+            from ppmat.datasets.cif_preprocess import tokenize_cifs
+            from ppmat.models.crystallm.tokenizer import CIFTokenizer
+
+            frame = pd.read_csv(csv_path)
+            for column in ("material_id", "cif"):
+                if column not in frame.columns:
+                    raise ValueError(
+                        f"{csv_path} must have a {column!r} column, "
+                        f"but has {list(frame.columns)}"
+                    )
+
+            cifs = preprocess_cifs(frame["cif"].tolist(), oxi=oxi)
+            tokens, starts = tokenize_cifs(cifs, CIFTokenizer(vocab))
+            if len(starts) == 0:
+                raise ValueError(f"no CIF in {csv_path} could be preprocessed")
+
+            os.makedirs(cache_path, exist_ok=True)
+            # The token stream marks a complete cache: the old one goes first
+            # and the new one last.
+            if osp.exists(tokens_file):
+                os.remove(tokens_file)
+            with open(cfg_file, "wb") as file_obj:
+                pickle.dump(cfg, file_obj)
+            with open(starts_file + ".tmp", "wb") as file_obj:
+                np.save(file_obj, starts)
+            tokens.tofile(tokens_file + ".tmp")
+            os.replace(starts_file + ".tmp", starts_file)
+            os.replace(tokens_file + ".tmp", tokens_file)
+            logger.message(
+                f"Converted {len(starts)} of {len(cifs)} CIFs of {csv_path} into "
+                f"{len(tokens)} tokens, cache path: {cache_path}"
+            )
+
+        if dist.is_initialized():
+            dist.barrier()
         return tokens_file
 
     @classmethod

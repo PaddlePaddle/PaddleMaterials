@@ -22,12 +22,12 @@ from typing import Dict
 from typing import List
 from typing import Optional
 
-import numpy as np
 import pandas as pd
 from paddle.io import Dataset
 
 from ppmat.utils import download
 from ppmat.utils import logger
+from ppmat.utils.cif import check_material_ids
 
 DATA_LINE_PREFIX = "data_"
 SPACE_GROUP_TAG = "_symmetry_space_group_name_H-M"
@@ -49,7 +49,7 @@ def resolve_data_path(path: str) -> str:
 
 
 class CIFPromptDataset(Dataset):
-    """Prompts for unconditional or space group conditioned CIF generation.
+    r"""Prompts for unconditional or space group conditioned CIF generation.
 
     Each sample holds the id of a material and the head of its CIF text: the
     ``data_`` line, optionally followed by the lines up to the space group one.
@@ -57,6 +57,8 @@ class CIFPromptDataset(Dataset):
     on (``data_K1Sb1N1O2``); the released ``test.csv`` holds the preprocessed
     test set, whose first lines are the released prompts. With ``num_samples``
     the CSV is not read and every sample is the unconditional prompt ``data_``.
+    The ``material_id`` column must hold every id once, and an id must not
+    contain ``/`` or ``\``: the sampler names its files after the id.
 
     Args:
         path (str, optional): The path of the CSV file with the ``material_id``
@@ -114,13 +116,12 @@ class CIFPromptDataset(Dataset):
         missing = {"material_id", "cif"} - set(table.columns)
         if missing:
             raise ValueError(f"{path} is missing the columns {sorted(missing)}")
-        self.ids = [
-            value.item() if isinstance(value, np.generic) else value
-            for value in table["material_id"]
-        ]
+        self.ids = check_material_ids(table["material_id"], path)
+        # Samples keep the CSV values so numeric ids stay numeric in batches.
+        self._sample_ids = table["material_id"].tolist()
         self.prompts = [
             self._extract_prompt(cif, material_id)
-            for cif, material_id in zip(table["cif"], self.ids)
+            for cif, material_id in zip(table["cif"], self._sample_ids)
         ]
         logger.info(f"Load {len(self.prompts)} prompts from {path}")
 
@@ -167,4 +168,4 @@ class CIFPromptDataset(Dataset):
             raise IndexError(f"Index {idx} is out of range for {len(self)} samples")
         if self.num_samples is not None:
             return {"id": f"uncond_{idx}", "prompt": DATA_LINE_PREFIX}
-        return {"id": self.ids[idx], "prompt": self.prompts[idx]}
+        return {"id": self._sample_ids[idx], "prompt": self.prompts[idx]}

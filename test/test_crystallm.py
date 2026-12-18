@@ -24,6 +24,7 @@ import collections
 import json
 import math
 import os.path as osp
+import pickle
 import re
 import shutil
 import textwrap
@@ -769,20 +770,36 @@ def test_datasets_through_dataloader(tmp_path, dataset_cls):
         assert [batch["prompt"] for batch in batches] == [
             ["data_TiOsNOF\n", "data_TiOsNOF\n"]
         ] * 2
+        duplicate_ids = _write_csv(
+            tmp_path / "duplicate.csv",
+            [(i, PROMPT_CIF) for i in ["mp-1", "mp-2", "mp-1"]],
+        )
+        with pytest.raises(ValueError, match="mp-1"):
+            CIFPromptDataset(duplicate_ids)
+        unsafe_id = _write_csv(tmp_path / "unsafe.csv", [("mp/1", PROMPT_CIF)])
+        with pytest.raises(ValueError, match="mp/1"):
+            CIFPromptDataset(unsafe_id)
 
 
 def test_token_dataset_converts_csv_and_caches(tmp_path, vocab):
     cifs = [CIF_TI_OS_N_O_F, CIF_TL_RU_O2_F]
-    csv_file = tmp_path / "custom.csv"
+    # The default cache directory takes the name of the directory of the CSV.
+    csv_file = tmp_path / "data" / "custom.csv"
+    csv_file.parent.mkdir()
     _write_csv(csv_file, zip([3961, 11922], cifs))
-    cache_path = tmp_path / "custom_cache"
+    cache_path = tmp_path / "data_cache" / "custom"
     dataset = CIFTokenDataset(
         str(csv_file), block_size=BLOCK_SIZE, length=5, vocab=vocab
     )
+    assert dataset.cache_path == str(cache_path)
 
     tokens_file = cache_path / "tokens.bin"
     starts_file = cache_path / "starts.npy"
+    cfg_file = cache_path / "build_tokens_cfg.pkl"
     assert tokens_file.exists() and starts_file.exists()
+    # The record holds the inputs of the conversion.
+    with open(cfg_file, "rb") as file_obj:
+        assert pickle.load(file_obj) == {"vocab": vocab, "oxi": False}
 
     tokens = np.fromfile(tokens_file, dtype=np.uint16)
     starts = np.load(starts_file)
@@ -813,13 +830,82 @@ def test_token_dataset_converts_csv_and_caches(tmp_path, vocab):
     np.testing.assert_array_equal(from_bin.starts, starts)
     assert from_bin.data_token_id == DATA_TOKEN_ID
 
-    # The CSV is gone: the cache alone serves the second dataset.
+    # The CSV is gone: the cache alone serves a dataset of the same vocabulary.
     csv_file.unlink()
     cached = CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE, vocab=vocab)
     assert cached.cache_path == dataset.cache_path
     assert cached.path == str(tokens_file)
     np.testing.assert_array_equal(np.asarray(cached.data), tokens)
     np.testing.assert_array_equal(cached.starts, starts)
+
+    # Another vocabulary has ``data_`` at another id. The cache does not match
+    # it, and with the CSV gone the stream cannot be converted again.
+    moved = list(vocab["token"]["tokens"])
+    moved[DATA_TOKEN_ID], moved[DATA_TOKEN_ID + 1] = (
+        moved[DATA_TOKEN_ID + 1],
+        moved[DATA_TOKEN_ID],
+    )
+    shifted = {
+        "token": {
+            **vocab["token"],
+            "tokens": moved,
+            "token_to_id": {token: index for index, token in enumerate(moved)},
+            "id_to_token": dict(enumerate(moved)),
+        }
+    }
+    with pytest.raises(ValueError, match="does not exist"):
+        CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE, vocab=shifted)
+
+    # With the CSV back the stream is converted again, with the new id of
+    # ``data_`` at the CIF starts.
+    _write_csv(csv_file, zip([3961, 11922], cifs))
+    dataset = CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE, vocab=shifted)
+    expected, expected_starts = tokenize_cifs(
+        preprocess_cifs(cifs), CIFTokenizer(shifted)
+    )
+    np.testing.assert_array_equal(np.fromfile(tokens_file, dtype=np.uint16), expected)
+    np.testing.assert_array_equal(np.load(starts_file), expected_starts)
+    assert dataset.data_token_id == DATA_TOKEN_ID + 1
+    np.testing.assert_array_equal(dataset.starts, expected_starts)
+    assert set(expected[expected_starts]) == {DATA_TOKEN_ID + 1}
+
+    # An incomplete cache (``starts.npy`` gone) and an unreadable record make
+    # the CSV be converted again as well.
+    starts_file.unlink()
+    dataset = CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE, vocab=shifted)
+    np.testing.assert_array_equal(np.load(starts_file), expected_starts)
+    cfg_file.write_bytes(b"not a pickle")
+    CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE, vocab=shifted)
+    with open(cfg_file, "rb") as file_obj:
+        assert pickle.load(file_obj) == {"vocab": shifted, "oxi": False}
+
+    # ``overwrite`` converts the CSV again although the cache matches it.
+    _write_csv(csv_file, [(3961, CIF_TI_OS_N_O_F)])
+    dataset = CIFTokenDataset(
+        str(csv_file), block_size=BLOCK_SIZE, vocab=shifted, overwrite=True
+    )
+    expected, expected_starts = tokenize_cifs(
+        preprocess_cifs(cifs[:1]), CIFTokenizer(shifted)
+    )
+    np.testing.assert_array_equal(np.fromfile(tokens_file, dtype=np.uint16), expected)
+    np.testing.assert_array_equal(dataset.starts, expected_starts)
+
+    # ``vocab=None`` builds with the published vocabulary, and the record says
+    # so: a dataset passing that vocabulary reuses the cache, another one does
+    # not.
+    _write_csv(csv_file, zip([3961, 11922], cifs))
+    dataset = CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE)
+    with open(cfg_file, "rb") as file_obj:
+        assert pickle.load(file_obj) == {"vocab": vocab, "oxi": False}
+    expected, expected_starts = tokenize_cifs(
+        preprocess_cifs(cifs), CIFTokenizer(vocab)
+    )
+    np.testing.assert_array_equal(np.fromfile(tokens_file, dtype=np.uint16), expected)
+    np.testing.assert_array_equal(dataset.starts, expected_starts)
+    csv_file.unlink()
+    CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE, vocab=vocab)
+    with pytest.raises(ValueError, match="does not exist"):
+        CIFTokenDataset(str(csv_file), block_size=BLOCK_SIZE, vocab=shifted)
 
 
 # ---------------------------------------------------------------------------
@@ -1289,6 +1375,15 @@ def test_valid_rate(tmp_path):
     assert metrics["n_valid"] == 1
     assert metrics["n_total"] == 2
     assert metrics["valid_rate"] == pytest.approx(0.5)
+    duplicate_ids = _write_csv(
+        tmp_path / "duplicate.csv",
+        [(i, CIF_P4_MMM) for i in ["mp-1", "mp-2", "mp-1"]],
+    )
+    with pytest.raises(ValueError, match="mp-1"):
+        CrystaLLMMetric(duplicate_ids)
+    unsafe_id = _write_csv(tmp_path / "unsafe.csv", [("mp/1", CIF_P4_MMM)])
+    with pytest.raises(ValueError, match="mp/1"):
+        CrystaLLMMetric(unsafe_id)
 
 
 def test_match_rate(tmp_path):

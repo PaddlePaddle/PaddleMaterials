@@ -42,7 +42,7 @@ A generation is conditioned on a prompt, the head of a CIF file. By default the 
 
 - **Perov-5**: 18,928 perovskite structures with 5 atoms in each unit cell (ABX$_3$-like). The released weights were trained on it. The structures come from the Zenodo record [10642388](https://zenodo.org/records/10642388) (CC-BY 4.0).
 
-A crystal is stored as preprocessed CIF text whose `data_` line carries the non-reduced formula, for example `data_K1Sb1N1O2`; this line is the prompt of the composition. Training and validation read the CIFs as uint16 token streams, sampling reads a CSV with the columns `material_id` and `cif`. Other CIF data can be used for training when it is provided as such a CSV.
+A crystal is stored as preprocessed CIF text whose `data_` line carries the non-reduced formula, for example `data_K1Sb1N1O2`; this line is the prompt of the composition. Training and validation read the CIFs as uint16 token streams, sampling reads a CSV with the columns `material_id` and `cif`; each `material_id` must be unique and free of `/` and `\`, as it names the sampled files. Other CIF data can be used for training when it is provided as such a CSV.
 
 #### Downloads
 
