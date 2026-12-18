@@ -13,6 +13,7 @@
 # limitations under the License.
 
 
+from ppmat.utils import cif
 from ppmat.utils import ema
 from ppmat.utils import logger
 from ppmat.utils import misc
@@ -26,6 +27,7 @@ from ppmat.utils.save_load import save_checkpoint
 __all__ = [
     logger,
     misc,
+    cif,
     ema,
     AverageMeter,
     format_time_manual,
