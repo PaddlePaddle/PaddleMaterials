@@ -104,7 +104,7 @@
   <div class="card">
     <h4>structure_generation/</h4>
     <p>条件/无条件晶体生成</p>
-    <p><span class="tag gen">生成式</span> &nbsp; <code>DiffCSP</code> · <code>MatterGen</code></p>
+    <p><span class="tag gen">生成式</span> &nbsp; <code>DiffCSP</code> · <code>MatterGen</code> · <code>CrystaLLM</code></p>
     <div class="entry"><code>train.py</code> → BaseTrainer<br><code>sample.py</code> → StructureSampler</div>
   </div>
 </div>
@@ -167,6 +167,7 @@ flowchart TD
 <tr><td><code>DiffNMR</code></td><td>NMR 谱阐明</td><td>NMR 谱 → 分子图</td><td><code>MolecularSampler</code></td></tr>
 <tr><td><code>DiffCSP</code></td><td>晶体结构生成</td><td>原子类型+坐标+晶格 → 晶体</td><td><code>StructureSampler</code></td></tr>
 <tr><td><code>MatterGen</code> / <code>MatterGenWithCondition</code></td><td>条件晶体生成</td><td>（条件）→ 晶体</td><td><code>StructureSampler</code></td></tr>
+<tr><td><code>CrystaLLM</code></td><td>晶体结构生成</td><td>CIF 文本提示 → CIF 文本</td><td><code>StructureSampler</code></td></tr>
 </table>
 
 <h2 id="ov-shared">共享基础设施</h2>
@@ -191,7 +192,7 @@ flowchart TD
 <tr><td>预测电子密度场</td><td><code>InfGCN</code></td><td>连续场算子学习，SE(3) 等变</td></tr>
 <tr><td>图像增强（STEM）</td><td><code>SFIN</code></td><td>专门的频谱图像增强网络</td></tr>
 <tr><td>从 NMR 谱生成分子</td><td><code>DiffNMR</code></td><td>扩散 + CLIP 条件</td></tr>
-<tr><td>生成晶体结构</td><td><code>MatterGen</code>（条件）/ <code>DiffCSP</code></td><td>扩散模型，支持条件生成</td></tr>
+<tr><td>生成晶体结构</td><td><code>MatterGen</code>（条件）/ <code>DiffCSP</code> / <code>CrystaLLM</code></td><td>扩散模型，支持条件生成；CrystaLLM 为 CIF 文本的自回归语言模型</td></tr>
 </table>
 
 <h2 id="ov-registry">注册权重</h2>
@@ -208,8 +209,9 @@ flowchart TD
 <tr><td>electronic_structure</td><td>InfGCN</td><td><code>infgcn_md17_{benzene,ethane,ethanol,malonaldehyde,phenol,resorcinol}</code> · <code>infgcn_{mp,qm9}</code> · <code>infgcn_omol25_mc_5k_trimmed</code></td><td>9</td></tr>
 <tr><td>spectrum_enhancement</td><td>SFIN</td><td><code>sfin_{haadf,bf}_{enhance,detect}</code></td><td>4</td></tr>
 <tr><td>spectrum_elucidation</td><td>DiffNMR</td><td><code>diffnmr_msdnmr_nless15</code></td><td>1</td></tr>
-<tr><td rowspan="2">structure_generation</td><td>DiffCSP</td><td><code>diffcsp_mp20</code> · <code>diffcsp_mp20_ab_initio</code></td><td>2</td></tr>
+<tr><td rowspan="3">structure_generation</td><td>DiffCSP</td><td><code>diffcsp_mp20</code> · <code>diffcsp_mp20_ab_initio</code></td><td>2</td></tr>
 <tr><td>MatterGen</td><td><code>mattergen_{mp20,alex_mp20}_*</code>（含 dft_band_gap / chemical_system / dft_bulk_modulus / dft_mag_density / space_group 等条件变体） · <code>mattergen_mp20_csp</code> · <code>mattergen_ml2ddb{,_chemical_system,_space_group}</code></td><td>17</td></tr>
+<tr><td>CrystaLLM</td><td><code>crystallm_perov_5_small</code></td><td>1</td></tr>
 </table>
 <div class="note"><code>{a,b,c}</code> 表示该前缀下的多个变体。如 <code>spherenet_qm9_{mu,alpha}</code> = <code>spherenet_qm9_mu</code> + <code>spherenet_qm9_alpha</code>。用法：<code>python &lt;task&gt;/predict.py --model_name &lt;注册名&gt; --weights_name best.pdparams</code>。</div>
 

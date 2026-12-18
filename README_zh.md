@@ -61,6 +61,7 @@
 |------|------|--------|
 | **性质预测** | MEGNet、iComformer、DimeNet++、SphereNet | MP2018、MP2024、JARVIS、QM9 等 |
 | **结构生成** | MatterGen、DiffCSP | MP20、ALEX 等 |
+|  | CrystaLLM | Perov-5 等 |
 | **机器学习原子间势** | CHGNet、MatterSim、SphereNet | MPTRJ、MD17 等 |
 | **电子结构** | InfGCN | QM9_ES、MP_ES、OMol25_MC_ES 等 |
 | **谱图解析** | DiffNMR | MSD_NMR 等 |
@@ -222,6 +223,7 @@ PaddleMaterials 基于 [Apache License 2.0](LICENSE) 许可。
 [CDVAE](https://github.com/txie-93/cdvae) |
 [DiffCSP](https://github.com/jiaor17/DiffCSP) |
 [MatterGen](https://github.com/microsoft/mattergen) |
+[CrystaLLM](https://github.com/lantunes/CrystaLLM) |
 [MatterSim](https://github.com/microsoft/mattersim) |
 [CHGNet](https://github.com/CederGroupHub/chgnet) |
 [AIRS](https://github.com/divelab/AIRS)
