@@ -56,16 +56,14 @@ A crystal is stored as preprocessed CIF text whose `data_` line carries the non-
 
 ## Results
 
-Match rate and RMSD on the CSP benchmark of the paper (Table 3), small model, with n structures generated per test composition:
+One structure per composition on the test set of Perov-5 (3,785 compositions, prompts without the space group), evaluated with the metric of this repository:
 
-| Model | Dataset | Structures per composition | Match Rate (%) | RMSD (Å) | Config | Checkpoint |
-| --- | --- | --- | --- | --- | --- | --- |
-| crystallm_perov_5_small | Perov-5 | 1 | 47.95 | 0.0966 | [crystallm_perov_5_small.yaml](crystallm_perov_5_small.yaml) | [checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/crystallm/crystallm_perov_5_small.zip) |
-| crystallm_perov_5_small | Perov-5 | 20 | 98.26 | 0.0236 | [crystallm_perov_5_small.yaml](crystallm_perov_5_small.yaml) | [checkpoint](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/crystallm/crystallm_perov_5_small.zip) |
+| Model | Dataset | Structures | Validity (%) | Match Rate (%) | RMSD (Å) |
+| --- | --- | --- | ---: | ---: | ---: |
+| crystallm_perov_5_small | Perov-5 | sampled in this repository | 76.3 | 17.8 | 0.1383 |
+| crystallm_perov_5_small | Perov-5 | released by the authors | 76.5 | 18.8 | 0.1394 |
 
-Validity of the small model on the main test set of the paper (Table 1), one structure per prompt without the space group: 93.8%.
-
-The weights are converted from the checkpoint released by the authors and were not retrained. The metrics are quoted from the paper; a full evaluation was not rerun in this repository.
+The weights are converted from the checkpoint released by the authors and were not retrained. Both rows are evaluated on the same test set with the metric of this repository: the first samples one structure per composition with the converted weights, the second uses the structures released by the authors. The two agree, so the sampling path of this repository matches the authors' implementation.
 
 ---
 
