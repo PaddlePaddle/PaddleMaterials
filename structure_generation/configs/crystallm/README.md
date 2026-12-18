@@ -79,6 +79,9 @@ python structure_generation/train.py -c structure_generation/configs/crystallm/c
 # (omit --input_path to use the whole test set of the data package)
 python structure_generation/sample.py --model_name crystallm_perov_5_small --weights_name best.pdparams --mode by_dataloader --input_path prompts.csv --output_path results/crystallm_perov_5_small
 
+# Sample by the chemical formula: the structures of one composition, conditioned on its data_ line
+python structure_generation/sample.py --model_name crystallm_perov_5_small --weights_name best.pdparams --mode by_chemical_formula --chemical_formula K1Sb1N1O2 --output_path results/crystallm_perov_5_small_formula
+
 # Validity and CSP metrics of the sampled structures; the ground truth is the test set of the data package
 python structure_generation/sample.py --model_name crystallm_perov_5_small --weights_name best.pdparams --mode compute_metric --input_path prompts.csv --output_path results/crystallm_perov_5_small_metric
 ```

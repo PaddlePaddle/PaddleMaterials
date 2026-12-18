@@ -44,12 +44,11 @@ SI_CIF = (
 )
 
 
-class FakeTextModel:
-    """Model whose ``sample`` returns raw CIF text per generated item."""
+class FakeModel:
+    """Scripted model: ``sample`` records its inputs and returns three items."""
 
-    def __init__(self, vocab=None, num_items=3):
+    def __init__(self, vocab=None):
         self.vocab = vocab
-        self.num_items = num_items
         self.sample_inputs = []
 
     def eval(self):
@@ -57,12 +56,33 @@ class FakeTextModel:
 
     def sample(self, data, **sample_params):
         self.sample_inputs.append((data, sample_params))
-        return {
-            "result": [
-                {"id": f"mp-{idx}", "gen": 7 + idx, "cif": f"{SI_CIF}# gen {idx}\n"}
-                for idx in range(self.num_items)
-            ]
-        }
+        return {"result": [self.item(idx) for idx in range(3)]}
+
+
+class FakeTextModel(FakeModel):
+    """Model whose ``sample`` returns raw CIF text per generated item."""
+
+    sample_output_format = "cif"
+
+    def item(self, idx):
+        return {"id": f"mp-{idx}", "gen": 7 + idx, "cif": f"{SI_CIF}# gen {idx}\n"}
+
+
+class FakeStructureModel(FakeModel):
+    """Model whose ``sample`` returns structure arrays per generated item.
+
+    Like the structure models of the suite, it does not declare
+    ``sample_output_format``: the default applies.
+    """
+
+    def item(self, idx):
+        return {"num_atoms": 2, "atom_types": ["Si", "Si"]}
+
+
+FAKE_MODELS = {
+    "FakeTextModel": FakeTextModel,
+    "FakeStructureModel": FakeStructureModel,
+}
 
 
 @pytest.fixture
@@ -73,7 +93,7 @@ def recorders(monkeypatch):
 
     def build_model(cfg, vocab=None, **kwargs):
         state["build_model_calls"].append((cfg, vocab, kwargs))
-        return FakeTextModel(vocab=vocab)
+        return FAKE_MODELS[cfg["__class_name__"]](vocab=vocab)
 
     def build_dataloader(cfg, vocab=None):
         state["dataloader_calls"].append((cfg, vocab))
@@ -93,13 +113,15 @@ def recorders(monkeypatch):
     yield state
 
 
-def write_config(tmp_path, with_vocabulary, with_build_structure_cfg=True):
+def write_config(
+    tmp_path, with_vocabulary, model_class_name, with_build_structure_cfg=True
+):
     """Write a local model config with a ``Sample`` section."""
 
     config = OmegaConf.create(
         {
             "Model": {
-                "__class_name__": "FakeTextModel",
+                "__class_name__": model_class_name,
                 "__init_params__": {"hidden_dim": 4},
             },
             "Sample": {
@@ -117,8 +139,15 @@ def write_config(tmp_path, with_vocabulary, with_build_structure_cfg=True):
     return path
 
 
-def make_sampler(tmp_path, with_vocabulary, with_build_structure_cfg=True):
-    config_path = write_config(tmp_path, with_vocabulary, with_build_structure_cfg)
+def make_sampler(
+    tmp_path,
+    with_vocabulary,
+    model_class_name="FakeTextModel",
+    with_build_structure_cfg=True,
+):
+    config_path = write_config(
+        tmp_path, with_vocabulary, model_class_name, with_build_structure_cfg
+    )
     sampler = StructureSampler(
         config_path=str(config_path), checkpoint_path="fake.pdparams"
     )
@@ -150,9 +179,6 @@ def test_vocabulary_is_passed_to_model_and_loader(
     tmp_path, recorders, local_vocab, monkeypatch, with_vocabulary
 ):
     sampler = make_sampler(tmp_path, with_vocabulary)
-    monkeypatch.setattr(
-        sampler_module, "BuildStructure", lambda **kwargs: lambda items: []
-    )
     sampler.sample_by_dataloader(save_path=None)
 
     ((cfg, model_vocab, kwargs),) = recorders["build_model_calls"]
@@ -190,34 +216,98 @@ class FakeBuildStructure:
             Lattice.cubic(3.0), ["Si", "Si"], [[0, 0, 0], [0.5, 0.5, 0.5]]
         )
         salt = Structure(Lattice.cubic(5.0), ["Na", "Cl"], [[0, 0, 0], [0.5, 0.5, 0.5]])
-        return [silicon, silicon, salt]
+        return [silicon, None, salt]
 
 
-def test_default_path_writes_structures_with_existing_naming(
+def test_structure_model_keeps_file_names_and_skips_empty_items(
     tmp_path, recorders, monkeypatch
 ):
     FakeBuildStructure.instances = []
     monkeypatch.setattr(sampler_module, "BuildStructure", FakeBuildStructure)
-    sampler = make_sampler(tmp_path, with_vocabulary=False)
+    sampler = make_sampler(
+        tmp_path, with_vocabulary=False, model_class_name="FakeStructureModel"
+    )
     save_path = tmp_path / "samples"
+
     results = sampler.sample_by_dataloader(save_path=str(save_path))
 
     (converter,) = FakeBuildStructure.instances
     assert converter.kwargs == {"format": "cif_str"}
-    assert converter.inputs[0] == results
-    assert [item["id"] for item in results] == ["mp-0", "mp-1", "mp-2"]
-
+    assert converter.inputs == [results]
+    assert len(results) == 3
     assert sorted(p.name for p in save_path.iterdir()) == [
         "Na1-Cl1_1_3.cif",
         "Si2_1_1.cif",
-        "Si2_1_2.cif",
     ]
     text = (save_path / "Si2_1_1.cif").read_text(encoding="utf-8")
     assert Structure.from_str(text, fmt="cif").composition.reduced_formula == "Si"
 
+    sampler.sample_by_chemical_formula("NaCl", save_path=str(save_path))
 
-def test_text_path_writes_raw_cif_and_skips_build_structure(
-    tmp_path, recorders, monkeypatch
+    assert sorted(p.name for p in save_path.iterdir()) == [
+        "Na1-Cl1_1_3.cif",
+        "Na1-Cl1_3.cif",
+        "Si2_1.cif",
+        "Si2_1_1.cif",
+    ]
+
+    sampler.sample_by_num_atoms(2, save_path=str(save_path))
+
+    assert len(sampler.model.sample_inputs) == 3
+    assert sampler.model.sample_inputs[-1][0]["structure_array"][
+        "num_atoms"
+    ].tolist() == [2]
+    assert sorted(p.name for p in save_path.iterdir()) == [
+        "Na1-Cl1_1_3.cif",
+        "Na1-Cl1_3.cif",
+        "Si2_1.cif",
+        "Si2_1_1.cif",
+    ]
+
+
+def test_storage_is_prepared_once_before_sampling(tmp_path, recorders, monkeypatch):
+    FakeBuildStructure.instances = []
+    monkeypatch.setattr(sampler_module, "BuildStructure", FakeBuildStructure)
+    messages = []
+    monkeypatch.setattr(sampler_module.logger, "info", messages.append)
+    recorders["batches"] = [[], []]
+    sampler = make_sampler(
+        tmp_path, with_vocabulary=False, model_class_name="FakeStructureModel"
+    )
+    save_path = tmp_path / "samples"
+
+    results = sampler.sample_by_dataloader(save_path=str(save_path))
+
+    # Two batches, one converter, one directory announcement.
+    (converter,) = FakeBuildStructure.instances
+    assert converter.inputs == [results[:3], results[3:]]
+    assert [m for m in messages if m.startswith("Save results to")] == [
+        f"Save results to {save_path}"
+    ]
+    assert sorted(p.name for p in save_path.iterdir()) == [
+        "Na1-Cl1_1_3.cif",
+        "Na1-Cl1_2_3.cif",
+        "Si2_1_1.cif",
+        "Si2_2_1.cif",
+    ]
+
+    # A structure model without ``build_structure_cfg``, or one of an unknown
+    # output format, is rejected before anything is sampled.
+    del sampler.sample_config["build_structure_cfg"]
+    with pytest.raises(ValueError, match="build_structure_cfg"):
+        sampler.sample_by_dataloader(save_path=str(save_path))
+    sampler.sample_config["build_structure_cfg"] = {"format": "cif_str"}
+    sampler.model.sample_output_format = "xyz"
+    with pytest.raises(ValueError, match="sample_output_format"):
+        sampler.sample_by_dataloader(save_path=str(save_path))
+    with pytest.raises(ValueError, match="sample_output_format"):
+        sampler.sample_by_chemical_formula("NaCl", save_path=str(save_path))
+    assert len(sampler.model.sample_inputs) == 2
+
+
+@pytest.mark.parametrize("with_build_structure_cfg", [False, True])
+def test_text_model_writes_raw_cif_whatever_the_config(
+    tmp_path, recorders, monkeypatch, with_build_structure_cfg
 ):
     monkeypatch.setattr(
         sampler_module,
@@ -230,11 +320,14 @@ def test_text_path_writes_raw_cif_and_skips_build_structure(
         lambda *args, **kwargs: pytest.fail("CifWriter must not be used"),
     )
     sampler = make_sampler(
-        tmp_path, with_vocabulary=False, with_build_structure_cfg=False
+        tmp_path,
+        with_vocabulary=False,
+        with_build_structure_cfg=with_build_structure_cfg,
     )
     save_path = tmp_path / "samples"
 
     results = sampler.sample_by_dataloader(save_path=str(save_path))
+    sampler.sample_by_chemical_formula("TlRuO2F", save_path=str(save_path))
 
     assert sorted(p.name for p in save_path.iterdir()) == [
         "mp-0__7.cif",
@@ -249,3 +342,25 @@ def test_text_path_writes_raw_cif_and_skips_build_structure(
         {"id": f"mp-{idx}", "gen": 7 + idx, "cif": f"{SI_CIF}# gen {idx}\n"}
         for idx in range(3)
     ]
+    ((data, _),) = sampler.model.sample_inputs[1:]
+    assert data["structure_array"]["atom_types"].tolist() == [81, 44, 8, 8, 9]
+    assert data["structure_array"]["num_atoms"].tolist() == [5]
+
+    sampler.model.condition_names = ["energy"]
+    condition_results = sampler.sample_by_condition(
+        2, {"energy": 0.5}, save_path=str(save_path)
+    )
+
+    assert condition_results["result"] == results
+    ((condition_data, _),) = sampler.model.sample_inputs[2:]
+    assert condition_data["structure_array"]["num_atoms"].tolist() == [2]
+    assert condition_data["energy"].tolist() == [0.5]
+    assert sorted(p.name for p in save_path.iterdir()) == [
+        "mp-0__7.cif",
+        "mp-1__8.cif",
+        "mp-2__9.cif",
+    ]
+    for idx in range(3):
+        assert (save_path / f"mp-{idx}__{7 + idx}.cif").read_text(
+            encoding="utf-8"
+        ) == f"{SI_CIF}# gen {idx}\n"

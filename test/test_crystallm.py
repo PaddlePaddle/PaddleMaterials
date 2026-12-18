@@ -372,6 +372,9 @@ def test_sample_stops_at_two_newlines_or_token_limit():
 
 
 def test_sample_runs_real_model_with_vocab():
+    # The randomly initialized model decides which tokens come out; the text
+    # of this seed survives the tokenizer round trip.
+    paddle.seed(0)
     model = make_model(vocab=TOKENS)
     model.eval()
     # The default collator of the data loader hands numeric ids over as tensors.
@@ -388,6 +391,28 @@ def test_sample_runs_real_model_with_vocab():
     assert text == model.tokenizer.decode(
         model.tokenizer.encode(model.tokenizer.tokenize_cif(text))
     )
+
+
+def test_sample_from_atom_types_builds_composition_prompt():
+    model = make_model(vocab=TOKENS)
+    model.eval()
+    atom_types = paddle.to_tensor([81, 44, 8, 8, 9], dtype="int64")
+
+    result = model.sample(
+        {
+            "structure_array": {
+                "atom_types": atom_types,
+                "num_atoms": paddle.to_tensor([5], dtype="int64"),
+            }
+        },
+        max_new_tokens=4,
+        top_k=1,
+    )
+
+    (item,) = result["result"]
+    assert item["id"] == "Tl1Ru1O2F1"
+    assert item["cif"].startswith("data_Tl1Ru1O2F1")
+    assert CrystaLLM.supports_num_atoms_sampling is False
 
 
 # ---------------------------------------------------------------------------

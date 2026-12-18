@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import collections
 import math
 from typing import Any
 from typing import Dict
@@ -28,6 +29,8 @@ from typing import Union
 import numpy as np
 import paddle
 import paddle.nn.functional as F
+from pymatgen.core import Composition
+from pymatgen.core import Element
 
 from ppmat.models.crystallm.tokenizer import CIFTokenizer
 
@@ -157,6 +160,12 @@ class CrystaLLM(paddle.nn.Layer):
     to 0 in the configuration to sample without attention dropout. The other
     dropout layers (embedding and residual) do follow the training flag.
 
+    Attributes:
+        sample_output_format: The results carry CIF text, so the sampler
+            writes them out instead of building structures.
+        supports_num_atoms_sampling: The prompt carries the composition, so
+            the atom types are needed; the atom count alone is not enough.
+
     Args:
         vocab_size: Number of tokens in the vocabulary.
         block_size: Maximum context length.
@@ -168,6 +177,9 @@ class CrystaLLM(paddle.nn.Layer):
         vocab: Optional vocabulary used by :meth:`sample`; the format is the
             one of :class:`CIFTokenizer`. Its size must equal ``vocab_size``.
     """
+
+    sample_output_format = "cif"
+    supports_num_atoms_sampling = False
 
     def __init__(
         self,
@@ -304,7 +316,10 @@ class CrystaLLM(paddle.nn.Layer):
 
         Args:
             batch: Dict with ``prompt`` (a list of CIF strings) and ``id`` (a
-                list of identifiers, one per prompt).
+                list of identifiers, one per prompt). Instead of ``prompt``
+                and ``id``, it may carry ``structure_array`` with the atom
+                types (atomic numbers) and their count ``num_atoms``; the
+                prompt is then the ``data_`` line of their composition.
             max_new_tokens: Maximum number of tokens to generate per sample.
             temperature: Softmax temperature.
             top_k: Number of top tokens to sample from; ``None`` disables the
@@ -330,8 +345,12 @@ class CrystaLLM(paddle.nn.Layer):
             raise ValueError(f"top_k must be >= 1 or None, got {top_k}")
         if num_gens < 1:
             raise ValueError(f"num_gens must be >= 1, got {num_gens}")
-        prompts = list(batch["prompt"])
-        ids = [self._plain_id(value) for value in batch["id"]]
+        if "prompt" not in batch and "structure_array" in batch:
+            formula = self._composition_formula(batch["structure_array"])
+            prompts, ids = ["data_" + formula], [formula]
+        else:
+            prompts = list(batch["prompt"])
+            ids = [self._plain_id(value) for value in batch["id"]]
         if len(ids) != len(prompts):
             raise ValueError(f"got {len(prompts)} prompts but {len(ids)} ids")
         for prompt in prompts:
@@ -361,6 +380,23 @@ class CrystaLLM(paddle.nn.Layer):
         finally:
             self.train(was_training)
         return {"result": results}
+
+    def _composition_formula(self, structure_array: Dict[str, Any]) -> str:
+        """The formula of the composition in a ``structure_array``, such as
+        ``Tl1Ru1O2F1``."""
+        atom_types = self._as_ids(
+            structure_array.get("atom_types"), "structure_array.atom_types"
+        )
+        num_atoms = self._as_ids(
+            structure_array.get("num_atoms"), "structure_array.num_atoms"
+        )
+        if list(num_atoms.shape) != [1] or len(atom_types) != int(num_atoms[0]):
+            raise ValueError(
+                f"got {atom_types.shape[0]} atom types but num_atoms is "
+                f"{num_atoms.tolist()}"
+            )
+        counts = collections.Counter(Element.from_Z(z).symbol for z in atom_types)
+        return Composition(counts).formula.replace(" ", "")
 
     def _generate(
         self,

@@ -13,6 +13,10 @@
 # limitations under the License.
 
 import os
+from typing import Any
+from typing import Callable
+from typing import Dict
+from typing import List
 from typing import Optional
 
 import numpy as np
@@ -165,10 +169,7 @@ class StructureSampler:
         data_loader = build_dataloader(
             dataset_cfg, vocab=build_vocab(self.config.get("Vocabulary"))
         )
-
-        build_structure_cfg = self.sample_config.get("build_structure_cfg")
-        if build_structure_cfg is not None:
-            structure_converter = BuildStructure(**build_structure_cfg)
+        write = self._make_result_writer(save_path)
 
         logger.info(f"Total iterations: {len(data_loader)}")
         logger.info("Start sampling process...\n")
@@ -176,51 +177,9 @@ class StructureSampler:
         total_results = []
         for iter_id, batch_data in enumerate(data_loader):
             pred_data = self.sample(batch_data)
-            if build_structure_cfg is None:
-                # text-valued model: store the raw cif string of each item
-                if save_path is not None:
-                    self._save_cif_text(pred_data["result"], save_path)
-                total_results.extend(pred_data["result"])
-                continue
-            structures = structure_converter(pred_data["result"])
-            if save_path is not None:
-                os.makedirs(save_path, exist_ok=True)
-                for i, structure in enumerate(structures):
-                    formula = structure.formula.replace(" ", "-")
-                    tar_file = os.path.join(
-                        save_path, f"{formula}_{iter_id + 1}_{i + 1}.cif"
-                    )
-                    if structure is not None:
-                        writer = CifWriter(structure)
-                        writer.write_file(tar_file)
-                    else:
-                        logger.info(
-                            f"No structure generated for iteration {iter_id}, index {i}"
-                        )
+            write(pred_data["result"], iter_id)
             total_results.extend(pred_data["result"])
         return total_results
-
-    @staticmethod
-    def _save_cif_text(results, save_path):
-        """Write text-valued results to ``<save_path>/<id>__<gen>.cif``.
-
-        A failing write is logged and skipped so that the remaining items are
-        still stored.
-
-        Args:
-            results (list): items of the model output, each a dict with the keys
-                ``id``, ``gen`` and ``cif``.
-            save_path (str): directory receiving the cif files.
-        """
-
-        os.makedirs(save_path, exist_ok=True)
-        for result in results:
-            tar_file = os.path.join(save_path, f"{result['id']}__{result['gen']}.cif")
-            try:
-                with open(tar_file, "w", encoding="utf-8") as file_obj:
-                    file_obj.write(result["cif"])
-            except OSError as e:
-                logger.error(f"Failed to write {tar_file}: {e}")
 
     def sample_by_num_atoms(self, num_atoms, save_path=None, sample_params=None):
         assert isinstance(num_atoms, int), "num_atoms must be an integer."
@@ -235,8 +194,9 @@ class StructureSampler:
             }
         }
 
+        write = self._make_result_writer(save_path)
         result = self.sample(data, sample_params=sample_params)
-        self._save_result(result, save_path)
+        write(result["result"])
         return result
 
     def sample_by_chemical_formula(
@@ -257,8 +217,9 @@ class StructureSampler:
                 ),
             }
         }
+        write = self._make_result_writer(save_path)
         result = self.sample(data, sample_params=sample_params)
-        self._save_result(result, save_path)
+        write(result["result"])
         return result
 
     def sample_by_condition(
@@ -297,23 +258,89 @@ class StructureSampler:
                 condition = paddle.to_tensor([value], dtype="float32")
             data[name] = condition
 
+        write = self._make_result_writer(save_path)
         result = self.sample(data, sample_params=sample_params)
-        self._save_result(result, save_path)
+        write(result["result"])
         return result
 
-    def _save_result(self, result, save_path):
+    def _make_result_writer(
+        self, save_path: Optional[str]
+    ) -> Callable[[List[Dict[str, Any]], Optional[int]], None]:
+        """Make the function that stores the result items of one sample call.
+
+        Everything that does not depend on the items is done here, once and
+        before any sampling: the output format is read from the model's
+        ``sample_output_format``, one ``BuildStructure`` is made from
+        ``Sample.build_structure_cfg``, and ``save_path`` is created and
+        announced.
+
+        The returned function takes the items of one sample call and, for the
+        data-loader loop, the number of the batch they come from. The layout
+        follows the output format:
+
+        - ``"structure"``: every item is built into a structure and stored as
+          ``{formula}_{iter_id + 1}_{i + 1}.cif`` inside a data-loader batch
+          and as ``{formula}_{i + 1}.cif`` otherwise. An item that yields no
+          structure is logged and skipped.
+        - ``"cif"``: the ``cif`` text of every item is stored as it is, as
+          ``{id}__{gen}.cif``. A failing write is logged and the remaining
+          items are still stored.
+
+        Args:
+            save_path (str): directory receiving the cif files. The returned
+                function stores nothing when it is None.
+
+        Raises:
+            ValueError: if ``sample_output_format`` is neither ``"structure"``
+                nor ``"cif"``, or if it is ``"structure"`` and the config has
+                no ``Sample.build_structure_cfg``.
+        """
         if save_path is None:
-            return
+            return lambda results, iter_id=None: None
+
+        output_format = getattr(self.model, "sample_output_format", "structure")
+        if output_format not in ("structure", "cif"):
+            raise ValueError(
+                f"sample_output_format must be 'structure' or 'cif', "
+                f"got {output_format!r}"
+            )
         os.makedirs(save_path, exist_ok=True)
         logger.info(f"Save results to {save_path}")
-        structure_converter = BuildStructure(
-            **self.sample_config["build_structure_cfg"]
-        )
-        structures = structure_converter(result["result"])
-        for i, structure in enumerate(structures):
-            if structure is None:
-                logger.info(f"No structure generated for index {i}")
-                continue
-            formula = structure.formula.replace(" ", "-")
-            writer = CifWriter(structure)
-            writer.write_file(os.path.join(save_path, f"{formula}_{i + 1}.cif"))
+
+        if output_format == "cif":
+
+            def write(results, iter_id=None):
+                for result in results:
+                    tar_file = os.path.join(
+                        save_path, f"{result['id']}__{result['gen']}.cif"
+                    )
+                    try:
+                        with open(tar_file, "w", encoding="utf-8") as file_obj:
+                            file_obj.write(result["cif"])
+                    except OSError as e:
+                        logger.error(f"Failed to write {tar_file}: {e}")
+
+            return write
+
+        build_structure_cfg = self.sample_config.get("build_structure_cfg")
+        if build_structure_cfg is None:
+            raise ValueError(
+                f"{type(self.model).__name__} outputs structures: set "
+                "Sample.build_structure_cfg to store them as cif files."
+            )
+        build_structure = BuildStructure(**build_structure_cfg)
+
+        def write(results, iter_id=None):
+            structures = build_structure(results)
+            iter_prefix = "" if iter_id is None else f"{iter_id + 1}_"
+            for i, structure in enumerate(structures):
+                if structure is None:
+                    logger.info(f"No structure generated for index {i}")
+                    continue
+                formula = structure.formula.replace(" ", "-")
+                tar_file = os.path.join(
+                    save_path, f"{formula}_{iter_prefix}{i + 1}.cif"
+                )
+                CifWriter(structure).write_file(tar_file)
+
+        return write
