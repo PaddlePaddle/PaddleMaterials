@@ -207,6 +207,7 @@ def _decompress(fname):
     """
     Decompress for zip and tar file
     """
+    # Cache extraction by archive size and modification time to avoid re-extracting.
     archive_stat = os.stat(fname)
     signature = [archive_stat.st_size, archive_stat.st_mtime_ns]
     cache_path = f"{fname}.extract.json"

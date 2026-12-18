@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import hashlib
 import json
 import shutil
 import tarfile
@@ -41,17 +42,23 @@ def test_omat24_cached_split_archives_are_isolated(
 ):
     paths = []
     for split in ("train", "val"):
-        cache_dir = dataset_cache / "OMat24" / split
-        cache_dir.mkdir(parents=True)
-        with tarfile.open(cache_dir / "rattled-500.tar.gz", "w:gz") as archive:
+        cache_dir = dataset_cache / "OMat24" / "rattled-500"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        archive_path = cache_dir / f"{split}.tar.gz"
+        with tarfile.open(archive_path, "w:gz") as archive:
             directory = tarfile.TarInfo("rattled-500")
             directory.type = tarfile.DIRTYPE
             directory.mode = 0o755
             archive.addfile(directory)
             archive.add(database_path, arcname="rattled-500/sample.aselmdb")
 
+        monkeypatch.setitem(
+            OMat24Dataset.md5s,
+            f"rattled-500/{archive_path.name}",
+            hashlib.md5(archive_path.read_bytes()).hexdigest(),
+        )
         # Materialize the archive as the node leader does before releasing peers.
-        download._decompress(str(cache_dir / "rattled-500.tar.gz"))
+        download._decompress(str(archive_path))
         monkeypatch.setenv("PADDLE_RANK_IN_NODE", str(rank))
         for _ in range(2):
             dataset = OMat24Dataset(
@@ -61,7 +68,7 @@ def test_omat24_cached_split_archives_are_isolated(
             )
             assert len(dataset) == 1
             assert dataset.split == split
-            assert Path(dataset.path) == cache_dir / "rattled-500.tar" / "rattled-500"
+            assert Path(dataset.path) == cache_dir / f"{split}.tar" / "rattled-500"
             assert dataset[0]["energy"].item() == -1.0
             paths.append(dataset.path)
             del dataset
@@ -82,19 +89,16 @@ def test_omat24_cached_split_archives_are_isolated(
 def test_omat24_all_release_layouts(
     database_path, dataset_cache, graph_cfg, monkeypatch, subset, split, rank
 ):
+    cache_dir = dataset_cache / "OMat24" / subset
+    filename = f"{split}.tar.gz"
     if subset == "1M":
-        cache_dir = dataset_cache / "OMat24" / subset
         filename = "omat24_1M_251210.tar.gz"
         prefixes = [
             f"./{partition}/rattled-relax" for partition in ("train", "val", "test")
         ]
     elif subset == "sAlex":
-        cache_dir = dataset_cache / "OMat24" / subset
-        filename = f"{split}.tar.gz"
         prefixes = [split]
     else:
-        cache_dir = dataset_cache / "OMat24" / split
-        filename = f"{subset}.tar.gz"
         prefixes = [subset]
     cache_dir.mkdir(parents=True)
     archive_path = cache_dir / filename
@@ -108,6 +112,11 @@ def test_omat24_all_release_layouts(
                 archive.add(database_path, arcname=f"{prefix}/db_{index}.aselmdb")
             metadata = tarfile.TarInfo(f"{prefix}/metadata.npz")
             archive.addfile(metadata)
+    monkeypatch.setitem(
+        OMat24Dataset.md5s,
+        f"{subset}/{filename}",
+        hashlib.md5(archive_path.read_bytes()).hexdigest(),
+    )
     download._decompress(str(archive_path))
     monkeypatch.setenv("PADDLE_RANK_IN_NODE", str(rank))
     dataset = OMat24Dataset(subset=subset, split=split, build_graph_cfg=graph_cfg)
@@ -118,6 +127,41 @@ def test_omat24_all_release_layouts(
     assert dataset[1]["graph"].num_nodes == 2
     if subset == "1M":
         assert split in Path(dataset.path).parts
+
+
+def test_omat24_download_repairs_corrupt_cache(
+    tmp_path, database_path, dataset_cache, graph_cfg, monkeypatch
+):
+    calls = []
+    for subset in ("rattled-300", "rattled-500"):
+        source = tmp_path / f"{subset}.tar.gz"
+        with tarfile.open(source, "w:gz") as archive:
+            directory = tarfile.TarInfo(subset)
+            directory.type = tarfile.DIRTYPE
+            directory.mode = 0o755
+            archive.addfile(directory)
+            archive.add(database_path, arcname=f"{subset}/sample.aselmdb")
+        checksum = hashlib.md5(source.read_bytes()).hexdigest()
+        monkeypatch.setitem(OMat24Dataset.md5s, f"{subset}/train.tar.gz", checksum)
+        cache_dir = dataset_cache / "OMat24" / subset
+        cache_dir.mkdir(parents=True)
+        cached = cache_dir / "train.tar.gz"
+        cached.write_bytes(b"incomplete download")
+
+        def download_archive(url, path, md5sum):
+            assert url.endswith(f"/{subset}/train.tar.gz")
+            assert md5sum == checksum
+            calls.append(url)
+            shutil.copyfile(source, cached)
+            return str(cached)
+
+        monkeypatch.setattr(download, "_download", download_archive)
+        for _ in range(2):
+            dataset = OMat24Dataset(subset=subset, build_graph_cfg=graph_cfg)
+            assert len(dataset) == 1
+            assert dataset[0]["energy"].item() == -1.0
+            del dataset
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("split", ["train", "val"])
@@ -222,7 +266,7 @@ def test_downloaded_package_requires_requested_split(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "filename", ["uma_omat24_r500_s2ef.yaml", "uma_oc20_200k_s2ef.yaml"]
+    "filename", ["uma_omat24_r500.yaml", "uma_oc20_200k_s2ef.yaml"]
 )
 def test_uma_config_uses_registered_dataset_with_local_path(filename):
     config_dir = (

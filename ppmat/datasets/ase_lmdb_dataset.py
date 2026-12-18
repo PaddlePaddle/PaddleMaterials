@@ -387,7 +387,21 @@ class OMat24Dataset(ASELMDBDataset):
         "sAlex",
         "1M",
     )
-    download_subdir = osp.join("{name}", "{split}")
+    md5s = {
+        "aimd-from-PBE-1000-npt/val.tar.gz": "dc30e369a33646062807ec3bfbf182f8",
+        "aimd-from-PBE-1000-nvt/val.tar.gz": "30341b4c008e34f35f1c0726cfb39efb",
+        "aimd-from-PBE-3000-npt/val.tar.gz": "ba88c1f307e27f135061e8b43a2263ef",
+        "aimd-from-PBE-3000-nvt/val.tar.gz": "fcd00c668791903da822504070edabc2",
+        "rattled-300/val.tar.gz": "50cba028d6a0ecda0f2065bdd1c5cef4",
+        "rattled-300-subsampled/val.tar.gz": "01619f214093192b39c8c8ff50f746f4",
+        "rattled-500/val.tar.gz": "e00ad97ccc59d7c60b52c01e79a0fa7d",
+        "rattled-500-subsampled/val.tar.gz": "6cb3d2ebdff723e15453158a67bca693",
+        "rattled-1000/val.tar.gz": "33ecf295addfdf5a46c5253f19ba7c48",
+        "rattled-1000-subsampled/val.tar.gz": "5d8ce16257a6109f9f8e29da8f720003",
+        "rattled-relax/val.tar.gz": "1d9bfa0de416b9b7138250a758381a85",
+        "sAlex/val.tar.gz": "c34e52b8b1fd7cdd95e3f65e1c5cd84f",
+        "1M/omat24_1M_251210.tar.gz": "def3e1a618314b895e77a594eedc3f91",
+    }
 
     def __init__(
         self,
@@ -400,18 +414,18 @@ class OMat24Dataset(ASELMDBDataset):
             raise ValueError(f"Unsupported OMat24 subset: {subset!r}.")
         self.subset = subset
         self.archive_subdir = subset
+        self.download_subdir = osp.join(self.name, subset)
+        filename = "{split}.tar.gz"
         if subset == "1M":
             self.splits = ("train", "val", "test")
-            self.url += "1M/omat24_1M_251210.tar.gz"
-            self.download_subdir = osp.join(self.name, subset)
+            filename = "omat24_1M_251210.tar.gz"
             self.archive_subdir = "."
             self.dataset_subdir = "{split}"
         elif subset == "sAlex":
-            self.url += "sAlex/{split}.tar.gz"
-            self.download_subdir = osp.join(self.name, subset)
             self.archive_subdir = split
-        else:
-            self.url += "{split}/" + subset + ".tar.gz"
+        archive = f"{subset}/{filename}"
+        self.url += archive
+        self.md5 = self.md5s.get(archive.format(split=split))
         if path is not None and osp.isdir(osp.join(path, split)):
             path = osp.join(path, split)
         kwargs.setdefault("pattern", "**/*.aselmdb")

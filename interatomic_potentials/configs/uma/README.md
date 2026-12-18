@@ -66,7 +66,7 @@ Separate scalar and L=1 heads predict energies and forces.
             <td nowrap="nowrap">0.179509</td>
             <td nowrap="nowrap">8 × RTX 3090</td>
             <td nowrap="nowrap">5 h 15 min</td>
-            <td nowrap="nowrap"><a href="uma_omat24_r500_s2ef.yaml">uma_omat24_r500_s2ef</a></td>
+            <td nowrap="nowrap"><a href="uma_omat24_r500.yaml">uma_omat24_r500</a></td>
             <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma_omat24_r500_s2ef.zip">checkpoint | log</a></td>
         </tr>
     </tbody>
@@ -83,7 +83,7 @@ needed.
 ```bash
 python -m paddle.distributed.launch --gpus=0,1,2,3,4,5,6,7 \
   interatomic_potentials/train.py \
-  -c interatomic_potentials/configs/uma/uma_omat24_r500_s2ef.yaml \
+  -c interatomic_potentials/configs/uma/uma_omat24_r500.yaml \
   Trainer.max_epochs=1 Trainer.eval_freq=1
 ```
 
@@ -100,7 +100,7 @@ Evaluate the validation split with a trained checkpoint:
 
 ```bash
 python interatomic_potentials/train.py \
-  -c interatomic_potentials/configs/uma/uma_omat24_r500_s2ef.yaml \
+  -c interatomic_potentials/configs/uma/uma_omat24_r500.yaml \
   Global.do_train=False Global.do_eval=True Global.do_test=False \
   Trainer.pretrained_model_path="path/to/epoch_1.pdparams"
 ```
@@ -118,7 +118,7 @@ Use a registered model package:
 
 ```bash
 python interatomic_potentials/predict.py \
-  --model_name=uma_omat24_r500_s2ef \
+  --model_name=uma_omat24_r500 \
   --input_format=cif \
   --input_path=interatomic_potentials/example_data/cifs/
 ```
@@ -127,7 +127,7 @@ Use a custom configuration and checkpoint:
 
 ```bash
 python interatomic_potentials/predict.py \
-  --config_path=interatomic_potentials/configs/uma/uma_omat24_r500_s2ef.yaml \
+  --config_path=interatomic_potentials/configs/uma/uma_omat24_r500.yaml \
   --checkpoint_path="path/to/epoch_1.pdparams" \
   --input_format=cif \
   --input_path=interatomic_potentials/example_data/cifs/

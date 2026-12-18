@@ -107,14 +107,14 @@ class FindPointsInSpheres:
             Defaults to 5.0.
         pbc (tuple[int, int, int], optional):Periodic boundary conditions along x/y/z
             axes. Each element 0 (disabled) or 1 (enabled). Defaults to (1, 1, 1).
-        max_neighbors (Optional[int], optional): Maximum number of nearest neighbors
-            retained for each center atom. Defaults to None.
         num_cpus (Optional[int], optional): Number of CPU cores for parallel processing:
             - None: Auto-detect all available cores (recommended)
             - Positive integer: Explicit core count.
             Defaults to None.
         eps (float, optional): Floating-point tolerance for numerical comparisons.
             Defaults to 1e-8.
+        max_neighbors (Optional[int], optional): Maximum number of nearest neighbors
+            retained for each center atom. Defaults to None.
         **kwargs: Reserved for future expansion (currently unused parameters)
     """
 
@@ -122,9 +122,10 @@ class FindPointsInSpheres:
         self,
         cutoff: float = 5.0,
         pbc: tuple[int, int, int] = (1, 1, 1),
-        max_neighbors: Optional[int] = None,
         num_cpus: Optional[int] = None,
         eps: float = 1e-8,
+        *,
+        max_neighbors: Optional[int] = None,
         **kwargs,
     ) -> None:
         self.cutoff = cutoff

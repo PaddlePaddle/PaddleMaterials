@@ -30,7 +30,7 @@ from ppmat.utils import download
 
 ROOT = Path(__file__).resolve().parents[2]
 CIF_FILE = ROOT / "interatomic_potentials/example_data/cifs/mp-18767-LiMnO2.cif"
-MODEL_NAMES = ["uma_omat24_r500_s2ef", "uma_oc20_200k_s2ef"]
+MODEL_NAMES = ["uma_omat24_r500", "uma_oc20_200k_s2ef"]
 
 
 @pytest.fixture(autouse=True)
@@ -56,9 +56,10 @@ def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
     packages = {}
     graph_cfg["__init_params__"]["cutoff"] = small_uma.cutoff
     for index, name in enumerate(MODEL_NAMES):
-        with zipfile.ZipFile(weights_cache / f"{name}.zip", "w") as archive:
-            assert MODEL_REGISTRY[name].endswith(f"/{name}.zip")
-            directory = tmp_path / name
+        filename = MODEL_REGISTRY[name].rsplit("/", 1)[-1]
+        package_name = Path(filename).stem
+        with zipfile.ZipFile(weights_cache / filename, "w") as archive:
+            directory = tmp_path / package_name
             directory.mkdir()
             config = {
                 "Model": {
@@ -73,9 +74,9 @@ def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
                 },
                 "Predict": {"graph_converter": graph_cfg, "eval_with_no_grad": True},
             }
-            config_path = directory / f"{name}.yaml"
+            config_path = directory / f"{package_name}.yaml"
             OmegaConf.save(OmegaConf.create(config), config_path)
-            archive.write(config_path, f"{name}/{config_path.name}")
+            archive.write(config_path, f"{package_name}/{config_path.name}")
             states = {}
             for filename, offset in [("best.pdparams", 0), ("latest.pdparams", 10)]:
                 state = {
@@ -86,7 +87,7 @@ def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
                 )
                 path = directory / filename
                 paddle.save(state, str(path))
-                archive.write(path, f"{name}/{filename}")
+                archive.write(path, f"{package_name}/{filename}")
                 states[filename] = state
             packages[name] = (directory, states)
     return packages
@@ -134,7 +135,7 @@ def test_predict_cli_runs_with_cached_or_local_model(
         if source == "registered"
         else [
             "--config_path",
-            str(directory / f"{name}.yaml"),
+            str(directory / f"{directory.name}.yaml"),
             "--checkpoint_path",
             str(directory / "best.pdparams"),
         ]

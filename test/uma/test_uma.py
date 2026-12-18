@@ -15,16 +15,23 @@
 import json
 import shutil
 import zlib
+from pathlib import Path
 
 import lmdb
 import numpy as np
 import paddle
 import pytest
+from omegaconf import OmegaConf
+from pymatgen.core import Structure
 
 from ppmat import datasets
 from ppmat.datasets.ase_lmdb_dataset import OMat24Dataset
 from ppmat.datasets.ase_lmdb_dataset import UMAOC20Dataset
 from ppmat.datasets.collate_fn import DefaultCollator
+from ppmat.metrics import build_metric
+from ppmat.models import FindPointsInSpheres
+from ppmat.trainer.base_trainer import BaseTrainer
+from ppmat.trainer.trainer_state import TrainerState
 from ppmat.utils import download
 
 
@@ -205,3 +212,57 @@ def test_uma_loss_preserves_structure_weighted_objective(uma_samples, small_uma)
     losses["loss"].backward()
     np.testing.assert_allclose(pred["energy"].grad.numpy(), [[2.5], [10 / 6]])
     assert bool(paddle.isfinite(pred["forces"].grad).all())
+
+
+def test_graph_converter_preserves_positional_arguments(uma_samples):
+    converter = FindPointsInSpheres(4.0, (1, 0, 1), 1, 1e-6, max_neighbors=8)
+    assert converter.num_cpus == 1
+    assert converter.eps == 1e-6
+    np.testing.assert_array_equal(converter.pbc, [1, 0, 1])
+    graph = uma_samples[0]["graph"]
+    structure = Structure(
+        graph.node_feat["lattice"].reshape([3, 3]),
+        graph.node_feat["atom_types"],
+        graph.node_feat["cart_coords"],
+        coords_are_cartesian=True,
+    )
+    converted = converter(structure)
+    assert converted.num_nodes == graph.num_nodes
+    assert np.bincount(converted.edges[:, 0]).max() <= 8
+
+
+@pytest.mark.parametrize(
+    "filename", ["uma_omat24_r500.yaml", "uma_oc20_200k_s2ef.yaml"]
+)
+def test_uma_best_checkpoint_uses_per_atom_energy(
+    filename, uma_samples, small_uma, tmp_path, monkeypatch
+):
+    config_path = (
+        Path(__file__).resolve().parents[2]
+        / "interatomic_potentials/configs/uma"
+        / filename
+    )
+    config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=True)
+    config["Trainer"]["output_dir"] = str(tmp_path)
+    loader = paddle.io.DataLoader(
+        uma_samples, batch_size=2, collate_fn=DefaultCollator(), num_workers=0
+    )
+    trainer = BaseTrainer(
+        config["Trainer"],
+        small_uma,
+        val_dataloader=loader,
+        compute_metric_func_dict=build_metric(config.get("Metric")),
+    )
+    trainer.state = TrainerState()
+
+    def forward(data):
+        data["graph"].tensor()
+        return {"energy": paddle.to_tensor(energy), "forces": paddle.zeros([5, 3])}
+
+    monkeypatch.setattr(small_uma, "_forward", forward)
+    for epoch, energy in enumerate(([[4.0], [0.0]], [[0.0], [5.0]]), 1):
+        trainer.state.epoch = epoch
+        _, loss_info, metric_info = trainer.eval_epoch(loader)
+        assert trainer._determine_best_metric({}, {}, loss_info, metric_info)
+    assert trainer.state.best_epoch == 2
+    np.testing.assert_allclose(trainer.state.best_metric, 5 / 6)

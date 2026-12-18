@@ -26,10 +26,10 @@ Trainer:
   amp_level: "O1"
   eval_with_no_grad: True
   gradient_accumulation_steps: 1
-  best_metric_indicator: "eval_metric"
+  best_metric_indicator: "eval_loss"
   name_for_best_metric: "energy"
   greater_is_better: False
-  compute_metric_during_train: True
+  compute_metric_during_train: False
   metric_strategy_during_eval: "step"
   use_visualdl: False
   use_wandb: False
@@ -61,18 +61,6 @@ Optimizer:
         eta_min: 8.0e-6
         by_epoch: False
     weight_decay: 1.0e-3
-
-Metric:
-  energy:
-    __class_name__: IgnoreNanMetricWrapper
-    __init_params__:
-      __class_name__: paddle.nn.L1Loss
-      __init_params__: {}
-  forces:
-    __class_name__: IgnoreNanMetricWrapper
-    __init_params__:
-      __class_name__: paddle.nn.L1Loss
-      __init_params__: {}
 
 Dataset:
   train:
