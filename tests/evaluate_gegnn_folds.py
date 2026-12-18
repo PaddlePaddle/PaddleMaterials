@@ -123,6 +123,9 @@ def evaluate_folds(config_path, checkpoint_dir, data_root, output_path, device="
         val_config = config["Dataset"]["val"]
         params = val_config["dataset"]["__init_params__"]
         params["path"] = str(val_path)
+        params["cache_path"] = str(
+            data_root.parent / "binary_activity_cache" / split_dir.name / "val"
+        )
         params["solvent_list_path"] = str(data_root / "solvent_list.csv")
         loader = build_dataloader(val_config, vocab=vocab)
         model = build_model(config["Model"], vocab=vocab)

@@ -76,6 +76,7 @@ Dataset:
       __class_name__: BinaryActivityDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/train.csv
+        cache_path: ./data/binary_activity_cache/fold_0/train
         property_names: [solv1_gamma, solv2_gamma]
         build_molecule_cfg:
           format: smiles
@@ -94,6 +95,7 @@ Dataset:
       __class_name__: BinaryActivityDataset
       __init_params__:
         path: ./data/binary_activity/fold_0/val.csv
+        cache_path: ./data/binary_activity_cache/fold_0/val
         property_names: [solv1_gamma, solv2_gamma]
         build_molecule_cfg:
           format: smiles
@@ -111,6 +113,7 @@ Dataset:
       __class_name__: BinaryActivityDataset
       __init_params__:
         path: ./data/binary_activity/test.csv
+        cache_path: ./data/binary_activity_cache/test
         property_names: [solv1_gamma, solv2_gamma]
         build_graph_cfg: *molecular_graph
     loader: *activity_loader

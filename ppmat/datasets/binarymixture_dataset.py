@@ -41,8 +41,9 @@ class BinaryMixtureDataset(Dataset):
     Molecular graphs are built once and cached as indexed pickle files.
 
     Args:
-        path: Local mixture CSV.
-        solvent_list_path: CSV mapping solvent IDs to SMILES.
+        path: Mixture CSV. Registered datasets download missing files.
+        solvent_list_path: CSV mapping solvent IDs to SMILES. Defaults to
+            solvent_list.csv in the dataset directory.
         vocab: Vocabulary supplied by the dataloader.
         build_molecule_cfg: Options for BuildMolecule. Defaults to SMILES.
         build_graph_cfg: Config for building molecular graphs.
@@ -72,9 +73,27 @@ class BinaryMixtureDataset(Dataset):
         filter_unvalid: bool = True,
     ):
         super().__init__()
-        self.vocab = vocab
+
+        if self.url and (path is None or not osp.exists(path)):
+            logger.message("The dataset is not found. Will download it now.")
+            root_path = download.get_datasets_path_from_url(self.url, self.md5)
+            filename = osp.basename(path) if path is not None else "all.csv"
+            if filename in ("train.csv", "val.csv"):
+                filename = osp.join(osp.basename(osp.dirname(path)), filename)
+            path = osp.join(root_path, self.name, filename)
+
         self.path = path
+        if isinstance(property_names, str):
+            property_names = [property_names]
+        self.property_names = property_names if property_names is not None else []
+
+        if solvent_list_path is None:
+            directory = osp.dirname(path)
+            if osp.basename(directory).startswith("fold_"):
+                directory = osp.dirname(directory)
+            solvent_list_path = osp.join(directory, "solvent_list.csv")
         self.solvent_list_path = solvent_list_path
+        self.vocab = vocab
         self.build_graph_cfg = build_graph_cfg or {
             "__class_name__": "MolecularGraphConverter",
             "__init_params__": {
@@ -94,17 +113,17 @@ class BinaryMixtureDataset(Dataset):
                 osp.splitext(osp.basename(path))[0],
             )
         logger.info(f"Cache path: {self.cache_path}")
+
+        self.overwrite = overwrite
+        self.filter_unvalid = filter_unvalid
         self.cache_exists = osp.exists(self.cache_path)
 
         self.row_data = self.read_data(path)
-        self.property_names = property_names if property_names is not None else []
-        if isinstance(self.property_names, str):
-            self.property_names = [self.property_names]
         self.property_data = self.read_property_data(self.row_data, self.property_names)
-        if filter_unvalid and self.property_names:
+        if self.filter_unvalid and self.property_names:
             self.filter_unvalid_by_property()
         self.num_samples = len(self.row_data)
-        logger.info(f"Load {self.num_samples} binary-mixture samples from {path}")
+        logger.info(f"Load {self.num_samples} samples from {path}")
 
         self.solvent_smiles = self.read_solvent_smiles(solvent_list_path)
         self.solvent_ids = list(self.solvent_smiles)
@@ -139,22 +158,22 @@ class BinaryMixtureDataset(Dataset):
         with RankZeroOnly() as is_master:
             if not is_master:
                 return
-            if self.cache_exists and not overwrite:
+            if self.cache_exists and not self.overwrite:
                 try:
                     cached_config = self.load_from_cache(config_cache_path)
                     if not is_equal(cached_config, cache_config):
                         logger.info("Graph configuration changed. Rebuilding graphs.")
-                        overwrite = True
+                        self.overwrite = True
                     elif not all(osp.exists(path) for path in self.graphs):
                         logger.info("Graph cache incomplete. Rebuilding graphs.")
-                        overwrite = True
+                        self.overwrite = True
                     else:
                         logger.info("Reusing cached molecular graphs.")
                 except (OSError, EOFError, pickle.UnpicklingError) as error:
                     logger.warning(f"Cannot read graph cache metadata: {error}")
-                    overwrite = True
+                    self.overwrite = True
 
-            if overwrite or not self.cache_exists:
+            if self.overwrite or not self.cache_exists:
                 os.makedirs(graph_cache_path, exist_ok=True)
                 builder = BuildMixture(
                     build_graph_converter(self.build_graph_cfg, vocab=self.vocab),
@@ -247,17 +266,3 @@ class BinaryActivityDataset(BinaryMixtureDataset):
         "thermodynamic_data_of_binary_mixtures/binary_activity.zip"
     )
     md5 = "943b11bacf2a2a1058563471491071a7"
-
-    def __init__(self, path=None, solvent_list_path=None, **kwargs):
-        if path is None or not osp.exists(path):
-            root = download.get_datasets_path_from_url(self.url, self.md5)
-            filename = osp.basename(path) if path is not None else "all.csv"
-            if filename in ("train.csv", "val.csv"):
-                filename = osp.join(osp.basename(osp.dirname(path)), filename)
-            path = osp.join(root, self.name, filename)
-        if solvent_list_path is None:
-            directory = osp.dirname(path)
-            if osp.basename(directory).startswith("fold_"):
-                directory = osp.dirname(directory)
-            solvent_list_path = osp.join(directory, "solvent_list.csv")
-        super().__init__(path=path, solvent_list_path=solvent_list_path, **kwargs)

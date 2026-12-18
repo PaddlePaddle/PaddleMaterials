@@ -428,6 +428,7 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             for role, rows in (("train", records.iloc[:8]), ("val", records.iloc[8:])):
                 params = config["Dataset"][role]["dataset"]["__init_params__"]
                 params["path"] = os.path.join(splits, role + ".csv")
+                params["cache_path"] = os.path.join(root, "cache", role)
                 rows.to_csv(params["path"], index=False)
                 self.assertNotIn("vocab", params)
             train, val, _ = read_independent_dataloader_config(config, vocab=vocab)
