@@ -18,10 +18,10 @@
 from typing import Any
 from typing import Dict
 
-from ppmat.models.crystallm.cif import extract_space_group_symbol
-from ppmat.models.crystallm.cif import remove_atom_props_block
-from ppmat.models.crystallm.cif import replace_symmetry_operators
 from ppmat.utils import logger
+from ppmat.utils.cif import extract_space_group_symbol
+from ppmat.utils.cif import remove_atom_props_block
+from ppmat.utils.cif import replace_symmetry_operators
 
 WARNING_LINE = "# WARNING: CrystaLLM could not post-process this file properly!"
 

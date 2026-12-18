@@ -188,8 +188,8 @@ class CIFTokenDataset(Dataset):
             return tokens_file
 
         # Imported here because the models package is heavy to import.
-        from ppmat.models.crystallm.preprocess import preprocess_cifs
-        from ppmat.models.crystallm.preprocess import tokenize_cifs
+        from ppmat.datasets.cif_preprocess import preprocess_cifs
+        from ppmat.datasets.cif_preprocess import tokenize_cifs
         from ppmat.models.crystallm.tokenizer import CIFTokenizer
 
         frame = pd.read_csv(csv_path)

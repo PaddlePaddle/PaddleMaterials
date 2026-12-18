@@ -42,28 +42,21 @@ import ppmat.vocab
 from ppmat.datasets import CIFPromptDataset
 from ppmat.datasets import CIFTokenDataset
 from ppmat.datasets import build_dataloader
+from ppmat.datasets.cif_preprocess import augment_cif
+from ppmat.datasets.cif_preprocess import clean_cif
+from ppmat.datasets.cif_preprocess import preprocess_cifs
+from ppmat.datasets.cif_preprocess import symmetrize_cif
+from ppmat.datasets.cif_preprocess import tokenize_cifs
 from ppmat.datasets.transform import CIFPostProcess
 from ppmat.datasets.transform import build_post_transforms
 from ppmat.metrics import CrystaLLMMetric
 from ppmat.metrics import build_metric
+from ppmat.metrics.crystallm_metric import is_valid
 from ppmat.metrics.crystallm_metric import is_valid_structure
 from ppmat.models import MODEL_REGISTRY
 from ppmat.models import CrystaLLM
 from ppmat.models import build_model
 from ppmat.models import build_model_from_name
-from ppmat.models.crystallm.cif import extract_data_formula
-from ppmat.models.crystallm.cif import extract_formula_nonreduced
-from ppmat.models.crystallm.cif import extract_formula_units
-from ppmat.models.crystallm.cif import extract_numeric_property
-from ppmat.models.crystallm.cif import extract_space_group_symbol
-from ppmat.models.crystallm.cif import extract_volume
-from ppmat.models.crystallm.cif import is_valid
-from ppmat.models.crystallm.cif import replace_symmetry_operators
-from ppmat.models.crystallm.preprocess import augment_cif
-from ppmat.models.crystallm.preprocess import clean_cif
-from ppmat.models.crystallm.preprocess import preprocess_cifs
-from ppmat.models.crystallm.preprocess import symmetrize_cif
-from ppmat.models.crystallm.preprocess import tokenize_cifs
 from ppmat.models.crystallm.tokenizer import ATOMS
 from ppmat.models.crystallm.tokenizer import DIGITS
 from ppmat.models.crystallm.tokenizer import EXTENDED_KEYWORDS
@@ -73,6 +66,13 @@ from ppmat.models.crystallm.tokenizer import UNK_TOKEN
 from ppmat.models.crystallm.tokenizer import CIFTokenizer
 from ppmat.optimizer import build_optimizer
 from ppmat.utils import download
+from ppmat.utils.cif import extract_data_formula
+from ppmat.utils.cif import extract_formula_nonreduced
+from ppmat.utils.cif import extract_formula_units
+from ppmat.utils.cif import extract_numeric_property
+from ppmat.utils.cif import extract_space_group_symbol
+from ppmat.utils.cif import extract_volume
+from ppmat.utils.cif import replace_symmetry_operators
 from ppmat.vocab import build_vocab
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -580,19 +580,6 @@ def test_replace_symmetry_operators():
     assert len(block["_symmetry_equiv_pos_as_xyz"]) == 192
 
 
-def test_is_valid():
-    assert is_valid(SI_CIF)
-    assert not is_valid(SI_CIF.replace("data_Si8", "data_Ge8"))
-    assert not is_valid(SI_CIF.replace("5.4300", "2.0000"))
-    assert not is_valid(
-        SI_CIF.replace("_cell_angle_alpha 90.0000", "_cell_angle_alpha 5.0000")
-    )
-    # A symbol written with a space, "P 1", matches the "P1" the symmetry
-    # analyzer reports; "P -1" does not.
-    assert is_valid(SI_P1_CIF)
-    assert not is_valid(SI_P1_CIF.replace("'P 1'", "'P -1'"))
-
-
 # ---------------------------------------------------------------------------
 # Datasets
 # ---------------------------------------------------------------------------
@@ -811,7 +798,7 @@ def test_token_dataset_converts_csv_and_caches(tmp_path, vocab):
 
 
 # ---------------------------------------------------------------------------
-# Preprocessing chain
+# Preprocessing
 # ---------------------------------------------------------------------------
 
 # Symmetrized CIF from the Perov-5 test set (material 3961), as published.
@@ -1251,6 +1238,19 @@ def test_post_process():
     assert cif.endswith(
         "_atom_site_type_symbol" + tail.partition("_atom_site_type_symbol")[2]
     )
+
+
+def test_is_valid():
+    assert is_valid(SI_CIF)
+    assert not is_valid(SI_CIF.replace("data_Si8", "data_Ge8"))
+    assert not is_valid(SI_CIF.replace("5.4300", "2.0000"))
+    assert not is_valid(
+        SI_CIF.replace("_cell_angle_alpha 90.0000", "_cell_angle_alpha 5.0000")
+    )
+    # A symbol written with a space, "P 1", matches the "P1" the symmetry
+    # analyzer reports; "P -1" does not.
+    assert is_valid(SI_P1_CIF)
+    assert not is_valid(SI_P1_CIF.replace("'P 1'", "'P -1'"))
 
 
 def test_valid_rate(tmp_path):

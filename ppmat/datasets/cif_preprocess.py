@@ -34,8 +34,8 @@ import numpy as np
 from pymatgen.core import Structure
 from pymatgen.io.cif import CifWriter
 
-from ppmat.models.crystallm import cif
 from ppmat.models.crystallm.tokenizer import CIFTokenizer
+from ppmat.utils import cif
 from ppmat.utils import logger
 
 DATA_TOKEN = "data_"
