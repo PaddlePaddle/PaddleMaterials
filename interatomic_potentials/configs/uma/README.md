@@ -82,7 +82,7 @@ Separate scalar and L=1 heads predict energies and forces.
             <td nowrap="nowrap">8 × RTX 3090</td>
             <td nowrap="nowrap">2 h 56 min</td>
             <td nowrap="nowrap"><a href="uma_oc20_200k_s2ef.yaml">uma_oc20_200k_s2ef</a></td>
-            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma_oc20_200k_s2ef.zip">checkpoint | log</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_oc20_200k_s2ef.zip">checkpoint | log</a></td>
         </tr>
         <tr>
             <td nowrap="nowrap">uma_omat24_r500</td>
@@ -93,7 +93,7 @@ Separate scalar and L=1 heads predict energies and forces.
             <td nowrap="nowrap">8 × RTX 3090</td>
             <td nowrap="nowrap">5 h 15 min</td>
             <td nowrap="nowrap"><a href="uma_omat24_r500.yaml">uma_omat24_r500</a></td>
-            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma_omat24_r500.zip">checkpoint | log</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/uma/uma_omat24_r500.zip">checkpoint | log</a></td>
         </tr>
     </tbody>
 </table>
