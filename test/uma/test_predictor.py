@@ -30,7 +30,7 @@ from ppmat.utils import download
 
 ROOT = Path(__file__).resolve().parents[2]
 CIF_FILE = ROOT / "interatomic_potentials/example_data/cifs/mp-18767-LiMnO2.cif"
-MODEL_NAMES = ["uma_omat24_r500_s2ef", "uma_oc20_200k_s2ef"]
+MODEL_NAMES = ["uma_omat24_r500", "uma_oc20_200k_s2ef"]
 
 
 @pytest.fixture(autouse=True)

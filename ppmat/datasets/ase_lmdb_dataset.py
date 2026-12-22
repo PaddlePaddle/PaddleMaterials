@@ -353,12 +353,37 @@ class ASELMDBDataset(Dataset):
 
 
 class OMat24Dataset(ASELMDBDataset):
-    """OMat24 materials data with energy and atomic force labels.
+    """OMat24 inorganic crystal structures with energy and atomic force labels.
 
-    The release contains train/val archives for the AIMD and rattled subsets,
-    separate sAlex train/val archives, and a 1M archive containing train/val/test.
-    The default rattled-500 partition has 6,922,197 training and 71,522 validation
-    structures. All releases use the ASE-LMDB format described above.
+    Source: https://huggingface.co/datasets/facebook/OMAT24
+    Paper: https://arxiv.org/abs/2410.12771
+
+    The full release contains 11 AIMD/rattled subsets. sAlex is derived from
+    Alexandria for fine-tuning; 1M (251210) provides a smaller train/val/test
+    release. Counts are records in the original archives:
+
+    | Release          | Train       | Validation | Test   |
+    |------------------|-------------|------------|--------|
+    | OMat24 (11 sets) | 100,824,585 | 1,025,361  | -      |
+    | sAlex            | 10,447,765  | 553,218    | -      |
+    | 1M (251210)      | 1,009,850   | 107,732    | 53,727 |
+
+    Per-subset counts are in interatomic_potentials/configs/uma/README.md.
+    Downloads use the BCE base URL in ``url``, with ``<subset>/<split>.tar.gz``
+    or ``1M/omat24_1M_251210.tar.gz``. Each archive is verified by MD5.
+    ASE-LMDB shards contain these fields, where N is the number of atoms:
+
+    | Field       | Shape  | Meaning / unit                  |
+    |-------------|--------|---------------------------------|
+    | numbers     | (N,)   | Atomic numbers                  |
+    | positions   | (N, 3) | Cartesian coordinates, angstrom |
+    | cell        | (3, 3) | Lattice vectors, angstrom       |
+    | pbc         | (3,)   | Periodic boundary conditions    |
+    | energy      | scalar | Total energy, eV                |
+    | forces      | (N, 3) | Atomic forces, eV/angstrom       |
+
+    Energy and force labels are returned as float32 arrays. Structure and graph
+    conversion follow ASELMDBDataset.
 
     Args:
         path: Local shard, subset directory, or split directory containing
