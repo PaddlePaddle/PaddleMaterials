@@ -88,8 +88,6 @@ python property_prediction/train.py -c property_prediction/configs/gegnn/gegnn_b
 
 ### Prediction
 
-The [example CSV](../../example_data/binary_mixtures.csv) contains `smiles1`, `smiles2` and `x1`. Predictions are saved to `results/result.csv` as `ln_gamma1` and `ln_gamma2`.
-
 ```bash
 # Published checkpoints
 python property_prediction/predict.py --model_name=gegnn_binary_activity_1edge --input_format=mixture_csv --input_path=property_prediction/example_data/binary_mixtures.csv
@@ -112,5 +110,3 @@ python property_prediction/predict.py --config_path=property_prediction/configs/
   doi={10.1039/D4SC04554H}
 }
 ```
-
-Architecture image: [Rittig and Mitsos, Figure 1](https://arxiv.org/html/2407.18372v1#S2.F1) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
