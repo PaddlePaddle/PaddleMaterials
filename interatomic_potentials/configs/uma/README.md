@@ -17,25 +17,26 @@ Original UMA framework ([paper, Figure 2](https://arxiv.org/html/2506.23971v1#S2
 crystal structures from perturbed geometries, molecular dynamics and structural
 relaxations. `OMat24Dataset` supports all 11 AIMD/rattled subsets, the
 Alexandria-derived `sAlex` fine-tuning data, and the `1M` release (251210).
-The supplied configurations and reported results use OMat24 `rattled-500`
-and OC20 S2EF. Counts below refer to records in the released archives.
+Configurations are provided for every subset listed below. Reported results
+use OMat24 `rattled-500` and OC20 S2EF. Counts refer to records in the released
+archives.
 
 | Dataset / subset | Train | Validation | Test |
 | :-- | --: | --: | --: |
 | OC20 `train_200K` / `val_id` | 200,000 | 25,000 | — |
-| `aimd-from-PBE-1000-npt` | 21,269,486 | 212,737 | — |
-| `aimd-from-PBE-1000-nvt` | 20,256,650 | 205,165 | — |
-| `aimd-from-PBE-3000-npt` | 6,076,290 | 62,130 | — |
-| `aimd-from-PBE-3000-nvt` | 7,839,846 | 79,977 | — |
-| `rattled-1000-subsampled` | 3,879,741 | 39,785 | — |
-| `rattled-1000` | 11,388,510 | 117,004 | — |
-| `rattled-300-subsampled` | 3,464,007 | 35,579 | — |
-| `rattled-300` | 6,319,139 | 65,235 | — |
-| `rattled-500-subsampled` | 3,975,416 | 41,021 | — |
-| `rattled-500` | 6,922,197 | 71,522 | — |
-| `rattled-relax` | 9,433,303 | 95,206 | — |
-| `sAlex` | 10,447,765 | 553,218 | — |
-| `1M` (251210) | 1,009,850 | 107,732 | 53,727 |
+| [`aimd-from-PBE-1000-npt`](uma_omat24_aimd_from_pbe_1000_npt.yaml) | 21,269,486 | 212,737 | — |
+| [`aimd-from-PBE-1000-nvt`](uma_omat24_aimd_from_pbe_1000_nvt.yaml) | 20,256,650 | 205,165 | — |
+| [`aimd-from-PBE-3000-npt`](uma_omat24_aimd_from_pbe_3000_npt.yaml) | 6,076,290 | 62,130 | — |
+| [`aimd-from-PBE-3000-nvt`](uma_omat24_aimd_from_pbe_3000_nvt.yaml) | 7,839,846 | 79,977 | — |
+| [`rattled-1000-subsampled`](uma_omat24_rattled_1000_subsampled.yaml) | 3,879,741 | 39,785 | — |
+| [`rattled-1000`](uma_omat24_rattled_1000.yaml) | 11,388,510 | 117,004 | — |
+| [`rattled-300-subsampled`](uma_omat24_rattled_300_subsampled.yaml) | 3,464,007 | 35,579 | — |
+| [`rattled-300`](uma_omat24_rattled_300.yaml) | 6,319,139 | 65,235 | — |
+| [`rattled-500-subsampled`](uma_omat24_rattled_500_subsampled.yaml) | 3,975,416 | 41,021 | — |
+| [`rattled-500`](uma_omat24_r500.yaml) | 6,922,197 | 71,522 | — |
+| [`rattled-relax`](uma_omat24_rattled_relax.yaml) | 9,433,303 | 95,206 | — |
+| [`sAlex`](uma_omat24_salex.yaml) | 10,447,765 | 553,218 | — |
+| [`1M`](uma_omat24_1m.yaml) (251210) | 1,009,850 | 107,732 | 53,727 |
 
 Data are stored as ASE-LMDB shards with atomic numbers, Cartesian positions,
 lattice vectors and periodic boundary conditions. This implementation reads
@@ -48,8 +49,8 @@ validation archives are mirrored under
 The `1M` archive is
 [omat24_1M_251210.tar.gz](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/OMat24/1M/omat24_1M_251210.tar.gz)
 and contains train/val/test directories. Local split directories load all nested
-ASE-LMDB shards. The supplied OMat24 configuration evaluates on `val`;
-`split: test` is supported only with `subset: 1M`.
+ASE-LMDB shards. The OMat24 configurations evaluate on `val`; the `1M`
+configuration also evaluates on `test`.
 
 ## Models
 
