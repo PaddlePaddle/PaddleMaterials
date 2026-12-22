@@ -303,6 +303,20 @@ python structure_generation/train.py -c structure_generation/configs/mattergen/m
 ```
 
 ### Sample
+
+The 13 non-CSP MP20/Alex-MP20 configurations use `Sample.metrics: SUMMetric`,
+including the conditional variants. It reports S.U.N. quality against the
+MP2020 reference; it does not measure whether each requested property condition
+was achieved. `mattergen_mp20_csp` retains `CSPMetric` for structure matching.
+
+The default `reference_name: mattergen_mp2020` downloads the reference on first
+use, sharing its verified unpacked cache under `~/.paddlemat/assets`
+(`PADDLEMATERIALS_ASSET_HOME` overrides this directory). Set `reference_path`
+to a trusted local `.gz` or LMDB file to use it instead.
+
+Registered model packages may predate these local configurations, so the
+`--model_name` evaluation example below supplies the metric overrides explicitly.
+
 ```bash
 # This command is used to predict the crystal structure using a trained model.
 # Mode 1: Use a pre-trained model (downloads automatically).
@@ -315,12 +329,16 @@ python structure_generation/sample.py --model_name='mattergen_mp20' --weights_na
 python structure_generation/sample.py --config_path='structure_generation/configs/mattergen/mattergen_mp20.yaml' --checkpoint_path='./output/mattergen_mp20/checkpoints/latest.pdparams' --output_path='result_mattergen_mp20/' --mode='by_num_atoms' --num_atoms=4
 python structure_generation/sample.py --config_path='structure_generation/configs/mattergen/mattergen_mp20.yaml' --checkpoint_path='./output/mattergen_mp20/checkpoints/latest.pdparams' --output_path='result_mattergen_mp20/' --mode='by_dataloader'
 
+# S.U.N. evaluation
+python structure_generation/sample.py --model_name='mattergen_mp20' --weights_name='latest.pdparams' --output_path='result_mattergen_mp20/' --mode='compute_metric' Sample.data.dataset.__init_params__.total_num=1000 Sample.metrics.__class_name__=SUMMetric Sample.metrics.__init_params__.reference_name='mattergen_mp2020'
+python structure_generation/sample.py --config_path='structure_generation/configs/mattergen/mattergen_mp20.yaml' --checkpoint_path='./output/mattergen_mp20/checkpoints/latest.pdparams' --output_path='result_mattergen_mp20/' --mode='compute_metric' Sample.data.dataset.__init_params__.total_num=1000
+
 # mp20 dataset, crystal structure prediction: one structure per test composition
-# Mode 1: pre-trained model, using the test set in the config
+# Mode 1: pre-trained model
 python structure_generation/sample.py --model_name='mattergen_mp20_csp' --weights_name='best.pdparams' --output_path='result_mattergen_mp20_csp/' --mode='by_dataloader'
-# Mode 2: custom config + checkpoint, with your own composition CSV
+# Mode 2: custom config + checkpoint
 python structure_generation/sample.py --config_path='structure_generation/configs/mattergen/mattergen_mp20_csp.yaml' --checkpoint_path='./output/mattergen_mp20_csp/checkpoints/best.pdparams' --input_path='path/to/your.csv' --output_path='result_mattergen_mp20_csp/' --mode='by_dataloader'
-# Evaluation: generate for the test set and report match rate and RMS distance
+# CSP evaluation
 python structure_generation/sample.py --model_name='mattergen_mp20_csp' --weights_name='best.pdparams' --output_path='result_mattergen_mp20_csp/' --mode='compute_metric'
 
 # mp20 dataset, with chemical system constraints
