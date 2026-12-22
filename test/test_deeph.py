@@ -454,6 +454,31 @@ class TestDeepH(unittest.TestCase):
                 **config, split="train", split_file="split.json"
             )
             self.assertEqual(len(relative), 1)
+            downloaded_root = os.path.join(tmpdir, "downloaded", "graphene")
+            os.makedirs(downloaded_root)
+            os.symlink(config["path"], os.path.join(downloaded_root, "processed"))
+            with open(os.path.join(downloaded_root, "split.json"), "w") as file:
+                json.dump({"train": ["sample"], "val": [], "test": []}, file)
+            with mock.patch(
+                "ppmat.datasets.hamiltonian_dataset.download.get_datasets_path_from_url",
+                return_value=os.path.join(tmpdir, "downloaded", "graphene_split"),
+            ) as downloader:
+                downloaded = HamiltonianDataset(
+                    **{**config, "path": os.path.join(tmpdir, "missing", "processed")},
+                    split="train",
+                    split_file="split.json",
+                )
+                downloader.assert_called_once_with(
+                    HamiltonianDataset.url, HamiltonianDataset.md5
+                )
+            self.assertEqual(len(downloaded), 1)
+            self.assertEqual(
+                downloaded.path, os.path.join(downloaded_root, "processed")
+            )
+            np.testing.assert_array_equal(
+                DeepHCollator._graph_to_data(downloaded[0])["label"],
+                DeepHCollator._graph_to_data(dataset[0])["label"],
+            )
             with mock.patch.object(
                 HamiltonianDataset,
                 "read_property_data",

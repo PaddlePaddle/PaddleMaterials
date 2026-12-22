@@ -20,19 +20,9 @@ The Graphene benchmark contains 450 carbon structures with the
 vectors, atomic positions, species, orbital metadata, local rotations, and
 Hamiltonian matrix blocks.
 
-| Dataset | Training | Validation | Test | Download |
-| --- | --- | --- | --- | --- |
-| Graphene | 270 | 90 | 90 | [Dataset](https://git.aistudio.baidu.com/api/v1/repos/beluga/DeepH-PaddleMaterials/media/packages%2Fdeeph_graphene_dataset.zip) |
-
-Download and extract the dataset to `data/deeph` before training:
-
-```bash
-mkdir -p data/deeph
-unzip deeph_graphene_dataset.zip -d data/deeph
-```
-
-The archive provides `graphene/processed` and `graphene/graphene_split.json`.
-The fixed partition is read from the dataset, independently of the checkpoint.
+| Dataset | Training | Validation | Test |
+| --- | --- | --- | --- |
+| Graphene | 270 | 90 | 90 |
 
 ## Model
 
@@ -76,13 +66,13 @@ python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph
 ### Validation
 
 ```bash
-python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph_graphene.yaml Global.do_train=False Global.do_eval=True Global.do_test=False Trainer.pretrained_model_path=deeph_graphene/checkpoints/best.pdparams
+python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph_graphene.yaml Global.do_train=False Global.do_eval=True Global.do_test=False Trainer.pretrained_model_path=https://paddle-org.bj.bcebos.com/paddlematerials/datasets/Hamiltonian/graphene.zip
 ```
 
 ### Testing
 
 ```bash
-python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph_graphene.yaml Global.do_train=False Global.do_eval=False Global.do_test=True Trainer.pretrained_model_path=deeph_graphene/checkpoints/best.pdparams
+python electronic_structure/train.py -c electronic_structure/configs/deeph/deeph_graphene.yaml Global.do_train=False Global.do_eval=False Global.do_test=True Trainer.pretrained_model_path=https://paddle-org.bj.bcebos.com/paddlematerials/datasets/Hamiltonian/graphene.zip
 ```
 
 Add `Execution.backend=static` or `Execution.backend=cinn` for static or CINN evaluation.
@@ -94,7 +84,7 @@ Add `Execution.backend=static` or `Execution.backend=cinn` for static or CINN ev
 python electronic_structure/predict_hamiltonian.py --model_name deeph_graphene --input_path electronic_structure/example_data/graphene.cif --input_format cif --orbital_counts 13,13 --output_path rh_pred.npz
 
 # Custom checkpoint with processed geometry and DFT local frames.
-python electronic_structure/predict_hamiltonian.py --config_path electronic_structure/configs/deeph/deeph_graphene.yaml --checkpoint_path deeph_graphene/checkpoints/best.pdparams --input_path data/deeph/graphene/processed/1000 --input_format processed --output_path rh_pred.npz
+python electronic_structure/predict_hamiltonian.py --config_path electronic_structure/configs/deeph/deeph_graphene.yaml --checkpoint_path https://paddle-org.bj.bcebos.com/paddlematerials/datasets/Hamiltonian/graphene.zip --input_path data/deeph/graphene/processed/1000 --input_format processed --output_path rh_pred.npz
 ```
 
 CIF prediction builds periodic radius edges and local frames from geometry.

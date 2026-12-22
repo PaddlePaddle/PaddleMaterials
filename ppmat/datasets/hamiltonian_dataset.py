@@ -27,6 +27,7 @@ from paddle.io import Dataset
 
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.models import build_graph_converter
+from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils.hamiltonian import basis_by_species
 from ppmat.utils.hamiltonian import build_orbital_mapping
@@ -46,6 +47,7 @@ class HamiltonianDataset(Dataset):
 
     Args:
         path: Directory containing sample folders with geometry and rc.npz.
+            If absent, the Graphene dataset is downloaded automatically.
         build_graph_cfg: Common graph-converter factory configuration.
         hamiltonian_cfg: ``basis_counts`` maps atomic numbers to basis sizes;
             values are checked against orbital_types.dat. ``orbital`` selects
@@ -57,6 +59,10 @@ class HamiltonianDataset(Dataset):
         split_file: Partition JSON, relative to the dataset root or absolute.
         include_hamiltonian: Read rh.npz labels; disable for inference.
     """
+
+    name = "graphene"
+    url = "https://github.com/Belugaaaa/PaddleMaterials/releases/download/deeph-graphene-v1.0.0/deeph_graphene_dataset.zip"
+    md5 = "0f8a77098cb9334214c6111f967e9afb"
 
     def __init__(
         self,
@@ -72,6 +78,10 @@ class HamiltonianDataset(Dataset):
         transforms=None,
     ):
         super().__init__()
+        if not osp.exists(path):
+            logger.message("The dataset is not found. Will download it now.")
+            root_path = download.get_datasets_path_from_url(self.url, self.md5)
+            path = osp.join(osp.dirname(root_path), self.name, "processed")
         self.path = path
         self.hamiltonian_cfg = dict(hamiltonian_cfg or {})
         self.orbital = self.hamiltonian_cfg.get("orbital")
