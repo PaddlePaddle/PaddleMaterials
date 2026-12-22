@@ -30,7 +30,7 @@ from ppmat.utils import download
 
 ROOT = Path(__file__).resolve().parents[2]
 CIF_FILE = ROOT / "interatomic_potentials/example_data/cifs/mp-18767-LiMnO2.cif"
-MODEL_NAMES = ["uma_omat24_r500", "uma_oc20_200k_s2ef"]
+MODEL_NAMES = ["uma_omat24_r500_s2ef", "uma_oc20_200k_s2ef"]
 
 
 @pytest.fixture(autouse=True)
@@ -43,8 +43,8 @@ def cpu_device():
         paddle.set_device(previous)
 
 
-@pytest.fixture
-def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
+@pytest.fixture(params=[False, True], ids=["model_filename", "different_filename"])
+def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch, request):
     weights_cache = tmp_path / "weights"
     weights_cache.mkdir()
     monkeypatch.setattr(download, "WEIGHTS_HOME", str(weights_cache))
@@ -56,10 +56,13 @@ def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
     packages = {}
     graph_cfg["__init_params__"]["cutoff"] = small_uma.cutoff
     for index, name in enumerate(MODEL_NAMES):
-        filename = MODEL_REGISTRY[name].rsplit("/", 1)[-1]
-        package_name = Path(filename).stem
+        url = MODEL_REGISTRY[name]
+        if request.param:
+            url = url.removesuffix(".zip") + "_archive.zip"
+            monkeypatch.setitem(MODEL_REGISTRY, name, url)
+        filename = url.rsplit("/", 1)[-1]
         with zipfile.ZipFile(weights_cache / filename, "w") as archive:
-            directory = tmp_path / package_name
+            directory = tmp_path / name
             directory.mkdir()
             config = {
                 "Model": {
@@ -74,9 +77,9 @@ def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
                 },
                 "Predict": {"graph_converter": graph_cfg, "eval_with_no_grad": True},
             }
-            config_path = directory / f"{package_name}.yaml"
+            config_path = directory / f"{name}.yaml"
             OmegaConf.save(OmegaConf.create(config), config_path)
-            archive.write(config_path, f"{package_name}/{config_path.name}")
+            archive.write(config_path, f"{name}/{config_path.name}")
             states = {}
             for filename, offset in [("best.pdparams", 0), ("latest.pdparams", 10)]:
                 state = {
@@ -87,7 +90,7 @@ def cached_model_packages(tmp_path, small_uma, graph_cfg, monkeypatch):
                 )
                 path = directory / filename
                 paddle.save(state, str(path))
-                archive.write(path, f"{package_name}/{filename}")
+                archive.write(path, f"{name}/{filename}")
                 states[filename] = state
             packages[name] = (directory, states)
     return packages

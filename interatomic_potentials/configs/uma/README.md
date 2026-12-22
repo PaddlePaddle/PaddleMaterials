@@ -118,7 +118,7 @@ Use a registered model package:
 
 ```bash
 python interatomic_potentials/predict.py \
-  --model_name=uma_omat24_r500 \
+  --model_name=uma_omat24_r500_s2ef \
   --input_format=cif \
   --input_path=interatomic_potentials/example_data/cifs/
 ```
