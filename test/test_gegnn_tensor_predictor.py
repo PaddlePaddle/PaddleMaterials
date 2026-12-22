@@ -22,10 +22,11 @@ import numpy as np
 import paddle
 import pgl
 
+from ppmat.models.common.cinn import compile_cinn
 from ppmat.models.gegnn import GEGNNBinary
 
 GEGNNTensorPredictor = runpy.run_path(
-    str(Path(__file__).resolve().parents[1] / "tests/benchmark_gegnn_cinn.py")
+    str(Path(__file__).resolve().parents[1] / "benchmark/cinn/benchmark_gegnn.py")
 )["GEGNNTensorPredictor"]
 
 
@@ -82,15 +83,37 @@ class TestGEGNNTensorPredictor(unittest.TestCase):
     @unittest.skipUnless(
         os.environ.get("GEGNN_TEST_CINN") == "1", "Optional GPU CINN check"
     )
+    def test_compiled_training_matches_eager(self):
+        paddle.set_device("gpu:0")
+        paddle.seed(2021)
+        model = GEGNNBinary(hidden_dim=8, mlp_activation="softplus")
+        eager = GEGNNTensorPredictor(model)
+        eager.train()
+        compiled = compile_cinn(copy.deepcopy(eager), full_graph=True)
+        inputs = eager.pack(batch())
+        inputs["target"] = paddle.zeros([2, 2])
+        expected = eager(inputs)
+        actual = compiled(inputs)
+        expected.backward()
+        actual.backward()
+        np.testing.assert_allclose(
+            actual.numpy(), expected.numpy(), rtol=1e-4, atol=1e-5
+        )
+        for a, b in zip(eager.parameters(), compiled.parameters()):
+            np.testing.assert_allclose(
+                b.grad.numpy(), a.grad.numpy(), rtol=1e-4, atol=1e-5
+            )
+
+    @unittest.skipUnless(
+        os.environ.get("GEGNN_TEST_CINN") == "1", "Optional GPU CINN check"
+    )
     def test_compiled_inputs_do_not_freeze_composition_or_features(self):
         paddle.set_device("gpu:0")
         model = GEGNNBinary(hidden_dim=8, mlp_activation="softplus")
         model.eval()
         eager = GEGNNTensorPredictor(model)
         eager.eval()
-        compiled = paddle.jit.to_static(
-            copy.deepcopy(eager), full_graph=True, backend="CINN"
-        )
+        compiled = compile_cinn(copy.deepcopy(eager), full_graph=True)
         inputs = eager.pack(batch())
         for variant in range(3):
             if variant == 1:

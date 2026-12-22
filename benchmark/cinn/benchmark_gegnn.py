@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Measure GE-GNN tensor-adapter inference; excludes preprocessing and compilation."""
+"""Compare eager and CINN training and inference on matched GE-GNN batches."""
 import argparse
 import copy
 import hashlib
@@ -27,6 +27,9 @@ from omegaconf import OmegaConf
 
 from ppmat.datasets import build_dataloader
 from ppmat.models import build_model
+from ppmat.models import build_model_from_name
+from ppmat.models.common.cinn import compile_cinn
+from ppmat.optimizer import build_optimizer
 from ppmat.vocab import build_vocab
 
 
@@ -97,6 +100,9 @@ class GEGNNTensorPredictor(paddle.nn.Layer):
                 flat[key + "_node_features"],
                 flat[key + "_graph_node_id"],
             )
+        if self.training:
+            data[self.model.property_name] = flat["target"]
+            return self.model(data, return_prediction=False)["loss_dict"]["loss"]
         return self.model(data, return_loss=False)["pred_dict"][
             self.model.property_name
         ]
@@ -114,33 +120,109 @@ def measure(model, inputs, repeats, groups):
     return durations
 
 
+def train_steps(config, vocab, args):
+    """Replay identical batches from a single initialization on both backends."""
+    dataset = copy.deepcopy(config["Dataset"]["train"])
+    dataset["sampler"]["__init_params__"].update(
+        batch_size=args.train_batch_size, shuffle=False
+    )
+    loader = build_dataloader(dataset, vocab=vocab)
+    initial = GEGNNTensorPredictor(build_model(config["Model"], vocab=vocab))
+    initial.train()
+    batches = []
+    iterator = iter(loader)
+    for _ in range(args.train_batches):
+        batch = next(iterator)
+        inputs = initial.pack(batch)
+        inputs["target"] = paddle.to_tensor(batch[initial.model.property_name])
+        batches.append(inputs)
+
+    directory = args.output_dir / "train_log"
+    directory.mkdir(parents=True, exist_ok=True)
+    losses = {}
+    for name in ("dy", "cinn"):
+        layer = copy.deepcopy(initial)
+        if name == "cinn":
+            layer = compile_cinn(layer, full_graph=True)
+        optimizer, _ = build_optimizer(
+            config["Optimizer"], layer, config["Trainer"]["max_epochs"], len(loader)
+        )
+        losses[name] = []
+        with (directory / f"{name}.log").open("w") as log:
+            for step in range(args.train_steps):
+                inputs = batches[step % len(batches)]
+                paddle.device.synchronize()
+                start = time.perf_counter()
+                optimizer.clear_grad()
+                loss = layer(inputs)
+                loss.backward()
+                optimizer.step()
+                paddle.device.synchronize()
+                elapsed = time.perf_counter() - start
+                value = loss.item()
+                if not np.isfinite(value):
+                    raise RuntimeError(f"{name} step {step + 1}: non-finite loss")
+                losses[name].append(value)
+                print(
+                    f"step={step + 1} loss={value:.10g} seconds={elapsed:.8f}",
+                    file=log,
+                    flush=True,
+                )
+    return float(np.max(np.abs(np.subtract(losses["dy"], losses["cinn"]))))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--config_path",
         default="property_prediction/configs/gegnn/gegnn_binary_activity.yaml",
     )
-    parser.add_argument("--checkpoint_path", required=True)
-    parser.add_argument("--output_path", default="gegnn_cinn_benchmark.json")
+    parser.add_argument("--checkpoint_path", type=Path)
+    parser.add_argument("--output_dir", type=Path, default=Path("output/gegnn/scripts"))
+    parser.add_argument("--train_steps", type=int, default=0)
+    parser.add_argument("--train_batch_size", type=int, default=32)
+    parser.add_argument("--train_batches", type=int, default=1)
+    parser.add_argument("--output_path", type=Path)
     parser.add_argument("--batch_sizes", type=int, nargs="+", default=[1, 2, 8, 32])
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--repeats", type=int, default=30)
     parser.add_argument("--groups", type=int, default=5)
     args = parser.parse_args()
-    if min(args.batch_sizes + [args.warmup, args.repeats, args.groups]) <= 0:
+    if (
+        args.train_steps < 0
+        or min(
+            args.batch_sizes
+            + [
+                args.warmup,
+                args.repeats,
+                args.groups,
+                args.train_batch_size,
+                args.train_batches,
+            ]
+        )
+        <= 0
+    ):
         parser.error("Batch sizes and timing counts must be positive.")
     paddle.set_device("gpu:0")
     config = OmegaConf.to_container(OmegaConf.load(args.config_path), resolve=True)
     vocab = build_vocab(config.get("Vocabulary"))
-    model = build_model(config["Model"], vocab=vocab)
-    model.set_state_dict(paddle.load(args.checkpoint_path))
+    paddle.seed(config["Trainer"]["seed"])
+    directory = args.output_dir / "infer_log"
+    directory.mkdir(parents=True, exist_ok=True)
+    output_path = args.output_path or directory / "comparison.json"
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    if args.checkpoint_path:
+        model = build_model(config["Model"], vocab=vocab)
+        model.set_state_dict(paddle.load(str(args.checkpoint_path)))
+        checkpoint = hashlib.sha256(args.checkpoint_path.read_bytes()).hexdigest()
+    else:
+        checkpoint = "gegnn_binary_activity_1edge"
+        model, _ = build_model_from_name(checkpoint)
     model.eval()
     eager = GEGNNTensorPredictor(model)
     eager.eval()
     # to_static mutates the Layer: independent copies are essential for timing.
-    compiled = paddle.jit.to_static(
-        copy.deepcopy(eager), full_graph=True, backend="CINN"
-    )
+    compiled = compile_cinn(copy.deepcopy(eager), full_graph=True)
     report = {
         "scope": (
             "Inference microbenchmark; excludes data loading, packing, transfer "
@@ -148,15 +230,21 @@ def main():
         ),
         "paddle": paddle.__version__,
         "device": paddle.device.cuda.get_device_name(),
-        "checkpoint_sha256": hashlib.sha256(
-            Path(args.checkpoint_path).read_bytes()
-        ).hexdigest(),
+        "checkpoint": checkpoint,
+        "seed": config["Trainer"]["seed"],
         "warmup": args.warmup,
         "repeats": args.repeats,
         "groups": args.groups,
         "independent_layer_copies": True,
         "cases": [],
     }
+    if args.train_steps:
+        report["training"] = {
+            "steps": args.train_steps,
+            "batch_size": args.train_batch_size,
+            "batches": args.train_batches,
+            "max_abs_loss_difference": train_steps(config, vocab, args),
+        }
     for size in args.batch_sizes:
         dataset = copy.deepcopy(config["Dataset"]["val"])
         dataset["sampler"]["__init_params__"]["batch_size"] = size
@@ -173,7 +261,18 @@ def main():
         first_call = time.perf_counter() - start
         adapter_error = float(np.max(np.abs(adapted - reference)))
         error = float(np.max(np.abs(actual - reference)))
-        if not np.isfinite(actual).all() or adapter_error > 1e-6 or error > 1e-4:
+        np.savez(
+            directory / f"batch_{size}.npz",
+            **{k: v.numpy() for k, v in inputs.items()},
+            dy=adapted,
+            cinn=actual,
+            reference=reference,
+        )
+        if (
+            not np.isfinite([adapter_error, error]).all()
+            or adapter_error > 1e-6
+            or error > 1e-4
+        ):
             raise RuntimeError(
                 f"Prediction mismatch: adapter={adapter_error}, CINN={error}"
             )
@@ -196,7 +295,7 @@ def main():
         }
         report["cases"].append(case)
         print(json.dumps(case), flush=True)
-        Path(args.output_path).write_text(json.dumps(report, indent=2) + "\n")
+        output_path.write_text(json.dumps(report, indent=2) + "\n")
 
 
 if __name__ == "__main__":
