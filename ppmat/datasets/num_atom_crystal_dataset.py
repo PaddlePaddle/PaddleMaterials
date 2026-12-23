@@ -13,7 +13,11 @@
 # limitations under the License.
 
 
+from __future__ import annotations
+
 import numbers
+from typing import Callable
+from typing import Optional
 
 import numpy as np
 import paddle
@@ -26,11 +30,14 @@ from ppmat.utils import paddle_aux  # noqa
 class NumAtomsCrystalDataset(paddle.io.Dataset):
     def __init__(
         self,
-        total_num,
-        formula=None,
-        dist_name="ALEX_MP_20",
-        prop_names=None,
-        prop_values=None,
+        total_num: int,
+        formula: Optional[str] = None,
+        dist_name: str = "ALEX_MP_20",
+        prop_names: Optional[list[str]] = None,
+        prop_values: Optional[list] = None,
+        num_atoms: Optional[int] = None,
+        transforms: Optional[Callable] = None,
+        **kwargs,
     ):
         super().__init__()
 
@@ -42,17 +49,21 @@ class NumAtomsCrystalDataset(paddle.io.Dataset):
         else:
             self.chem_list = None
 
-            assert dist_name in NUM_ATOMS_DISTRIBUTIONS
-            distribution = NUM_ATOMS_DISTRIBUTIONS.get(dist_name)
-            self.distribution = distribution
+            if num_atoms is not None:
+                self.num_atoms = np.full(total_num, num_atoms, dtype="int64")
+            else:
+                assert dist_name in NUM_ATOMS_DISTRIBUTIONS
+                distribution = NUM_ATOMS_DISTRIBUTIONS.get(dist_name)
+                self.distribution = distribution
 
-            self.num_atoms = np.random.choice(
-                list(self.distribution.keys()),
-                size=total_num,
-                p=list(self.distribution.values()),
-            )
+                self.num_atoms = np.random.choice(
+                    list(self.distribution.keys()),
+                    size=total_num,
+                    p=list(self.distribution.values()),
+                )
         self.prop_names = prop_names
         self.prop_values = prop_values
+        self.transforms = transforms
         if prop_names is not None and prop_values is not None:
             assert len(prop_names) == len(prop_values)
             self.prop_flag = True
@@ -70,7 +81,7 @@ class NumAtomsCrystalDataset(paddle.io.Dataset):
     def __len__(self) -> int:
         return self.total_num
 
-    def __getitem__(self, index):
+    def __getitem__(self, index: int) -> dict:
         data = {}
         if self.chem_list is None:
             num_atom = self.num_atoms[index]
@@ -92,4 +103,4 @@ class NumAtomsCrystalDataset(paddle.io.Dataset):
                     data[prop_name] = np.array([prop_value]).astype("float32")
                 else:
                     data[prop_name] = prop_value
-        return data
+        return self.transforms(data) if self.transforms is not None else data

@@ -24,7 +24,7 @@ import pytest
 from cinn_workflow_harness import REPO_ROOT
 from omegaconf import OmegaConf
 
-from ppmat.datasets import MiADSamplingDataset
+from ppmat.datasets import NumAtomsCrystalDataset
 from ppmat.datasets import build_dataloader
 from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.datasets.custom_data_type import ConcatData
@@ -369,7 +369,7 @@ class TestMiADConfig:
         ]
         sample_config["dataset"]["__init_params__"]["total_num"] = 2
         sample_loader = build_dataloader(sample_config)
-        assert isinstance(sample_loader.dataset, MiADSamplingDataset)
+        assert isinstance(sample_loader.dataset, NumAtomsCrystalDataset)
         sample_batch = next(iter(sample_loader))
         np.testing.assert_array_equal(
             sample_batch["structure_array"]["num_atoms"].numpy(),

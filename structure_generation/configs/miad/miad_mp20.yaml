@@ -145,7 +145,7 @@ Dataset:
 Sample:
   data:
     dataset:
-      __class_name__: MiADSamplingDataset
+      __class_name__: NumAtomsCrystalDataset
       __init_params__:
         total_num: 16
         num_atoms: ${Global.mirage_num_atoms}
