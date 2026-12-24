@@ -1,0 +1,446 @@
+Global:
+  prim_eager_enabled: true
+  prim_backward_white_list:
+  - concat_grad
+  do_train: false
+  do_eval: false
+  do_test: false
+  label_names:
+  - energy_per_atom
+  - force
+  - stress
+  graph_converter:
+    __class_name__: SevenNetGraphConverter
+    __init_params__:
+      cutoff: 5.0
+      num_cpus: 1
+Trainer:
+  compute_metric_during_train: false
+  max_epochs: 300
+  seed: 1
+  output_dir: ./output/sevennet0_22may2024
+  save_freq: 50
+  log_freq: 20
+  eval_freq: 1
+  start_eval_epoch: 1
+  pretrained_model_path: ./sevennet0_22may2024/checkpoints/best.pdparams
+  pretrained_weight_name: null
+  resume_from_checkpoint: null
+  use_amp: false
+  amp_level: O1
+  eval_with_no_grad: false
+  gradient_accumulation_steps: 1
+  best_metric_indicator: eval_metric
+  name_for_best_metric: energy_per_atom
+  greater_is_better: false
+  metric_strategy_during_eval: step
+  use_visualdl: false
+  use_wandb: false
+  use_tensorboard: false
+Model:
+  __class_name__: SevenNet
+  __init_params__:
+    model_config:
+      act_gate:
+        e: silu
+        o: tanh
+      act_scalar:
+        e: silu
+        o: tanh
+      irreps_manual:
+      - 128x0e
+      - 128x0e+64x1e+32x2e
+      - 128x0e+64x1e+32x2e
+      - 128x0e+64x1e+32x2e
+      - 128x0e+64x1e+32x2e
+      - 128x0e
+      channel: 128
+      lmax: 2
+      lmax_edge: -1
+      lmax_node: -1
+      is_parity: false
+      radial_basis:
+        radial_basis_name: bessel
+        bessel_basis_num: 8
+      cutoff_function:
+        cutoff_function_name: XPLOR
+        cutoff_on: 4.5
+      cutoff: 5.0
+      num_convolution_layer: 5
+      weight_nn_hidden_neurons:
+      - 64
+      - 64
+      train_shift_scale: false
+      use_bias_in_linear: false
+      readout_as_fcn: false
+      readout_fcn_hidden_neurons: null
+      readout_fcn_activation: null
+      act_radial: silu
+      self_connection_type: linear
+      shift:
+      - 0.0
+      - -3.4711928367614746
+      - -0.748084306716919
+      - -3.465406656265259
+      - -4.820841312408447
+      - -7.997142791748047
+      - -8.363247871398926
+      - -7.713449478149414
+      - -7.38798713684082
+      - -4.940456867218018
+      - -0.028343621641397476
+      - -2.478358268737793
+      - -1.9404871463775635
+      - -5.098873138427734
+      - -7.922795295715332
+      - -6.935266017913818
+      - -4.610881805419922
+      - -3.0337817668914795
+      - -0.062381260097026825
+      - -2.3035261631011963
+      - -4.718993663787842
+      - -8.092315673828125
+      - -11.450897216796875
+      - -8.930752754211426
+      - -8.533308029174805
+      - -8.166463851928711
+      - -6.592105388641357
+      - -5.200830936431885
+      - -4.481304168701172
+      - -3.2942771911621094
+      - -1.3152729272842407
+      - -3.6433091163635254
+      - -4.5929365158081055
+      - -4.117848873138428
+      - -3.637556552886963
+      - -2.8656134605407715
+      - 6.428774356842041
+      - -2.2389283180236816
+      - -4.251867294311523
+      - -10.201663970947266
+      - -11.690712928771973
+      - -11.857104301452637
+      - -8.601030349731445
+      - -9.4061918258667
+      - -7.670011520385742
+      - -5.638541221618652
+      - -4.959107875823975
+      - -1.9257307052612305
+      - -0.715528130531311
+      - -2.6589741706848145
+      - -3.8260953426361084
+      - -3.3742752075195312
+      - -2.5673673152923584
+      - -1.9260271787643433
+      - 10.077010154724121
+      - -2.5487072467803955
+      - -4.8976521492004395
+      - -8.870661735534668
+      - -9.062216758728027
+      - -7.907835483551025
+      - -8.091907501220703
+      - -6.445637226104736
+      - -8.15458869934082
+      - -12.285914421081543
+      - -17.37331199645996
+      - -7.474608421325684
+      - -8.098759651184082
+      - -8.351905822753906
+      - -7.155619144439697
+      - -8.432514190673828
+      - -3.4562008380889893
+      - -7.775920391082764
+      - -12.388126373291016
+      - -13.572263717651367
+      - -9.499529838562012
+      - -12.045042037963867
+      - -9.838916778564453
+      - -7.687629222869873
+      - -5.486813068389893
+      - -2.6609296798706055
+      - 0.3170900046825409
+      - -2.293724775314331
+      - -3.4520416259765625
+      - -3.1970512866973877
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - -5.593876361846924
+      - -10.336751937866211
+      - -11.343470573425293
+      - -14.167789459228516
+      - -14.661478042602539
+      - -15.449125289916992
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      scale:
+      - 1.0
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.8580000400543213
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      interaction_type: nequip
+      train_denominator: false
+      conv_denominator: 0.0
+      _normalize_sph: false
+      use_flash_tp: false
+      cuequivariance_config: {}
+    parallel: false
+    auto_batch: true
+    property_names:
+    - energy_per_atom
+    - force
+    - stress
+Optimizer:
+  __class_name__: Adam
+  __init_params__:
+    lr: 0.001
+Metric:
+  energy_per_atom:
+    __class_name__: IgnoreNanMetricWrapper
+    __init_params__:
+      __class_name__: paddle.nn.L1Loss
+      __init_params__: {}
+  force:
+    __class_name__: IgnoreNanMetricWrapper
+    __init_params__:
+      __class_name__: paddle.nn.L1Loss
+      __init_params__: {}
+  stress:
+    __class_name__: IgnoreNanMetricWrapper
+    __init_params__:
+      __class_name__: paddle.nn.L1Loss
+      __init_params__: {}
+Dataset:
+  train:
+    dataset:
+      __class_name__: MPFDataset
+      __init_params__:
+        path: ./data/MPF/train.json
+        cache_path: ./output/sevennet_mpf_bce_cache/train
+        property_names: ${Global.label_names}
+        build_graph_cfg: ${Global.graph_converter}
+        filter_unvalid: false
+        transforms:
+        - __class_name__: Scale
+          __init_params__:
+            scale: -0.1
+            apply_keys:
+            - stress
+        build_structure_cfg:
+          format: dict
+          primitive: false
+          niggli: false
+          canocial: false
+          num_cpus: 1
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: true
+        drop_last: false
+        batch_size: 1
+    loader:
+      num_workers: 0
+      use_shared_memory: false
+  val:
+    dataset:
+      __class_name__: MPFDataset
+      __init_params__:
+        path: ./data/MPF/val.json
+        cache_path: ./output/sevennet_mpf_bce_cache/val
+        property_names: ${Global.label_names}
+        build_graph_cfg: ${Global.graph_converter}
+        filter_unvalid: false
+        transforms:
+        - __class_name__: Scale
+          __init_params__:
+            scale: -0.1
+            apply_keys:
+            - stress
+        build_structure_cfg:
+          format: dict
+          primitive: false
+          niggli: false
+          canocial: false
+          num_cpus: 1
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: false
+        drop_last: false
+        batch_size: 1
+    loader:
+      num_workers: 0
+      use_shared_memory: false
+  test:
+    dataset:
+      __class_name__: MPFDataset
+      __init_params__:
+        path: ./data/MPF/test.json
+        cache_path: ./output/sevennet_mpf_bce_cache/test
+        property_names: ${Global.label_names}
+        build_graph_cfg: ${Global.graph_converter}
+        filter_unvalid: false
+        transforms:
+        - __class_name__: Scale
+          __init_params__:
+            scale: -0.1
+            apply_keys:
+            - stress
+        build_structure_cfg:
+          format: dict
+          primitive: false
+          niggli: false
+          canocial: false
+          num_cpus: 1
+    sampler:
+      __class_name__: BatchSampler
+      __init_params__:
+        shuffle: false
+        drop_last: false
+        batch_size: 1
+    loader:
+      num_workers: 0
+      use_shared_memory: false
+Predict:
+  eval_with_no_grad: false
+  graph_converter: ${Global.graph_converter}
+Vocabulary: sevennet0_22may2024
