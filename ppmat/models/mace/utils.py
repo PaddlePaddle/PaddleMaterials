@@ -12,12 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Paddle port of the ``mace.modules.utils`` helpers used for E/F/S.
-
-The layout mirrors the official implementation so the numerical conventions
-(especially the symmetric-displacement trick for the virial) stay identical.
-"""
-
 from typing import Optional
 from typing import Tuple
 

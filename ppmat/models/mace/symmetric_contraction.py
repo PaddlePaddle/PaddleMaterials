@@ -12,16 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Paddle port of ``mace.modules.symmetric_contraction``.
+"""Symmetric contraction layers.
 
-The official PyTorch implementation (``mace-torch==0.3.16``) is used as the
-reference.  The forward pass below performs exactly the same tensor
-contractions as the ``opt_einsum_fx`` optimized modules that are stored in the
-released ``mace_mp_0`` checkpoint, but is written with ``tensordot`` /
-``bmm`` so that Paddle's second order autograd is available (``paddle.einsum``
-has no double backward in Paddle 3.x).
-
-Tensor layout convention (identical to official MACE):
+Tensor layout convention:
     x : node features, shape ``(num_nodes, num_features, num_ell)``
     y : one-hot node attributes, shape ``(num_nodes, num_elements)``
     output : shape ``(num_nodes, irreps_out.dim)``
@@ -35,9 +28,19 @@ from typing import Union
 import paddle
 from paddle import nn
 
+from ppmat.models.common.e3nn.o3._einsum import einsum
 from ppmat.models.common.e3nn.o3._irreps import Irrep
 from ppmat.models.common.e3nn.o3._irreps import Irreps
 from ppmat.models.common.e3nn.o3._wigner import wigner_3j
+
+# Angular-momentum labels for the contraction equations.  ``b`` node, ``e``
+# element, ``f`` feature, ``p`` coupling path, ``o`` output irrep.
+_L_LABELS = "kmnqrstuvw"
+
+
+def _u_labels(u_matrix, correlation):
+    has_irrep_out = u_matrix.ndim == correlation + 2
+    return (["o"] if has_irrep_out else []) + list(_L_LABELS[:correlation]) + ["p"]
 
 _TP = collections.namedtuple("_TP", "op, args")
 _INPUT = collections.namedtuple("_INPUT", "tensor, start, stop")
@@ -150,7 +153,6 @@ def _wigner_nj(
     filter_ir_mid=None,
     dtype=None,
 ):
-    """Paddle port of ``mace.tools.cg._wigner_nj``."""
     irrepss = [Irreps(irreps) for irreps in irrepss]
     if filter_ir_mid is not None:
         filter_ir_mid = [Irrep(ir) for ir in filter_ir_mid]
@@ -246,7 +248,6 @@ def U_matrix_real(
     normalization: str = "component",
     dtype=None,
 ):
-    """Paddle port of ``mace.tools.cg.U_matrix_real`` (non-cuequivariance path)."""
     irreps_out = Irreps(irreps_out)
     irrepss = [Irreps(irreps_in)] * correlation
     dtype = _as_dtype(dtype)
@@ -281,16 +282,7 @@ def U_matrix_real(
     return out
 
 
-def _node_major(tensor, num_nodes: int, num_features: int):
-    """Move the trailing ``(num_nodes, num_features)`` axes to the front."""
-    ndim = tensor.ndim
-    perm = [ndim - 2, ndim - 1] + list(range(ndim - 2))
-    return tensor.transpose(perm)
-
-
 class Contraction(nn.Layer):
-    """Paddle port of ``mace.modules.symmetric_contraction.Contraction``."""
-
     def __init__(
         self,
         irreps_in: Union[str, Irreps],
@@ -343,46 +335,53 @@ class Contraction(nn.Layer):
     def forward(self, x: paddle.Tensor, y: paddle.Tensor):
         out = self._main(self.U_tensors(self.correlation), self.weights_max, x, y)
         for i, weight in enumerate(self.weights):
-            c_tensor = self._weighting(
-                self.U_tensors(self.correlation - i - 1), weight, y
-            )
+            nu = self.correlation - i - 1
+            c_tensor = self._weighting(self.U_tensors(nu), weight, y, nu)
             c_tensor = c_tensor + out
-            out = self._features(c_tensor, x)
+            out = self._features(c_tensor, x, nu)
         return out.reshape([out.shape[0], -1])
 
     def _main(self, u_matrix, weight, feats, attrs):
-        """Equivalent of the optimized ``graph_opt_main`` module."""
-        tmp = paddle.tensordot(attrs, weight, axes=[[1], [0]])  # (B, P, F)
-        num_nodes, num_params, num_features = tmp.shape
-        num_ell = feats.shape[-1]
-        prod = paddle.bmm(
-            tmp.transpose([0, 2, 1]).reshape([num_nodes * num_features, num_params, 1]),
-            feats.reshape([num_nodes * num_features, 1, num_ell]),
-        ).reshape([num_nodes, num_features, num_params, num_ell])
-        # u_matrix: [equiv?] + [num_ell] * correlation + [num_params]
-        ell_axis = u_matrix.ndim - 2
-        param_axis = u_matrix.ndim - 1
-        out = paddle.tensordot(
-            u_matrix, prod, axes=[[ell_axis, param_axis], [3, 2]]
+        """``be,epf,bfL,o l0..l_{c-1} p -> bf o l0..l_{c-2}``.
+
+        ``L`` is the last angular-momentum axis of ``feats`` and is contracted
+        together with the coupling-path axis ``p``.
+        """
+        labels = _u_labels(u_matrix, self.correlation)
+        equation = (
+            "be,epf,bf"
+            + labels[-2]
+            + ","
+            + "".join(labels)
+            + "->bf"
+            + "".join(labels[:-2])
         )
-        return _node_major(out, num_nodes, num_features)
+        return einsum(equation, attrs, weight, feats, u_matrix)
 
-    def _weighting(self, u_matrix, weight, attrs):
-        """Equivalent of a ``contractions_weighting`` module."""
-        tmp = paddle.tensordot(attrs, weight, axes=[[1], [0]])  # (B, P, F)
-        out = paddle.tensordot(u_matrix, tmp, axes=[[u_matrix.ndim - 1], [1]])
-        return _node_major(out, tmp.shape[0], tmp.shape[2])
+    def _weighting(self, u_matrix, weight, attrs, correlation):
+        """``be,epf,o l0..l_{c-1} p -> bf o l0..l_{c-1}``."""
+        labels = _u_labels(u_matrix, correlation)
+        equation = (
+            "be,epf," + "".join(labels) + "->bf" + "".join(labels[:-1])
+        )
+        return einsum(equation, attrs, weight, u_matrix)
 
-    def _features(self, c_tensor, feats):
-        """Equivalent of a ``contractions_features`` module (contract ell axis)."""
-        num_mid = c_tensor.ndim - 3
-        shape = list(feats.shape[:2]) + [1] * num_mid + [feats.shape[-1]]
-        return (c_tensor * feats.reshape(shape)).sum(axis=-1)
+    def _features(self, c_tensor, feats, correlation):
+        """``bf o l0..l_{c-2} L,bfL -> bf o l0..l_{c-2}``."""
+        has_irrep_out = c_tensor.ndim == correlation + 3
+        labels = (["o"] if has_irrep_out else []) + list(_L_LABELS[:correlation])
+        equation = (
+            "bf"
+            + "".join(labels)
+            + ",bf"
+            + labels[-1]
+            + "->bf"
+            + "".join(labels[:-1])
+        )
+        return einsum(equation, c_tensor, feats)
 
 
 class SymmetricContraction(nn.Layer):
-    """Paddle port of ``mace.modules.symmetric_contraction.SymmetricContraction``."""
-
     def __init__(
         self,
         irreps_in: Union[str, Irreps],
@@ -397,10 +396,9 @@ class SymmetricContraction(nn.Layer):
         self.irreps_out = Irreps(irreps_out)
 
         if not isinstance(correlation, dict):
-            corr = correlation
-            correlation = {}
-            for irrep_out in self.irreps_out:
-                correlation[irrep_out] = corr
+            correlation = {
+                irrep_out: correlation for irrep_out in self.irreps_out
+            }
 
         self.contractions = nn.LayerList()
         for irrep_out in self.irreps_out:

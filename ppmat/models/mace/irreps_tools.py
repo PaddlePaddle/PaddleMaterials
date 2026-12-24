@@ -12,9 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Paddle port of ``mace.modules.irreps_tools`` (the subset used by
-:class:`~ppmat.models.mace.mace.RealAgnosticResidualInteractionBlock`)."""
-
 import paddle
 from paddle import nn
 
@@ -27,8 +24,7 @@ def tp_out_irreps_with_instructions(irreps1, irreps2, target_irreps):
     """Enumerate the ``"uvu"`` tensor product paths that end up in
     ``target_irreps``.
 
-    Returns the sorted output irreps and the corresponding instruction list,
-    exactly as ``mace.modules.irreps_tools.tp_out_irreps_with_instructions``.
+    Returns the sorted output irreps and the corresponding instruction list.
     """
     irreps1 = o3.Irreps(irreps1)
     irreps2 = o3.Irreps(irreps2)

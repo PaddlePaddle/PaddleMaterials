@@ -12,15 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Paddle port of the MACE-MP-0 ``ScaleShiftMACE`` model.
-
-The module tree, the parameter names and the forward pass follow
-``mace.modules.models.ScaleShiftMACE`` one to one, so the official converted
-``state_dict`` loads without renaming.  Only the features used by the released
-``mace_mp_0`` (medium) checkpoint are implemented: no pair repulsion, no joint
-embeddings and no LAMMPS ghost handling.
-"""
-
 from __future__ import annotations
 
 from typing import Dict
@@ -77,8 +68,6 @@ silu.e3nn_cst = 1.6791767923989418
 
 
 class EquivariantProductBasisBlock(nn.Layer):
-    """Paddle port of ``mace.modules.blocks.EquivariantProductBasisBlock``."""
-
     def __init__(
         self,
         node_feats_irreps: Union[str, o3.Irreps],
@@ -127,12 +116,6 @@ class EquivariantProductBasisBlock(nn.Layer):
 
 
 class RealAgnosticResidualInteractionBlock(nn.Layer):
-    """Paddle port of ``mace.modules.blocks.RealAgnosticResidualInteractionBlock``.
-
-    The LAMMPS multi-GPU ghost handling of the official implementation is not
-    needed for inference / training on padded neighbour lists and is omitted.
-    """
-
     def __init__(
         self,
         node_attrs_irreps: Union[str, o3.Irreps],
@@ -238,8 +221,6 @@ class RealAgnosticResidualInteractionBlock(nn.Layer):
 
 
 class LinearNodeEmbeddingBlock(nn.Layer):
-    """Paddle port of ``mace.modules.blocks.LinearNodeEmbeddingBlock``."""
-
     def __init__(
         self,
         irreps_in: Union[str, o3.Irreps],
@@ -258,8 +239,6 @@ class LinearNodeEmbeddingBlock(nn.Layer):
 
 
 class LinearReadoutBlock(nn.Layer):
-    """Paddle port of ``mace.modules.blocks.LinearReadoutBlock``."""
-
     def __init__(
         self,
         irreps_in: Union[str, o3.Irreps],
@@ -281,8 +260,6 @@ class LinearReadoutBlock(nn.Layer):
 
 
 class NonLinearReadoutBlock(nn.Layer):
-    """Paddle port of ``mace.modules.blocks.NonLinearReadoutBlock``."""
-
     def __init__(
         self,
         irreps_in: Union[str, o3.Irreps],
@@ -317,8 +294,6 @@ class NonLinearReadoutBlock(nn.Layer):
 
 
 class AtomicEnergiesBlock(nn.Layer):
-    """Paddle port of ``mace.modules.blocks.AtomicEnergiesBlock``."""
-
     def __init__(self, atomic_energies) -> None:
         super().__init__()
         energies = paddle.to_tensor(
@@ -334,8 +309,6 @@ class AtomicEnergiesBlock(nn.Layer):
 
 
 class ScaleShiftBlock(nn.Layer):
-    """Paddle port of ``mace.modules.blocks.ScaleShiftBlock``."""
-
     def __init__(self, scale: float, shift: float) -> None:
         super().__init__()
         dtype = paddle.get_default_dtype()
@@ -421,7 +394,7 @@ class RadialEmbeddingBlock(nn.Layer):
 
 
 class MACE(nn.Layer):
-    """Paddle port of ``mace.modules.models.ScaleShiftMACE``.
+    """MACE interatomic potential.
 
     Exposes the ``forward`` / ``predict`` interface used by the
     PaddleMaterials Trainer and Predictor and returns ``energy_per_atom``,
