@@ -37,6 +37,9 @@ energy gradients with respect to positions and strain.
 
 ## Results
 
+Validation mean absolute errors on the 754-frame MPtrj validation subset.
+Energy is in meV/atom, force in meV/Å, and stress in GPa.
+
 <table>
     <head>
         <tr>
@@ -86,7 +89,8 @@ python interatomic_potentials/train.py \
 ```bash
 python interatomic_potentials/train.py \
   -c interatomic_potentials/configs/mace/mace_mp0_medium.yaml \
-  Global.do_train=False Global.do_eval=True
+  Global.do_eval=True Global.do_train=False Global.do_test=False \
+  Trainer.pretrained_model_path='your checkpoint path(*.pdparams)'
 ```
 
 ### Prediction
