@@ -31,7 +31,7 @@ Independent validation/test MAEs have not been measured. The test columns remain
 | sevennet0_mpf_2epoch | MPF | Force (eV/Angstrom) | Not evaluated | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending model URL |
 | sevennet0_mpf_2epoch | MPF | Stress (GPa) | Not evaluated | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending model URL |
 
-Two fine-tuning epochs completed on the supplied training split, with 300,790 updates. The following are Paddle Huber training losses on a shared A40; component losses are unweighted and total loss is energy + force + 0.01 * stress. The pretrained checkpoint may have seen these structures.
+Two fine-tuning epochs completed on the supplied training split, with 300,790 updates. The following are Paddle Huber training losses; component losses are unweighted and total loss is energy + force + 0.01 * stress. The pretrained checkpoint may have seen these structures.
 
 | Epoch | Energy loss | Force loss | Stress loss | Total loss |
 | --- | ---: | ---: | ---: | ---: |
@@ -84,7 +84,7 @@ FLAGS_new_einsum=0 python -m interatomic_potentials.predict \
   --input_path=interatomic_potentials/example_data/cifs/mp-18767-LiMnO2.cif
 ```
 
-Numerical verification uses A40 CUDA. CPU replay of the close-contact case `mp-583071-1-0` produced nonfinite force/loss; CPU numerical parity is not claimed. The local vocabulary JSON is supported; published name-based loading still needs real BCE registry URLs.
+Numerical verification uses CUDA. CPU replay of the close-contact case `mp-583071-1-0` produced nonfinite force/loss; CPU numerical parity is not claimed. The local vocabulary JSON is supported; published name-based loading still needs real BCE registry URLs.
 
 ## Citation
 
