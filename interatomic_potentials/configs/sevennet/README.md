@@ -6,7 +6,7 @@
 
 SevenNet predicts energies, atomic forces and stresses for periodic structures. Atoms and neighboring pairs form a graph. Radial basis functions encode distances, while spherical harmonics encode directions. Equivariant message-passing blocks combine these features to update atomic representations. An invariant readout predicts atomic energies, which are summed to obtain the total energy. Automatic differentiation gives forces and stresses.
 
-![NequIP network architecture](../../docs/nequip-figure1.png)
+![NequIP network architecture](https://raw.githubusercontent.com/zyy-123-zyy/PaddleMaterials/4836d01e44be3ecc4ccaac8aa63475cd54b359ac/interatomic_potentials/docs/nequip-figure1.png)
 
 NequIP architecture, Figure 1 from Batzner et al., [Nature Communications 13, 2453 (2022)](https://doi.org/10.1038/s41467-022-29939-5). This illustrates the architecture underlying SevenNet; the current model uses five interaction blocks.
 
