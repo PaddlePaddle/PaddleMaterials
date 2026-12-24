@@ -1,10 +1,13 @@
 """SevenNet radial features and energy derivatives."""
 
 import math
+
 import numpy as np
 import paddle
+
 from ppmat.models.common.graph_converter import FindPointsInSpheres
 from ppmat.utils.scatter import scatter_sum
+
 from .layers import AtomGraphDataType
 
 
@@ -201,7 +204,8 @@ class ForceStressOutputFromEdge(paddle.nn.Layer):
 class SevenNetGraphConverter(FindPointsInSpheres):
     """Reuse the repository's periodic graph builder with a fixed cutoff."""
 
-    def __init__(self, cutoff=5.0, num_cpus=1):
+    def __init__(self, cutoff=5.0, num_cpus=1, vocab=None):
+        # The model maps atomic numbers through the vocabulary after batching.
         super().__init__(cutoff=cutoff, num_cpus=num_cpus)
 
     def get_graph_by_find_points_in_spheres(self, structure):

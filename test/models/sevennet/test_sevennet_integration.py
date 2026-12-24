@@ -7,9 +7,11 @@ from pathlib import Path
 
 import paddle
 import pytest
-from pymatgen.core import Lattice, Structure
+from pymatgen.core import Lattice
+from pymatgen.core import Structure
 
-from ppmat.models import SevenNet, SevenNetGraphConverter
+from ppmat.models import SevenNet
+from ppmat.models import SevenNetGraphConverter
 from ppmat.models.sevennet.sevennet import init_model_config
 from ppmat.utils.eager_comp_setting import setting_eager_mode
 
@@ -136,7 +138,7 @@ def test_mpf_configuration_matches_checkpoint_package():
     )
     for split in ("train", "val", "test"):
         params = config["Dataset"][split]["dataset"]["__init_params__"]
-        assert "/MPF_2021_2_8/" in params["path"]
+        assert params["path"] == f"./data/MPF/{split}.json"
         assert params["build_structure_cfg"]["canocial"] is False
     package_path = os.environ.get("SEVENNET_MPF_PACKAGE")
     if not package_path:
@@ -149,7 +151,11 @@ def test_mpf_configuration_matches_checkpoint_package():
     previous = paddle.device.get_device()
     try:
         paddle.set_device("cpu")
-        model = build_model(config["Model"])
+        from ppmat.vocab import build_vocab
+
+        model = build_model(
+            config["Model"], vocab=build_vocab(config.get("Vocabulary"))
+        )
         state = paddle.load(str(package / "checkpoints" / "best.pdparams"))
         missing, extra = model.set_state_dict(state)
         assert not missing and not extra
@@ -244,3 +250,137 @@ def test_isolated_atom_forward_and_backward():
         check=True,
         timeout=90,
     )
+
+
+def test_local_element_vocabulary_preserves_type_order(tmp_path):
+    import json
+
+    from ppmat.vocab import build_vocab
+
+    path = tmp_path / "elements.json"
+    path.write_text(
+        json.dumps(
+            {
+                "atom": {
+                    "type": "element",
+                    "tokens": [
+                        {"value": "O", "atomic_number": 8},
+                        {"value": "Hf", "atomic_number": 72},
+                    ],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    vocab = build_vocab(str(path))
+    model = SevenNet({"channel": 4, "num_convolution_layer": 2}, vocab=vocab)
+    assert model.model_config["chemical_species"] == ["O", "Hf"]
+    assert model.model_config["_type_map"] == {8: 0, 72: 1}
+
+
+@pytest.mark.parametrize("local_file", [False, True])
+def test_mpf_uses_shared_download_reader_and_stress_scale(
+    tmp_path, monkeypatch, local_file
+):
+    import functools
+    import hashlib
+    import http.server
+    import json
+    import threading
+    import zipfile
+
+    import numpy as np
+
+    from ppmat.datasets.mptrj_dataset import MPFDataset
+    from ppmat.datasets.mptrj_dataset import MPTrjDataset
+    from ppmat.datasets.transform import build_transforms
+    from ppmat.utils import download
+
+    parent_resource = (MPTrjDataset.name, MPTrjDataset.url, MPTrjDataset.md5)
+    structure = Structure(Lattice.cubic(8.0), ["Hf", "O"], [[0, 0, 0], [0.1, 0, 0]])
+    raw_stress = [[10.0, 2.0, 3.0], [2.0, -20.0, 4.0], [3.0, 4.0, 30.0]]
+    force = [[0.1, -0.2, 0.3], [-0.1, 0.2, -0.3]]
+    records = {
+        "material": {
+            "0-2": {
+                "structure": structure.as_dict(),
+                "energy_per_atom": -1.0,
+                "force": force,
+                "stress": raw_stress,
+            }
+        }
+    }
+    archive = tmp_path / "MPF.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("MPF/", "")
+        output.writestr("MPF/train.json", json.dumps(records))
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        functools.partial(
+            http.server.SimpleHTTPRequestHandler, directory=str(tmp_path)
+        ),
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(download, "DATASETS_HOME", str(tmp_path / "cache"))
+    monkeypatch.setattr(
+        MPFDataset, "url", f"http://127.0.0.1:{server.server_port}/MPF.zip"
+    )
+    monkeypatch.setattr(
+        MPFDataset, "md5", hashlib.md5(archive.read_bytes()).hexdigest()
+    )
+    path = tmp_path / "data/MPF/train.json"
+    if local_file:
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(records), encoding="utf-8")
+
+        def unexpected_download(*args, **kwargs):
+            pytest.fail("An existing local MPF split must be reused")
+
+        monkeypatch.setattr(download, "get_datasets_path_from_url", unexpected_download)
+    try:
+        dataset = MPFDataset(
+            path=str(path),
+            property_names=["energy_per_atom", "force", "stress"],
+            transforms=build_transforms(
+                [
+                    {
+                        "__class_name__": "Scale",
+                        "__init_params__": {
+                            "scale": -0.1,
+                            "apply_keys": ["stress"],
+                        },
+                    }
+                ]
+            ),
+            cache_path=str(tmp_path / "objects"),
+            build_structure_cfg={
+                "format": "dict",
+                "primitive": False,
+                "niggli": False,
+                "canocial": False,
+                "num_cpus": 1,
+            },
+            build_graph_cfg={
+                "__class_name__": "SevenNetGraphConverter",
+                "__init_params__": {"cutoff": 5.0, "num_cpus": 1},
+            },
+            filter_unvalid=False,
+        )
+        assert len(dataset) == 1
+        assert dataset.keys == [("material", "0-2")]
+        assert Path(dataset.path).name == "train.json"
+        assert Path(dataset.cache_path).exists()
+        sample = dataset[0]
+        np.testing.assert_allclose(
+            sample["stress"], np.asarray(raw_stress)[None] * -0.1
+        )
+        np.testing.assert_allclose(sample["force"], force)
+        np.testing.assert_allclose(sample["energy_per_atom"], [-1.0])
+        assert (
+            MPTrjDataset.name,
+            MPTrjDataset.url,
+            MPTrjDataset.md5,
+        ) == parent_resource
+    finally:
+        server.shutdown()
+        server.server_close()

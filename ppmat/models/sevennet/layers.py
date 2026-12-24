@@ -28,19 +28,24 @@ software.
 
 """
 
-"""SevenNet layers built on PaddleMaterials e3nn and scatter operators."""
-from copy import deepcopy
-from typing import Callable, Dict, List, Optional, Tuple, Union
+# SevenNet layers built on PaddleMaterials e3nn and scatter operators.
 import math
+from typing import Callable
+from typing import Dict
+from typing import List
+from typing import Optional
+from typing import Tuple
+from typing import Union
+
 import paddle
-from ppmat.models.common.e3nn.nn import Activation, FullyConnectedNet
-from ppmat.models.common.e3nn.o3 import (
-    FullyConnectedTensorProduct,
-    ElementwiseTensorProduct,
-    Irreps,
-    Linear,
-    TensorProduct,
-)
+
+from ppmat.models.common.e3nn.nn import Activation
+from ppmat.models.common.e3nn.nn import FullyConnectedNet
+from ppmat.models.common.e3nn.o3 import ElementwiseTensorProduct
+from ppmat.models.common.e3nn.o3 import FullyConnectedTensorProduct
+from ppmat.models.common.e3nn.o3 import Irreps
+from ppmat.models.common.e3nn.o3 import Linear
+from ppmat.models.common.e3nn.o3 import TensorProduct
 from ppmat.utils.scatter import scatter_sum
 
 AtomGraphDataType = Dict[str, paddle.Tensor]

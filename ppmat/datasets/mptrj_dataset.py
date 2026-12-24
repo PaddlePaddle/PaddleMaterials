@@ -469,3 +469,11 @@ class MPTrjDataset(Dataset):
 
     def __len__(self):
         return self.num_samples
+
+
+class MPFDataset(MPTrjDataset):
+    """MPF.2021.2.8 using the shared structure, graph and cache implementation."""
+
+    name = "MPF"
+    url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/MPF/MPF.zip"
+    md5 = "d71e5f886400b08964914afcf6cc8421"

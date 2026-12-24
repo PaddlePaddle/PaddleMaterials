@@ -3,7 +3,7 @@ Global:
   prim_backward_white_list:
   - concat_grad
   do_train: false
-  do_eval: true
+  do_eval: false
   do_test: false
   label_names:
   - energy_per_atom
@@ -41,187 +41,6 @@ Model:
   __class_name__: SevenNet
   __init_params__:
     model_config:
-      chemical_species:
-      - Ac
-      - Ag
-      - Al
-      - Ar
-      - As
-      - Au
-      - B
-      - Ba
-      - Be
-      - Bi
-      - Br
-      - C
-      - Ca
-      - Cd
-      - Ce
-      - Cl
-      - Co
-      - Cr
-      - Cs
-      - Cu
-      - Dy
-      - Er
-      - Eu
-      - F
-      - Fe
-      - Ga
-      - Gd
-      - Ge
-      - H
-      - He
-      - Hf
-      - Hg
-      - Ho
-      - I
-      - In
-      - Ir
-      - K
-      - Kr
-      - La
-      - Li
-      - Lu
-      - Mg
-      - Mn
-      - Mo
-      - N
-      - Na
-      - Nb
-      - Nd
-      - Ne
-      - Ni
-      - Np
-      - O
-      - Os
-      - P
-      - Pa
-      - Pb
-      - Pd
-      - Pm
-      - Pr
-      - Pt
-      - Pu
-      - Rb
-      - Re
-      - Rh
-      - Ru
-      - S
-      - Sb
-      - Sc
-      - Se
-      - Si
-      - Sm
-      - Sn
-      - Sr
-      - Ta
-      - Tb
-      - Tc
-      - Te
-      - Th
-      - Ti
-      - Tl
-      - Tm
-      - U
-      - V
-      - W
-      - Xe
-      - Y
-      - Yb
-      - Zn
-      - Zr
-      _number_of_species: 89
-      _type_map:
-        89: 0
-        47: 1
-        13: 2
-        18: 3
-        33: 4
-        79: 5
-        5: 6
-        56: 7
-        4: 8
-        83: 9
-        35: 10
-        6: 11
-        20: 12
-        48: 13
-        58: 14
-        17: 15
-        27: 16
-        24: 17
-        55: 18
-        29: 19
-        66: 20
-        68: 21
-        63: 22
-        9: 23
-        26: 24
-        31: 25
-        64: 26
-        32: 27
-        1: 28
-        2: 29
-        72: 30
-        80: 31
-        67: 32
-        53: 33
-        49: 34
-        77: 35
-        19: 36
-        36: 37
-        57: 38
-        3: 39
-        71: 40
-        12: 41
-        25: 42
-        42: 43
-        7: 44
-        11: 45
-        41: 46
-        60: 47
-        10: 48
-        28: 49
-        93: 50
-        8: 51
-        76: 52
-        15: 53
-        91: 54
-        82: 55
-        46: 56
-        61: 57
-        59: 58
-        78: 59
-        94: 60
-        37: 61
-        75: 62
-        45: 63
-        44: 64
-        16: 65
-        51: 66
-        21: 67
-        34: 68
-        14: 69
-        62: 70
-        50: 71
-        38: 72
-        73: 73
-        65: 74
-        43: 75
-        52: 76
-        90: 77
-        22: 78
-        81: 79
-        69: 80
-        92: 81
-        23: 82
-        74: 83
-        54: 84
-        39: 85
-        70: 86
-        30: 87
-        40: 88
       act_gate:
         e: silu
         o: tanh
@@ -498,96 +317,6 @@ Model:
       - 1.0
       - 1.0
       - 1.0
-      _chemical_species_by_atomic_number:
-      - 89
-      - 47
-      - 13
-      - 18
-      - 33
-      - 79
-      - 5
-      - 56
-      - 4
-      - 83
-      - 35
-      - 6
-      - 20
-      - 48
-      - 58
-      - 17
-      - 27
-      - 24
-      - 55
-      - 29
-      - 66
-      - 68
-      - 63
-      - 9
-      - 26
-      - 31
-      - 64
-      - 32
-      - 1
-      - 2
-      - 72
-      - 80
-      - 67
-      - 53
-      - 49
-      - 77
-      - 19
-      - 36
-      - 57
-      - 3
-      - 71
-      - 12
-      - 25
-      - 42
-      - 7
-      - 11
-      - 41
-      - 60
-      - 10
-      - 28
-      - 93
-      - 8
-      - 76
-      - 15
-      - 91
-      - 82
-      - 46
-      - 61
-      - 59
-      - 78
-      - 94
-      - 37
-      - 75
-      - 45
-      - 44
-      - 16
-      - 51
-      - 21
-      - 34
-      - 14
-      - 62
-      - 50
-      - 38
-      - 73
-      - 65
-      - 43
-      - 52
-      - 90
-      - 22
-      - 81
-      - 69
-      - 92
-      - 23
-      - 74
-      - 54
-      - 39
-      - 70
-      - 30
-      - 40
       interaction_type: nequip
       train_denominator: false
       conv_denominator: 0.0
@@ -623,13 +352,19 @@ Metric:
 Dataset:
   train:
     dataset:
-      __class_name__: MPTrjDataset
+      __class_name__: MPFDataset
       __init_params__:
-        path: ./data/MPF_2021_2_8/train_sample.json
-        cache_path: ./output/sevennet0_22may2024_cache/train
+        path: ./data/MPF/train.json
+        cache_path: ./output/sevennet_mpf_bce_cache/train
         property_names: ${Global.label_names}
         build_graph_cfg: ${Global.graph_converter}
         filter_unvalid: false
+        transforms:
+        - __class_name__: Scale
+          __init_params__:
+            scale: -0.1
+            apply_keys:
+            - stress
         build_structure_cfg:
           format: dict
           primitive: false
@@ -642,15 +377,24 @@ Dataset:
         shuffle: true
         drop_last: false
         batch_size: 1
+    loader:
+      num_workers: 0
+      use_shared_memory: false
   val:
     dataset:
-      __class_name__: MPTrjDataset
+      __class_name__: MPFDataset
       __init_params__:
-        path: ./data/MPF_2021_2_8/val_256.json
-        cache_path: ./output/sevennet0_22may2024_cache/val
+        path: ./data/MPF/val.json
+        cache_path: ./output/sevennet_mpf_bce_cache/val
         property_names: ${Global.label_names}
         build_graph_cfg: ${Global.graph_converter}
         filter_unvalid: false
+        transforms:
+        - __class_name__: Scale
+          __init_params__:
+            scale: -0.1
+            apply_keys:
+            - stress
         build_structure_cfg:
           format: dict
           primitive: false
@@ -663,15 +407,24 @@ Dataset:
         shuffle: false
         drop_last: false
         batch_size: 1
+    loader:
+      num_workers: 0
+      use_shared_memory: false
   test:
     dataset:
-      __class_name__: MPTrjDataset
+      __class_name__: MPFDataset
       __init_params__:
-        path: ./data/MPF_2021_2_8/large_force.json
-        cache_path: ./output/sevennet0_22may2024_cache/test
+        path: ./data/MPF/test.json
+        cache_path: ./output/sevennet_mpf_bce_cache/test
         property_names: ${Global.label_names}
         build_graph_cfg: ${Global.graph_converter}
         filter_unvalid: false
+        transforms:
+        - __class_name__: Scale
+          __init_params__:
+            scale: -0.1
+            apply_keys:
+            - stress
         build_structure_cfg:
           format: dict
           primitive: false
@@ -684,10 +437,10 @@ Dataset:
         shuffle: false
         drop_last: false
         batch_size: 1
+    loader:
+      num_workers: 0
+      use_shared_memory: false
 Predict:
   eval_with_no_grad: false
-  graph_converter:
-    __class_name__: SevenNetGraphConverter
-    __init_params__:
-      cutoff: 5.0
-      num_cpus: 1
+  graph_converter: ${Global.graph_converter}
+Vocabulary: sevennet0_22may2024

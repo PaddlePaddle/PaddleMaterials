@@ -18,34 +18,45 @@ from __future__ import annotations
 
 import copy
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
+from collections.abc import Sequence
 from copy import deepcopy
-from typing import Any, Dict, List, Tuple, Type, Union
+from typing import Any
+from typing import Dict
+from typing import List
+from typing import Tuple
+from typing import Type
+from typing import Union
 
 import paddle
-from ase.data import atomic_numbers, chemical_symbols
+from ase.data import atomic_numbers
+from ase.data import chemical_symbols
 from pgl import Graph
 
-from ppmat.losses import HuberLoss, L1Loss, MSELoss
+from ppmat.losses import HuberLoss
+from ppmat.losses import L1Loss
+from ppmat.losses import MSELoss
 from ppmat.models.chgnet.chgnet import CutoffPolynomial
 from ppmat.models.common.e3nn.math import normalize2mom
-from ppmat.models.common.e3nn.o3 import FullTensorProduct, Irreps, SphericalHarmonics
+from ppmat.models.common.e3nn.o3 import FullTensorProduct
+from ppmat.models.common.e3nn.o3 import Irreps
+from ppmat.models.common.e3nn.o3 import SphericalHarmonics
 
-from .geometry import BesselBasis, EdgeEmbedding, ForceStressOutputFromEdge, XPLORCutoff
-from .layers import (
-    AtomReduce,
-    FCN_e3nn,
-    IrrepsLinear,
-    NequIP_interaction_block,
-    OnehotEmbedding,
-    Rescale,
-    SelfConnectionIntro,
-    SelfConnectionLinearIntro,
-    SelfConnectionOutro,
-    ShiftedSoftPlus,
-    SpeciesWiseRescale,
-)
-
+from .geometry import BesselBasis
+from .geometry import EdgeEmbedding
+from .geometry import ForceStressOutputFromEdge
+from .geometry import XPLORCutoff
+from .layers import AtomReduce
+from .layers import FCN_e3nn
+from .layers import IrrepsLinear
+from .layers import NequIP_interaction_block
+from .layers import OnehotEmbedding
+from .layers import Rescale
+from .layers import SelfConnectionIntro
+from .layers import SelfConnectionLinearIntro
+from .layers import SelfConnectionOutro
+from .layers import ShiftedSoftPlus
+from .layers import SpeciesWiseRescale
 
 ACTIVATION = {
     "relu": paddle.nn.functional.relu,
@@ -145,22 +156,22 @@ def infer_irreps_out(
 
     new_irreps_elem = []
 
-    for mul, (l, p) in irreps_out:
-        elem = (mul, (l, p))
+    for mul, (degree, p) in irreps_out:
+        elem = (mul, (degree, p))
 
-        if drop_l is not False and l > drop_l:
+        if drop_l is not False and degree > drop_l:
             continue
 
         if parity_mode == "even" and p == -1:
             continue
 
-        if parity_mode == "sph" and p != (-1) ** l:
+        if parity_mode == "sph" and p != (-1) ** degree:
             continue
 
         if fix_multiplicity:
             elem = (
                 fix_multiplicity,
-                (l, p),
+                (degree, p),
             )
 
         new_irreps_elem.append(elem)
@@ -192,7 +203,8 @@ def init_model_config(config):
             isinstance(item, str) for item in input_chem
         ):
             raise ValueError(
-                "chemical_species must be 'universal', a list, or a comma-separated string"
+                "chemical_species must be 'universal', a list, "
+                "or a comma-separated string"
             )
         model_meta.update(chemical_species_preprocess(input_chem))
 
@@ -388,7 +400,6 @@ def build_E3_equivariant_model(
             "SevenNet supports single-model, single-fidelity execution"
         )
     layers = OrderedDict()
-    cutoff = config["cutoff"]
     num_species = config["_number_of_species"]
     feature_multiplicity = config["channel"]
     num_convolution_layer = config["num_convolution_layer"]
@@ -561,6 +572,7 @@ class SevenNet(paddle.nn.Layer):
         loss_type: str = "huber_loss",
         huber_loss_delta: float = 0.01,
         loss_weights: dict | None = None,
+        vocab: dict | None = None,
     ):
         super().__init__()
         if parallel:
@@ -578,6 +590,21 @@ class SevenNet(paddle.nn.Layer):
             )
 
         config = copy.deepcopy(dict(model_config))
+        if vocab is not None:
+            atom_vocab = vocab["atom"]
+            if atom_vocab["type"] != "element":
+                raise ValueError("SevenNet requires an element vocabulary")
+            config["chemical_species"] = list(atom_vocab["tokens"])
+            config = init_model_config(config)
+            config.update(
+                chemical_species=list(atom_vocab["tokens"]),
+                _chemical_species_by_atomic_number=[
+                    atom_vocab["id_to_atomic_number"][index]
+                    for index in range(len(atom_vocab["tokens"]))
+                ],
+                _number_of_species=len(atom_vocab["tokens"]),
+                _type_map=dict(atom_vocab["atomic_number_to_id"]),
+            )
 
         if "_type_map" not in config or "_number_of_species" not in config:
             config = init_model_config(config)
