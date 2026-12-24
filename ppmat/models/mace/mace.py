@@ -34,10 +34,6 @@ from ppmat.models.common.radial_basis import SphericalBesselBasis
 from ppmat.models.mace.irreps_tools import reshape_irreps
 from ppmat.models.mace.irreps_tools import tp_out_irreps_with_instructions
 from ppmat.models.mace.symmetric_contraction import SymmetricContraction
-from ppmat.models.mace.utils import compute_forces
-from ppmat.models.mace.utils import compute_forces_virials
-from ppmat.models.mace.utils import get_edge_vectors_and_lengths
-from ppmat.models.mace.utils import get_symmetric_displacement
 from ppmat.utils.scatter import scatter_sum
 
 # MACE-MP-0 covers Z=1..83 and Z=89..94, i.e. exactly num_elements=89 entries.
@@ -46,6 +42,129 @@ SUPPORTED_ATOMIC_NUMBERS = list(range(1, 84)) + list(range(89, 95))
 # 1 eV/Angstrom^3 = 160.21766208 GPa, the unit used by the PaddleMaterials
 # stress labels (same as the CHGNet implementation).
 EV_A3_TO_GPA = 160.21766208
+
+
+def det3x3(matrix: paddle.Tensor) -> paddle.Tensor:
+    """Determinant of batched 3x3 matrices.
+
+    ``paddle.linalg.det`` cannot be differentiated twice, which training needs
+    when forces/stresses are themselves differentiated, so expand the cofactor
+    form explicitly.
+    """
+    a00, a01, a02 = matrix[:, 0, 0], matrix[:, 0, 1], matrix[:, 0, 2]
+    a10, a11, a12 = matrix[:, 1, 0], matrix[:, 1, 1], matrix[:, 1, 2]
+    a20, a21, a22 = matrix[:, 2, 0], matrix[:, 2, 1], matrix[:, 2, 2]
+    return (
+        a00 * (a11 * a22 - a12 * a21)
+        - a01 * (a10 * a22 - a12 * a20)
+        + a02 * (a10 * a21 - a11 * a20)
+    )
+
+
+def get_edge_vectors_and_lengths(
+    positions: paddle.Tensor,  # [n_nodes, 3]
+    edge_index: paddle.Tensor,  # [2, n_edges]
+    shifts: paddle.Tensor,  # [n_edges, 3]
+    normalize: bool = False,
+    eps: float = 1e-9,
+) -> Tuple[paddle.Tensor, paddle.Tensor]:
+    sender = edge_index[0]
+    receiver = edge_index[1]
+    vectors = positions[receiver] - positions[sender] + shifts  # [n_edges, 3]
+    # sqrt(sum(r^2)) instead of paddle.linalg.norm: the norm gradient has no
+    # second-order implementation. Clipping the squared length keeps sqrt
+    # differentiable; zero-length edges do not occur (self edges are excluded).
+    lengths = paddle.sqrt(
+        paddle.clip(paddle.sum(vectors * vectors, axis=-1, keepdim=True), min=eps)
+    )  # [n_edges, 1]
+    if normalize:
+        vectors = vectors / lengths
+    return vectors, lengths
+
+
+def get_symmetric_displacement(
+    positions: paddle.Tensor,  # [n_nodes, 3]
+    unit_shifts: paddle.Tensor,  # [n_edges, 3]
+    cell: Optional[paddle.Tensor],  # [n_graphs, 3, 3]
+    edge_index: paddle.Tensor,  # [2, n_edges]
+    num_graphs: int,
+    batch: paddle.Tensor,  # [n_nodes]
+    displacement: Optional[paddle.Tensor] = None,  # [n_graphs, 3, 3]
+) -> Tuple[paddle.Tensor, paddle.Tensor, paddle.Tensor]:
+    if cell is None:
+        cell = paddle.zeros([num_graphs * 3, 3], dtype=positions.dtype)
+    sender = edge_index[0]
+    if displacement is None:
+        displacement = paddle.zeros([num_graphs, 3, 3], dtype=positions.dtype)
+        # Keep displacement connected to the autograd graph of positions so the
+        # virial is always defined, exactly like the official implementation.
+        displacement = displacement + positions.sum() * 0.0
+    symmetric_displacement = 0.5 * (
+        displacement + displacement.transpose([0, 2, 1])
+    )  # [n_graphs, 3, 3]
+    # r' = r + r @ eps, written with bmm because Paddle's einsum gradient has no
+    # second-order implementation.
+    positions = (
+        positions
+        + paddle.bmm(
+            positions.unsqueeze(-2), symmetric_displacement[batch]
+        ).squeeze(-2)
+    )
+    cell = cell.reshape([-1, 3, 3])
+    cell = cell + paddle.matmul(cell, symmetric_displacement)
+    shifts = paddle.bmm(
+        unit_shifts.unsqueeze(-2), cell[batch[sender]]
+    ).squeeze(-2)
+    return positions, shifts, displacement
+
+
+def compute_forces(
+    energy: paddle.Tensor, positions: paddle.Tensor, training: bool = True
+) -> paddle.Tensor:
+    grad_outputs = [paddle.ones_like(energy)]
+    gradient = paddle.grad(
+        outputs=[energy],
+        inputs=[positions],
+        grad_outputs=grad_outputs,
+        retain_graph=training,
+        create_graph=training,
+        allow_unused=True,
+    )[0]
+    if gradient is None:
+        return paddle.zeros_like(positions)
+    return -1 * gradient
+
+
+def compute_forces_virials(
+    energy: paddle.Tensor,
+    positions: paddle.Tensor,
+    displacement: paddle.Tensor,
+    cell: paddle.Tensor,
+    training: bool = True,
+    compute_stress: bool = False,
+) -> Tuple[paddle.Tensor, paddle.Tensor, Optional[paddle.Tensor]]:
+    grad_outputs = [paddle.ones_like(energy)]
+    forces, virials = paddle.grad(
+        outputs=[energy],
+        inputs=[positions, displacement],
+        grad_outputs=grad_outputs,
+        retain_graph=training,
+        create_graph=training,
+        allow_unused=True,
+    )
+    stress = paddle.zeros_like(displacement)
+    if compute_stress and virials is not None:
+        cell = cell.reshape([-1, 3, 3])
+        volume = paddle.abs(det3x3(cell)).unsqueeze(-1)  # [n_graphs, 1]
+        stress = virials / volume.reshape([-1, 1, 1])
+        stress = paddle.where(
+            paddle.abs(stress) < 1e10, stress, paddle.zeros_like(stress)
+        )
+    if forces is None:
+        forces = paddle.zeros_like(positions)
+    if virials is None:
+        virials = paddle.zeros([1, 3, 3], dtype=positions.dtype)
+    return -1 * forces, -1 * virials, stress
 
 
 def silu(x: paddle.Tensor) -> paddle.Tensor:

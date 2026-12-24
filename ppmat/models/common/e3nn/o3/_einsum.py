@@ -16,7 +16,7 @@
 
 Paddle's ``einsum`` backward does not register a gradient for ``einsum_grad``,
 so expressions that are differentiated twice (energy -> forces -> loss ->
-parameters, see ``ppmat/models/mace/utils.py``) fail with::
+parameters, see ``ppmat/models/mace/mace.py``) fail with::
 
     The Op einsum_grad doesn't have any grad op.
 
