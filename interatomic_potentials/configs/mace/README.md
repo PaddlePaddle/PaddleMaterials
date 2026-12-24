@@ -12,6 +12,12 @@ MACE-MP-0 model predicts the energy, atomic forces and stress of a crystal
 structure; forces and stress are obtained from the gradient of the energy with
 respect to positions and strain.
 
+![Construction of high-body-order ACE features](../../docs/mace.png)
+
+*Construction of the high-body-order ACE features used by MACE. Source: Batatia
+et al., "The design space of E(3)-equivariant atom-centred interatomic
+potentials", Nature Machine Intelligence (2025), Fig. 1, CC BY 4.0.*
+
 ## Datasets:
 
 [MPtrj 2022.9](https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mptrj/MPtrj_2022.9_full.zip),
@@ -68,21 +74,12 @@ energy gradients with respect to positions and strain.
     </body>
 </table>
 
-`mace_mp0_medium` is trained from scratch on MPtrj for three epochs;
-`mace_mp0_medium_converted` is the converted official MACE-MP-0 medium weights
-before any PaddleMaterials training. Both are registered in `MODEL_REGISTRY`,
-so inference can load either one by name. Reproduction details are kept in the
-[PR discussion](https://github.com/PaddlePaddle/PaddleMaterials/pull/260).
-
 ### Training
 
 ```bash
 python interatomic_potentials/train.py \
   -c interatomic_potentials/configs/mace/mace_mp0_medium.yaml
 ```
-
-The configuration starts from random initialisation: both
-`Trainer.pretrained_model_path` and `Trainer.resume_from_checkpoint` are empty.
 
 ### Evaluation
 
@@ -103,10 +100,6 @@ python interatomic_potentials/predict.py \
   --model_name=mace_mp0_medium_converted --device=cpu \
   --input_format=cif --input_path=./interatomic_potentials/example_data/cifs/
 ```
-
-Passing `--model_name` downloads the registered package to
-`~/.paddlemat/weights/` and loads the YAML and `best.pdparams` inside it. Use
-`--config_path` and `--checkpoint_path` for a local checkpoint.
 
 ## Citation
 
