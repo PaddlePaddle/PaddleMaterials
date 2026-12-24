@@ -21,6 +21,7 @@ from ._irreps import Irreps
 from ._linear import Linear
 from ._norm import Norm
 from ._reduce import ReducedTensorProducts
+from ._reduce import U_matrix_real
 from ._rotation import angles_to_axis_angle
 from ._rotation import angles_to_matrix
 from ._rotation import angles_to_quaternion
@@ -120,6 +121,7 @@ __all__ = [
     "spherical_harmonics_alpha",
     "Legendre",
     "ReducedTensorProducts",
+    "U_matrix_real",
     "s2_grid",
     "spherical_harmonics_s2_grid",
     "rfft",
