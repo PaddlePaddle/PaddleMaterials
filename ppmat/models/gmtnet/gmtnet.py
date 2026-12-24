@@ -8,6 +8,7 @@ import paddle.nn.functional as F
 
 from ppmat.losses import build_loss
 from ppmat.models.common.e3nn import o3
+from .equivariant import ComformerConvEqui as TestedComformerConvEqui
 
 
 def get_arg(args, name, default):
@@ -559,7 +560,7 @@ class GMTNet(nn.Layer):
             ]
         )
 
-        self.equi_update = ComformerConvEqui(embsize)
+        self.equi_update = TestedComformerConvEqui(embsize, edge_dim=embsize)
         self.output_block = GradientBlock()
 
         self.mask = get_arg(args, "use_mask", False)

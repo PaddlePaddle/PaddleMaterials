@@ -84,9 +84,9 @@ def _require_regular_file(path: Path, label: str) -> Path:
 def _default_split_resource():
     """Return the canonical split from installed resources or the source tree."""
     try:
-        resource = resources.files("property_prediction").joinpath(
-            *_DEFAULT_SPLIT_RESOURCE
-        )
+        resource = resources.files("property_prediction")
+        for part in _DEFAULT_SPLIT_RESOURCE:
+            resource = resource.joinpath(part)
     except ModuleNotFoundError:
         resource = Path(__file__).resolve().parents[2].joinpath(
             "property_prediction", *_DEFAULT_SPLIT_RESOURCE

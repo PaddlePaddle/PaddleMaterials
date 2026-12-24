@@ -25,7 +25,6 @@ from jarvis.core.specie import get_node_attributes
 from pymatgen.core import Structure
 from pymatgen.io.jarvis import JarvisAtomsAdaptor
 
-from ppmat.datasets.geometric_data_type.data import Data
 from ppmat.models.common.e3nn import o3
 from ppmat.models.common.e3nn.io import CartesianTensor
 
@@ -294,6 +293,8 @@ class GMTNetGraphConverter:
             ],
             dtype=np.float32,
         )
+        from ppmat.datasets.geometric_data_type.data import Data
+
         graph = Data(
             x=paddle.to_tensor(node_features, dtype="float32"),
             edge_index=paddle.to_tensor(edge_index, dtype="int64"),
