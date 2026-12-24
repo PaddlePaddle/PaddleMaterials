@@ -106,3 +106,49 @@ def test_mace_loss_backward_reaches_all_parameters(mace_model, structure):
     assert gradients
     assert all(np.isfinite(g.numpy()).all() for g in gradients)
     assert any(np.any(g.numpy() != 0) for g in gradients)
+
+def test_avg_num_neighbors_is_registered_buffer_and_reloaded():
+    config = {
+        "__class_name__": "MACE",
+        "__init_params__": {
+            "num_elements": 2,
+            "atomic_numbers": [1, 8],
+            "num_bessel": 3,
+            "max_ell": 1,
+            "hidden_irreps": "4x0e+4x1o",
+            "MLP_irreps": "4x0e",
+            "correlation": 2,
+            "radial_MLP": [4],
+            "num_interactions": 2,
+            "avg_num_neighbors": 3.5,
+        },
+    }
+    paddle.seed(0)
+    model = build_model(config)
+    state = model.state_dict()
+    keys = [k for k in state if k.endswith("avg_num_neighbors")]
+    assert len(keys) == 2
+    for key in keys:
+        assert float(state[key].numpy()) == pytest.approx(3.5)
+
+    # Checkpoints saved before the buffer existed do not contain the key; the
+    # value from the YAML config must survive such a load.
+    old_state = {k: v for k, v in state.items() if k not in keys}
+    missing, _ = model.set_state_dict(old_state)
+    assert set(keys).issubset(set(missing))
+    for key in keys:
+        assert float(model.state_dict()[key].numpy()) == pytest.approx(3.5)
+
+    # A checkpoint that contains the buffer must overwrite the config value.
+    other = build_model(
+        {
+            "__class_name__": "MACE",
+            "__init_params__": {
+                **config["__init_params__"],
+                "avg_num_neighbors": 1.0,
+            },
+        }
+    )
+    other.set_state_dict(state)
+    for key in keys:
+        assert float(other.state_dict()[key].numpy()) == pytest.approx(3.5)
