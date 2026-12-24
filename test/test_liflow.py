@@ -44,8 +44,11 @@ from ppmat.models import build_model_from_name
 from ppmat.models.common.graph_converter import LiFlowGraphConverter
 from ppmat.models.common.graph_converter import build_liflow_graph
 from ppmat.models.liflow.liflow import LiFlow
+from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
+from ppmat.models.liflow.prior import MaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import NormalPrior
 from ppmat.predictor import IntegratorSampler
+from ppmat.schedulers import FlowMatchingScheduler
 from ppmat.utils import download as download_mod
 from ppmat.vocab import LIFLOW_UNIVERSAL_ATOMIC_NUMBERS
 from ppmat.vocab import build_vocab
@@ -630,10 +633,10 @@ def test_liflow_forward_and_loss(model, training_batch):
     output["loss_dict"]["loss"].backward()
 
 
-def test_predict_does_not_require_future_endpoint(model, inference_batch):
-    prediction = model.predict(inference_batch)
-    assert set(prediction) == {"velocity"}
-    assert prediction["velocity"].shape == [N_ATOMS, 3]
+def test_sample_does_not_require_future_endpoint(model, inference_batch):
+    result = model.sample(inference_batch, flow_steps=1, solver="euler")
+    assert set(result) == {"positions"}
+    assert result["positions"].shape == [N_ATOMS, 3]
 
 
 def test_sample_integrates_flow_and_keeps_zero_velocity(model, inference_batch):
@@ -761,6 +764,35 @@ def test_liflow_vocab_matches_released_element_index():
     assert id_to_atomic_number[0] == 1
     assert id_to_atomic_number[1] == 3
     assert id_to_atomic_number[76] == 92
+
+
+def test_scheduler_owns_prior_sampling():
+    scheduler = FlowMatchingScheduler(prediction_mode="velocity")
+    assert isinstance(scheduler.prior, AdaptiveMaxwellBoltzmannPrior)
+
+    atomic_numbers = np.array([3, 8, 3, 8], dtype=np.int64)
+    masses = np.array([6.94, 15.999, 6.94, 15.999])
+    rng = np.random.default_rng(0)
+    prior = scheduler.sample_prior(
+        shape=(4, 3),
+        atomic_numbers=atomic_numbers,
+        masses=masses,
+        temperature=800.0,
+        rng=rng,
+    )
+    assert prior.shape == (4, 3)
+    assert np.isfinite(prior).all()
+
+    corrector_scheduler = FlowMatchingScheduler(prior=MaxwellBoltzmannPrior(scale=0.1))
+    corrector_prior = corrector_scheduler.sample_prior(
+        shape=(4, 3),
+        atomic_numbers=atomic_numbers,
+        masses=masses,
+        temperature=800.0,
+        rng=rng,
+    )
+    assert corrector_prior.shape == (4, 3)
+    assert np.isfinite(corrector_prior).all()
 
 
 def test_collated_velocity_matches_graph_node_order(mini_dataset_path, vocab):
@@ -1045,10 +1077,10 @@ def test_runtime_uses_single_forward_boundary(monkeypatch, inference_batch):
         or function(*args, **kwargs),
     )
 
-    prediction = model.predict(inference_batch)
+    result = model.sample(inference_batch, flow_steps=1, solver="euler")
 
     assert boundary_names == ["forward"]
-    assert prediction["velocity"].shape == [N_ATOMS, 3]
+    assert result["positions"].shape == [N_ATOMS, 3]
     assert model.get_runtime_options("cinn") == {
         "full_graph": False,
         "dynamic_shape": True,

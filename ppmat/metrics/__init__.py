@@ -27,6 +27,8 @@ __all__ = [
     "DiffNMRStreamingAdapter",
     "SFINStreamingAdapter",
     "evaluate_trajectory",
+    # "DiffNMRMetric",
+    # "NLL", "CrossEntropyMetric", "SumExceptBatchMetric", "SumExceptBatchKL",
 ]
 
 

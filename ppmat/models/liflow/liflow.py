@@ -384,30 +384,6 @@ class LiFlow(RuntimeMixin, DualPaiNN):
             result["loss_dict"]["loss"] = loss
         return result
 
-    @paddle.no_grad()
-    def predict(self, batch_data) -> dict[str, paddle.Tensor]:
-        graph, edge_index = self._graph_tensors(batch_data)
-        node_feat = graph.node_feat
-        condition_positions = node_feat["condition_positions"]
-        flow_positions = node_feat["flow_positions"]
-        elements = node_feat["elements"].astype("int64")
-        shifts = graph.edge_feat["shifts"]
-        num_nodes = int(condition_positions.shape[0])
-        node_time = node_feat["flow_time"].reshape([num_nodes])
-        node_temperature = node_feat["temperature"].reshape([num_nodes])
-
-        prediction = self._runtime_forward(
-            condition_positions,
-            flow_positions,
-            edge_index,
-            shifts,
-            elements,
-            node_time,
-            node_temperature,
-        )
-        pred_key = "velocity" if self.prediction_mode == "velocity" else "displacement"
-        return {pred_key: prediction}
-
     def _integrate(
         self,
         prediction_fn,

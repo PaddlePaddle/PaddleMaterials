@@ -22,22 +22,75 @@ __all__ = ["FlowMatchingScheduler"]
 
 
 class FlowMatchingScheduler:
-    """Own the LiFlow flow-matching interpolation and Euler/Heun step.
+    """Own the LiFlow prior, interpolation and Euler/Heun step.
 
-    The scheduler keeps the training interpolation, the target definition and
-    the single-step update in one place. It does not sample priors and does not
-    know about physical trajectory steps; those belong to the dataset and the
-    sampler respectively.
+    The scheduler keeps the prior distribution, the training interpolation, the
+    target definition and the single-step update in one place. Dataset and
+    sampler only provide the material, temperature, mass and window information
+    and the physical step loop.
 
     Args:
         prediction_mode (str): ``"velocity"`` predicts ``end - (condition +
             prior)``; ``"data"`` predicts ``end - condition``.
+        prior (Optional[Prior]): Prior distribution added to the condition
+            frame before a flow. Defaults to the adaptive LiFlow prior.
     """
 
-    def __init__(self, prediction_mode: str = "velocity"):
+    def __init__(self, prediction_mode: str = "velocity", prior=None):
         if prediction_mode not in {"velocity", "data"}:
             raise ValueError("prediction_mode must be 'velocity' or 'data'")
         self.prediction_mode = prediction_mode
+        self.prior = prior if prior is not None else self._default_prior()
+
+    @staticmethod
+    def _default_prior():
+        # Imported lazily so that ``ppmat.schedulers`` stays independent of
+        # ``ppmat.models`` at module import time.
+        from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
+
+        return AdaptiveMaxwellBoltzmannPrior()
+
+    def sample_prior(
+        self,
+        shape: tuple,
+        *,
+        atomic_numbers: np.ndarray | None = None,
+        masses: np.ndarray | None = None,
+        temperature: float | None = None,
+        scale_Li_index: int = 0,
+        scale_frame_index: int = 0,
+        rng=None,
+    ) -> np.ndarray:
+        """Draw one prior sample from the configured prior distribution.
+
+        The adaptive prior needs the atomic numbers and the per-row scale
+        columns, the Maxwell-Boltzmann prior needs the temperature and masses,
+        and a normal prior needs neither. Callers always pass the full material
+        description; the scheduler decides what the prior actually reads.
+        """
+
+        from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
+        from ppmat.models.liflow.prior import MaxwellBoltzmannPrior
+        from ppmat.models.liflow.prior import NormalPrior
+
+        prior = self.prior
+        if isinstance(prior, AdaptiveMaxwellBoltzmannPrior):
+            return prior.sample(
+                temperature=temperature,
+                atomic_numbers=atomic_numbers,
+                masses=masses,
+                scale_Li_index=scale_Li_index,
+                scale_frame_index=scale_frame_index,
+                shape=shape,
+                rng=rng,
+            )
+        if isinstance(prior, MaxwellBoltzmannPrior):
+            return prior.sample(
+                temperature=temperature, masses=masses, shape=shape, rng=rng
+            )
+        if isinstance(prior, NormalPrior):
+            return prior.sample(shape=shape, rng=rng)
+        raise NotImplementedError(f"Unsupported prior type: {type(prior).__name__}.")
 
     def time_grid(self, flow_steps: int) -> np.ndarray:
         """Return the ``flow_steps + 1`` Euler/Heun time points."""

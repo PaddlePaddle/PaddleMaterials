@@ -35,6 +35,7 @@ from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import MaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import Prior
 from ppmat.models.liflow.prior import UniformScaleNormalPrior
+from ppmat.schedulers.scheduling_flow_matching import FlowMatchingScheduler
 from ppmat.utils import download
 from ppmat.utils import logger
 from ppmat.utils.misc import is_equal
@@ -58,9 +59,9 @@ class MDTrajectoryDataset(Dataset):
     ``prior_frame`` and optional ``comp``, ``msd_t_Li`` and ``msd_t_frame``,
     the trajectory files ``positions_<temp>K.npz`` (or one
     ``{name}/{name}.npz`` per sample), and the static lookup tables
-    ``atomic_numbers.npy`` and ``lattice.npy``. ``element_index.npy`` is read
-    when present for migration checks, but element encoding itself is driven by
-    the vocabulary passed to the graph converter.
+    ``atomic_numbers.npy`` and ``lattice.npy``. The ``element_index.npy`` table
+    of the reference release is optional and ignored: element encoding is
+    driven by the vocabulary passed to the graph converter.
 
     Each trajectory stores ``name -> float32 [num_frames, num_atoms, 3]``
     positions in Angstrom. ``atomic_numbers.npy`` and ``lattice.npy`` are
@@ -149,7 +150,9 @@ class MDTrajectoryDataset(Dataset):
             0.0, 1.0, self.num_validation_times, dtype=np.float32
         )
         self.atomic_masses = ase_data.atomic_masses
-        self.prior = prior if prior is not None else self._default_prior()
+        self.scheduler = FlowMatchingScheduler(
+            prior=prior if prior is not None else self._default_prior()
+        )
         self.graph_converter = LiFlowGraphConverter(
             vocab=vocab,
             cutoff=self.cutoff,
@@ -277,10 +280,6 @@ class MDTrajectoryDataset(Dataset):
 
         self._atomic_numbers = _load_lookup("atomic_numbers.npy")
         self._lattice = _load_lookup("lattice.npy")
-        element_index_path = osp.join(self.path, "element_index.npy")
-        self.element_index = (
-            np.load(element_index_path) if osp.exists(element_index_path) else None
-        )
 
     def _trajectory_sources(self):
         position_files, atomic_numbers, lattices = [], [], []
@@ -391,13 +390,13 @@ class MDTrajectoryDataset(Dataset):
         end_time = start_time + self.time_delay_steps
         start_positions = np.asarray(trajectory[start_time], dtype=np.float32)
         end_positions = np.asarray(trajectory[end_time], dtype=np.float32)
-        prior = self.prior.sample(
-            temperature=temperature,
+        prior = self.scheduler.sample_prior(
+            shape=start_positions.shape,
             atomic_numbers=atomic_numbers,
             masses=masses,
+            temperature=temperature,
             scale_Li_index=int(self.row_data["prior_Li"][row_idx]),
             scale_frame_index=int(self.row_data["prior_frame"][row_idx]),
-            shape=start_positions.shape,
             rng=rng,
         )
         graph_frames = (
@@ -496,10 +495,11 @@ class NoisedFrameDataset(MDTrajectoryDataset):
         clean_positions = np.asarray(trajectory[time], dtype=np.float32)
         noise = self.noise.sample(shape=clean_positions.shape, rng=rng)
         start_positions = clean_positions + np.asarray(noise, dtype=np.float32)
-        prior = self.prior.sample(
-            temperature=temperature,
-            masses=masses,
+        prior = self.scheduler.sample_prior(
             shape=start_positions.shape,
+            atomic_numbers=atomic_numbers,
+            masses=masses,
+            temperature=temperature,
             rng=rng,
         )
         return {

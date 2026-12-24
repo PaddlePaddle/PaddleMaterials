@@ -52,11 +52,11 @@ embeddings of the condition frame and the current flow state, and a gated
 equivariant output block returns the learned velocity field (or displacement)
 for every atom.
 
-A physical step is sampled by adding a temperature-dependent prior to the
-current frame, integrating the learned flow from `t=0` to `t=1` with the
-Flow Matching scheduler, and optionally applying the corrector with its own
-prior. The same `LiFlowGraphConverter` builds the periodic radius graph for
-training and inference.
+A physical step is sampled by asking the Flow Matching scheduler for a
+temperature-dependent prior on the current frame, integrating the learned flow
+from `t=0` to `t=1`, and optionally applying the corrector with its own prior.
+The same `LiFlowGraphConverter` builds the periodic radius graph for training
+and inference.
 
 ## Results
 

@@ -15,9 +15,10 @@
 """LiFlow trajectory sampler.
 
 The sampler orchestrates the public sampling API: it loads the models through
-:class:`BasePredictor`, samples priors, delegates graph construction to the
-configured graph converter, and calls :meth:`LiFlow.sample` for one physical
-step. The flow integration itself lives in the model and scheduler.
+:class:`BasePredictor`, asks the flow-matching schedulers for priors, delegates
+graph construction to the configured graph converter, and calls
+:meth:`LiFlow.sample` for one physical step. The flow integration itself lives
+in the model and scheduler.
 """
 
 from __future__ import annotations
@@ -34,8 +35,8 @@ from ppmat.models.common.graph_converter import LiFlowGraphConverter
 from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import MaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import Prior
-from ppmat.models.liflow.prior import sample_prior
 from ppmat.predictor.base import BasePredictor
+from ppmat.schedulers.scheduling_flow_matching import FlowMatchingScheduler
 from ppmat.utils import logger
 
 DEFAULT_CUTOFF = 5.0
@@ -199,11 +200,13 @@ class IntegratorSampler(BasePredictor):
                 cutoff=self.cutoff,
                 periodic=self.periodic,
             )
-        self.propagator_prior = propagator_prior or AdaptiveMaxwellBoltzmannPrior(
-            scale=DEFAULT_PROPAGATOR_PRIOR
+        self.propagator_scheduler = FlowMatchingScheduler(
+            prior=propagator_prior
+            or AdaptiveMaxwellBoltzmannPrior(scale=DEFAULT_PROPAGATOR_PRIOR)
         )
-        self.corrector_prior = corrector_prior or MaxwellBoltzmannPrior(
-            scale=DEFAULT_CORRECTOR_PRIOR_SCALE
+        self.corrector_scheduler = FlowMatchingScheduler(
+            prior=corrector_prior
+            or MaxwellBoltzmannPrior(scale=DEFAULT_CORRECTOR_PRIOR_SCALE)
         )
         self.scale_Li_index = int(predict_cfg.get("prior_Li", scale_Li_index))
         self.scale_frame_index = int(predict_cfg.get("prior_frame", scale_frame_index))
@@ -273,15 +276,14 @@ class IntegratorSampler(BasePredictor):
         scale_frame_index: int,
     ) -> np.ndarray:
         # Propagator: the prior shifts the start of the flow.
-        prior = sample_prior(
-            self.propagator_prior,
+        prior = self.propagator_scheduler.sample_prior(
+            shape=positions.shape,
             atomic_numbers=atomic_numbers,
             masses=masses,
-            shape=positions.shape,
             temperature=temperature,
-            rng=rng,
             scale_Li_index=scale_Li_index,
             scale_frame_index=scale_frame_index,
+            rng=rng,
         ).astype(np.float32)
         batch = self._build_graph(
             positions,
@@ -296,15 +298,14 @@ class IntegratorSampler(BasePredictor):
         )["positions"].numpy()
 
         if use_corrector:
-            prior = sample_prior(
-                self.corrector_prior,
+            prior = self.corrector_scheduler.sample_prior(
+                shape=new_positions.shape,
                 atomic_numbers=atomic_numbers,
                 masses=masses,
-                shape=new_positions.shape,
                 temperature=temperature,
-                rng=rng,
                 scale_Li_index=scale_Li_index,
                 scale_frame_index=scale_frame_index,
+                rng=rng,
             ).astype(np.float32)
             batch = self._build_graph(
                 new_positions,
