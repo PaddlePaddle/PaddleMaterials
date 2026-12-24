@@ -120,6 +120,115 @@ def build_liflow_graph(
     )
 
 
+class LiFlowGraphConverter:
+    """Build the periodic PGL graph consumed by LiFlow.
+
+    The converter owns element encoding, neighbour search, periodic shifts and
+    graph assembly. Training and inference share it so that both paths produce
+    the same node order, edge direction and shift convention.
+
+    Args:
+        vocab (Dict): Dataset vocabulary whose ``atom.atomic_number_to_id``
+            maps atomic numbers to the element-embedding rows of the
+            checkpoint.
+        cutoff (float): Neighbour cutoff in Angstrom.
+        periodic (bool): Whether to apply periodic boundary conditions.
+        neighbor_list_both_ends (bool): Whether a training pair builds its
+            neighbours from both the start and the end frame.
+    """
+
+    def __init__(
+        self,
+        vocab: Optional[Dict] = None,
+        cutoff: float = 5.0,
+        periodic: bool = True,
+        neighbor_list_both_ends: bool = False,
+    ) -> None:
+        if vocab is None:
+            raise ValueError(
+                "LiFlowGraphConverter requires an element vocabulary to map "
+                "atomic numbers to element embeddings."
+            )
+        try:
+            raw_mapping = vocab["atom"]["atomic_number_to_id"]
+        except (KeyError, TypeError) as exc:
+            raise KeyError("vocab must define atom.atomic_number_to_id.") from exc
+        self.atomic_number_to_id = {
+            int(atomic_number): int(index)
+            for atomic_number, index in raw_mapping.items()
+        }
+        self.vocab = vocab
+        self.cutoff = float(cutoff)
+        self.periodic = bool(periodic)
+        self.neighbor_list_both_ends = bool(neighbor_list_both_ends)
+
+    def encode_elements(self, atomic_numbers: np.ndarray) -> np.ndarray:
+        """Map atomic numbers ``Z`` to the checkpoint's embedding rows."""
+
+        atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64).reshape([-1])
+        elements = np.empty(atomic_numbers.shape, dtype=np.int64)
+        for index, atomic_number in enumerate(atomic_numbers):
+            try:
+                elements[index] = self.atomic_number_to_id[int(atomic_number)]
+            except KeyError as exc:
+                raise KeyError(
+                    f"Atomic number {int(atomic_number)} is missing from the "
+                    "atom vocabulary."
+                ) from exc
+        return elements
+
+    def build_graph(
+        self,
+        node_features: Dict[str, np.ndarray],
+        lattice: np.ndarray,
+        neighbor_positions: Sequence[np.ndarray],
+        *,
+        periodic: Optional[bool] = None,
+    ) -> pgl.Graph:
+        """Build one graph from node features and the neighbour frames."""
+
+        node_features = dict(node_features)
+        if "elements" not in node_features:
+            node_features["elements"] = self.encode_elements(
+                node_features["atomic_numbers"]
+            )
+        edge_index, shifts = get_neighbor_list_batch(
+            neighbor_positions,
+            lattice,
+            cutoff=self.cutoff,
+            periodic=self.periodic if periodic is None else bool(periodic),
+        )
+        return build_liflow_graph(node_features, edge_index, shifts)
+
+    def from_arrays(
+        self,
+        atomic_numbers: np.ndarray,
+        condition_positions: np.ndarray,
+        flow_positions: np.ndarray,
+        temperature: float,
+        lattice: np.ndarray,
+        *,
+        periodic: Optional[bool] = None,
+    ) -> pgl.Graph:
+        """Build the condition graph used by one flow integration."""
+
+        condition_positions = np.asarray(condition_positions, dtype=np.float32)
+        flow_positions = np.asarray(flow_positions, dtype=np.float32)
+        num_nodes = int(condition_positions.shape[0])
+        node_features = {
+            "condition_positions": condition_positions,
+            "flow_positions": flow_positions,
+            "atomic_numbers": np.asarray(atomic_numbers, dtype=np.int64).reshape([-1]),
+            "temperature": np.full([num_nodes], float(temperature), dtype=np.float32),
+        }
+        return self.build_graph(
+            node_features,
+            lattice,
+            neighbor_positions=[condition_positions],
+            periodic=periodic,
+        )
+
+
 def _build_crystal_pgl_graph(
     structure: Structure,
     edge_indices,

@@ -4,97 +4,79 @@
 
 ## Abstract
 
-LiFlow accelerates ab-initio molecular-dynamics simulations of atomic transport
-in crystalline materials with flow matching. Instead of integrating the full
-equations of motion, LiFlow learns a probability-flow that transports a
-temperature-dependent reference distribution to the next material frame, and
-predicts long trajectories with a small number of Euler or Heun integration
-steps. A propagator generates the next frame, a corrector removes accumulated
-drift, and both models operate on a radius graph built from the current
-structure. LiFlow reproduces lithium transport in solid electrolytes orders of
-magnitude faster than direct molecular dynamics while retaining the
-temperature-dependent diffusion behaviour.
+LiFlow accelerates molecular-dynamics simulation of atomic transport in
+crystalline lithium-containing materials with flow matching. Instead of
+integrating the full equations of motion, LiFlow learns a probability flow that
+transports a temperature-dependent reference distribution to the next material
+frame. One physical step is produced by integrating the learned velocity field
+with a small number of Euler or Heun sub-steps. A propagator generates the next
+frame and an optional corrector removes drift accumulated over a long rollout.
 
 ![LiFlow model overview](docs/liflow_scheme.svg)
 
 ## Datasets
 
-LiFlow is trained on two datasets of crystalline lithium conductors:
+LiFlow is trained on universal molecular dynamics trajectories for crystalline
+lithium-containing materials:
 
-- **Universal** — a broad set of 4,186 crystalline materials used to pre-train
-  one propagator that transfers across compositions. The prepared archive
-  contains ab-initio trajectories at 600, 800, 1000 and 1200 K.
+- **Universal** — 4,186 crystalline materials at 600, 800, 1000 and 1200 K,
+  used to pre-train one propagator that transfers across compositions. The
+  three splits are material-disjoint.
 - **LGPS** — the Li<sub>10</sub>Ge<sub>2</sub>S<sub>12</sub> solid electrolyte,
-  which is the main benchmark for lithium transport. Trajectories are provided
-  at several temperatures, so the same structure covers different diffusion
-  regimes.
+  the main lithium-transport benchmark. Trajectories at several temperatures
+  cover different diffusion regimes.
 
-The full Universal release is available as a prepared 142.2 GiB archive on
-BCE:
+`MDTrajectoryDataset` downloads and extracts the prepared archive automatically
+when the configured `path` is absent. Set `path` in
+`molecular_dynamics_integrator/configs/liflow/*.yaml` to an extracted directory
+(or to your own prepared copy) to skip the download. The dataset docstring
+documents the trajectory files, field shapes and units.
 
-```text
-https://paddle-org.bj.bcebos.com/paddlematerials/datasets/MDTrajectory/LiMDTrajectory.zip
-```
-
-`MDTrajectoryDataset` downloads and extracts this archive automatically when
-the configured `path` is absent. The archive root is `LiMDTrajectory/`; after
-the shared extractor runs, the dataset root is
-`~/.paddlemat/datasets/LiMDTrajectory/LiMDTrajectory`. Set `path` to that
-directory (or to your own copy of it) to skip the download.
-
-The Universal split contains 14,312 train windows, 756 validation windows
-(189 held-out materials) and 1,676 test windows (419 held-out materials); the
-three splits are material-disjoint and each trajectory stores 2,501 frames.
-The raw Zenodo release is also available as five `data.tar.gz.part.*` files
-([Zenodo](https://zenodo.org/records/14889658)); concatenate and extract them
-if you want to prepare the archive yourself. For quick local checks, use the
-mini fixture in `test/test_liflow.py` or the LGPS trajectories from Zenodo
-instead of the full archive.
-
-A prepared dataset directory contains:
-
-- `train.csv`, `val.csv` and `test.csv`. Each row describes one trajectory
-  window with the columns `name`, `temp`, `t_start`, `t_end`, `comp`,
-  `msd_t_Li`, `msd_t_frame`, `prior_Li` and `prior_frame`.
-- `positions_<temp>K.npz` (or one `{name}/{name}.npz` per sample). Each archive
-  stores `name -> [num_frames, num_atoms, 3]` Cartesian positions (`float64`
-  in the released files; trajectories are converted to `float32` in the cache).
-- `element_index.npy`, `atomic_numbers.npy` and `lattice.npy`. The lookup
-  tables map a sample name to its atomic numbers and `[3, 3]` cell.
-
-Set `path` in `molecular_dynamics_integrator/configs/liflow/*.yaml` to this
-directory. Trajectories are converted once into `{path}_cache/{split}` and
-reused on subsequent runs. Per-frame connectivity can additionally be cached
-with `cache_graphs: true`; it is disabled by default because the Universal
-release has ~15k windows x 2,500 frames, and the connectivity of a sampled
-frame is built on demand instead.
+Element encoding uses the shared `liflow_universal` vocabulary. Its
+`atom.atomic_number_to_id` table is the inverse of the released
+`element_index.npy`, so row `i` of the checkpoint's `atom_embedding` is used
+for the same atomic number as in the published weights.
 
 ## Models
 
 | Model | Role | Config |
 | :--- | :--- | :--- |
 | `liflow_universal` | Propagator: predicts the next frame from the current frame and temperature | [liflow_universal_propagator.yaml](configs/liflow/liflow_universal_propagator.yaml) |
-| corrector | Removes accumulated drift after propagator steps | [liflow_universal_corrector.yaml](configs/liflow/liflow_universal_corrector.yaml) |
+| corrector | Reduces error accumulation over multi-step rollouts | [liflow_universal_corrector.yaml](configs/liflow/liflow_universal_corrector.yaml) |
 
-Both models share the DualPaiNN backbone in
-[ppmat/models/liflow/liflow.py](../../ppmat/models/liflow/liflow.py). The
-dataset returns a `pgl.Graph` with numpy features; the model converts it with
-`graph.tensor()` and predicts either the flow velocity or the displacement.
+Both models use the `DualPaiNN` backbone in
+[ppmat/models/liflow/liflow.py](../../ppmat/models/liflow/liflow.py). It
+parameterises an equivariant prediction from the current configuration and the
+temperature: scalar and vector message-passing blocks exchange radial
+embeddings of the condition frame and the current flow state, and a gated
+equivariant output block returns the learned velocity field (or displacement)
+for every atom.
+
+A physical step is sampled by adding a temperature-dependent prior to the
+current frame, integrating the learned flow from `t=0` to `t=1` with the
+Flow Matching scheduler, and optionally applying the corrector with its own
+prior. The same `LiFlowGraphConverter` builds the periodic radius graph for
+training and inference.
 
 ## Results
 
 The PaddleMaterials port is compared with the official PyTorch implementation
-using the released `liflow_universal` weights, the LGPS 1400 K structure
-(200 atoms), 5 propagation steps, 10 flow steps and seed 42.
+on the released `liflow_universal` propagator. This LGPS 1400 K check is an
+implementation-alignment run under one fixed setting (200 atoms, 25
+propagation advances, 10 Euler flow steps, seed 42), not a statistical
+reproduction of the paper.
 
-| Model | Dataset | Metric | PaddleMaterials | PyTorch |
-| :--- | :--- | :--- | :---: | :---: |
-| `liflow_universal` | LGPS 1400 K | MSD Li (Å²) | 7.6324 | 7.6324 |
-| `liflow_universal` | LGPS 1400 K | MSD all (Å²) | 3.1644 | 3.1644 |
-| `liflow_universal` | LGPS 1400 K | Max frame displacement diff (Å) | 2.64e-4 | — |
+| Model | Dataset | Metric | PaddleMaterials | PyTorch | Config |
+| :--- | :--- | :--- | :---: | :---: | :--- |
+| `liflow_universal` | LGPS 1400 K | MSD Li (Å²) | 188.8345 | 188.8347 | [inference](configs/liflow/liflow_universal_inference.yaml) |
+| `liflow_universal` | LGPS 1400 K | MSD framework (Å²) | 187.7847 | 187.7845 | [inference](configs/liflow/liflow_universal_inference.yaml) |
+| `liflow_universal` | LGPS 1400 K | RDF MAE | 0.129267 | 0.129267 | [inference](configs/liflow/liflow_universal_inference.yaml) |
+| `liflow_universal` | LGPS 1400 K | Max coordinate difference (Å) | 7.13e-4 | — | [inference](configs/liflow/liflow_universal_inference.yaml) |
 
-The corresponding 6-frame MD reference window has MSD Li 0.3771 Å² and MSD all
-0.2177 Å².
+MSD is the final-frame displacement squared from the initial frame, summed over
+`x, y, z` and averaged over the atom group, on centre-of-mass-recentred,
+non-unwrapped coordinates. The predicted RDF uses frames 6-26; the reference
+uses `positions_1400K.npz[500::100]` with a 5.0 Å cutoff and 50 bins.
 
 ## Training
 
@@ -138,8 +120,8 @@ python molecular_dynamics_integrator/train.py \
 ## Inference
 
 The input is an `.npz` file with `positions` `[num_atoms, 3]`,
-`atomic_numbers` `[num_atoms]`, `lattice` `[3, 3]` and, optionally,
-`element_index`, `prior_Li` and `prior_frame`. The example structure is
+`atomic_numbers` `[num_atoms]`, `lattice` `[3, 3]` and, optionally, `prior_Li`
+and `prior_frame`. The example structure is
 [initial_structure.npz](example_data/initial_structure.npz).
 
 ```bash
@@ -159,7 +141,8 @@ python molecular_dynamics_integrator/predict.py \
 
 `predict.py` writes `trajectory.npy`, `trajectory.xyz` and
 `run_metadata.json`. Pass `--temperature`, `--steps`, `--flow_steps`,
-`--solver` or `--seed` to override the values from the config.
+`--solver` or `--seed` to override the config. `--steps` counts physical
+frames; `--flow_steps` counts Euler/Heun sub-steps inside one physical step.
 
 Trajectory metrics (MSD of Li and of the framework, RDF error) are computed by
 `IntegratorSampler.compute_metric`. Pass `--reference_path` to the inference

@@ -29,8 +29,8 @@ from paddle.io import Dataset
 from tqdm import tqdm
 
 from ppmat.datasets.build_trajectory import BuildTrajectory
-from ppmat.models.common.graph_converter import build_liflow_graph
-from ppmat.models.common.graph_converter import get_neighbor_list_batch
+from ppmat.datasets.custom_data_type import ConcatData
+from ppmat.models.common.graph_converter import LiFlowGraphConverter
 from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import MaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import Prior
@@ -41,11 +41,11 @@ from ppmat.utils.misc import is_equal
 
 
 class MDTrajectoryDataset(Dataset):
-    """Molecular-dynamics trajectory dataset.
+    """Universal molecular dynamics trajectories for crystalline lithium materials.
 
     **Dataset Overview**
     The default archive is the Universal release used to train LiFlow. It
-    contains ab-initio molecular-dynamics frames for 4,186 crystalline lithium
+    contains molecular-dynamics trajectories for 4,186 crystalline lithium
     conductors at 600, 800, 1000 and 1200 K. Each CSV row selects one
     trajectory window ``[t_start, t_end)`` at temperature ``temp``. The dataset
     samples a frame pair ``(start, end)`` with a ``time_delay_steps`` gap, adds
@@ -56,20 +56,28 @@ class MDTrajectoryDataset(Dataset):
     The dataset directory contains ``train.csv``, ``val.csv`` and ``test.csv``
     with the columns ``name``, ``temp``, ``t_start``, ``t_end``, ``prior_Li``,
     ``prior_frame`` and optional ``comp``, ``msd_t_Li`` and ``msd_t_frame``,
-    the trajectory files
-    ``positions_<temp>K.npz`` (or one ``{name}/{name}.npz`` per sample), and the
-    static lookup tables ``element_index.npy``, ``atomic_numbers.npy`` and
-    ``lattice.npy``. The default archive root is ``LiMDTrajectory``.
+    the trajectory files ``positions_<temp>K.npz`` (or one
+    ``{name}/{name}.npz`` per sample), and the static lookup tables
+    ``atomic_numbers.npy`` and ``lattice.npy``. ``element_index.npy`` is read
+    when present for migration checks, but element encoding itself is driven by
+    the vocabulary passed to the graph converter.
 
-    Trajectories and their per-frame connectivity are built once into
-    ``{path}_cache/{split}`` (or ``cache_path``) and reused afterwards. The
-    connectivity cache stores ``edge_index`` and ``shifts`` only; flow times,
-    priors and noise are still sampled on every access.
+    Each trajectory stores ``name -> float32 [num_frames, num_atoms, 3]``
+    positions in Angstrom. ``atomic_numbers.npy`` and ``lattice.npy`` are
+    pickled dictionaries keyed by ``name``; a lattice is a ``float32 [3, 3]``
+    matrix in Angstrom. ``element_index.npy`` is an ``int64 [max(Z) + 1]``
+    table mapping an atomic number to its element-embedding row.
+
+    Trajectories are built once into ``{path}_cache/{split}`` (or
+    ``cache_path``) and reused afterwards. Flow times, priors and noise are
+    still sampled on every access.
 
     Args:
         path (str): Dataset directory. When it does not exist the prepared
             archive is downloaded.
         split (str): One of ``"train"``, ``"val"`` or ``"test"``.
+        vocab (dict): Element vocabulary. Its ``atom.atomic_number_to_id``
+            mapping is used to encode atomic numbers for the graph converter.
         time_delay_steps (int): Frame gap between ``start`` and ``end``.
         cutoff (float): Neighbour-list cutoff in Angstrom.
         periodic (bool): Whether to use periodic boundary conditions.
@@ -79,13 +87,8 @@ class MDTrajectoryDataset(Dataset):
         prior (Optional[Prior]): Optional prior override.
         build_trajectory_cfg (Optional[Dict]): Configuration for
             :class:`BuildTrajectory`.
-        cache_path (Optional[str]): Directory used for trajectory and graph
-            caches.
-        overwrite (bool): Rebuild the caches when they already exist.
-        cache_graphs (bool): Pre-build the per-frame connectivity cache. Off by
-            default because the full Universal release has ~15k trajectory
-            windows x 2500 frames; when ``False`` the connectivity of a sampled
-            frame is built on the fly. Enable it for small subsets.
+        cache_path (Optional[str]): Directory used for the trajectory cache.
+        overwrite (bool): Rebuild the cache when it already exists.
         url (Optional[str]): Optional override of the archive URL.
         md5 (Optional[str]): Optional checksum for a custom archive.
     """
@@ -103,6 +106,7 @@ class MDTrajectoryDataset(Dataset):
         path: str,
         split: str = "train",
         *,
+        vocab: Optional[dict] = None,
         time_delay_steps: int = 100,
         cutoff: float = 5.0,
         periodic: bool = True,
@@ -113,7 +117,6 @@ class MDTrajectoryDataset(Dataset):
         build_trajectory_cfg: Optional[Dict] = None,
         cache_path: Optional[str] = None,
         overwrite: bool = False,
-        cache_graphs: bool = False,
         url: Optional[str] = None,
         md5: Optional[str] = None,
         **kwargs,
@@ -128,10 +131,14 @@ class MDTrajectoryDataset(Dataset):
             else:
                 download_url = url
                 download_md5 = md5
-            path = self._download(path, download_url, download_md5)
+            path = self._resolve_dataset_root(
+                download.get_datasets_path_from_url(download_url, download_md5),
+                split,
+            )
 
         self.path = path
         self.split = split
+        self.vocab = vocab
         self.time_delay_steps = int(time_delay_steps)
         self.cutoff = float(cutoff)
         self.periodic = bool(periodic)
@@ -143,6 +150,12 @@ class MDTrajectoryDataset(Dataset):
         )
         self.atomic_masses = ase_data.atomic_masses
         self.prior = prior if prior is not None else self._default_prior()
+        self.graph_converter = LiFlowGraphConverter(
+            vocab=vocab,
+            cutoff=self.cutoff,
+            periodic=self.periodic,
+            neighbor_list_both_ends=self.neighbor_list_both_ends,
+        )
 
         if build_trajectory_cfg is None:
             build_trajectory_cfg = {"format": "npz", "num_cpus": 1}
@@ -159,7 +172,6 @@ class MDTrajectoryDataset(Dataset):
         logger.info(f"Cache path: {self.cache_path}")
 
         self.overwrite = overwrite
-        self.cache_graphs = bool(cache_graphs)
         self.cache_exists = osp.exists(self.cache_path)
         self.row_data, self.num_samples = self.read_data(
             osp.join(self.path, f"{self.split}.csv")
@@ -185,10 +197,10 @@ class MDTrajectoryDataset(Dataset):
                 overwrite = True
 
         trajectory_cache_path = osp.join(self.cache_path, "trajectories")
-        graph_cache_path = osp.join(self.cache_path, "graphs")
-        if self.cache_exists and not overwrite and (
-            not osp.exists(trajectory_cache_path)
-            or (self.cache_graphs and not osp.exists(graph_cache_path))
+        if (
+            self.cache_exists
+            and not overwrite
+            and not osp.exists(trajectory_cache_path)
         ):
             logger.warning("The MD trajectory cache is incomplete. Rebuilding it.")
             overwrite = True
@@ -211,13 +223,9 @@ class MDTrajectoryDataset(Dataset):
                         osp.join(trajectory_cache_path, f"{i:010d}.pkl"),
                         trajectory,
                     )
-                if self.cache_graphs:
-                    os.makedirs(graph_cache_path, exist_ok=True)
-                    for i, trajectory in enumerate(
-                        tqdm(trajectories, desc="Saving graphs")
-                    ):
-                        self._build_graph_cache(i, trajectory, graph_cache_path)
-                logger.info(f"Save {self.num_samples} trajectories to {self.cache_path}")
+                logger.info(
+                    f"Save {self.num_samples} trajectories to {self.cache_path}"
+                )
             if dist.is_initialized():
                 dist.barrier()
 
@@ -225,36 +233,27 @@ class MDTrajectoryDataset(Dataset):
             osp.join(trajectory_cache_path, f"{i:010d}.pkl")
             for i in range(self.num_samples)
         ]
-        self.graphs = (
-            [
-                osp.join(graph_cache_path, f"{i:010d}")
-                for i in range(self.num_samples)
-            ]
-            if self.cache_graphs
-            else None
-        )
         assert (
             len(self.trajectories) == self.num_samples
         ), "The number of trajectories must be equal to the number of samples."
 
-    def _default_prior(self) -> Prior:
-        return AdaptiveMaxwellBoltzmannPrior()
-
     @classmethod
-    def _download(cls, path: str, url: str, md5: Optional[str]) -> str:
-        root = Path(download.get_datasets_path_from_url(url, md5))
-        # Archives with a top-level ``LiMDTrajectory`` directory are extracted
-        # into the parent directory, while flat archives return the dataset
-        # root itself.
+    def _resolve_dataset_root(cls, root: str, split: str) -> str:
+        """Return the directory that contains the split index."""
+
+        root = Path(root)
         candidates = (root / cls.name, root)
         for candidate in candidates:
-            if (candidate / "element_index.npy").exists():
+            if (candidate / f"{split}.csv").exists():
                 return str(candidate)
         checked = ", ".join(str(candidate) for candidate in candidates)
         raise FileNotFoundError(
             f"Downloaded archive at {str(root)!r} does not contain "
-            f"`element_index.npy`; checked {checked}."
+            f"`{split}.csv`; checked {checked}."
         )
+
+    def _default_prior(self) -> Prior:
+        return AdaptiveMaxwellBoltzmannPrior()
 
     def read_data(self, path: str):
         """Read the split index into a dictionary of columns."""
@@ -267,16 +266,21 @@ class MDTrajectoryDataset(Dataset):
         return data, num_samples
 
     def _load_static_data(self) -> None:
-        self.element_index = np.load(osp.join(self.path, "element_index.npy"))
-        self._atomic_numbers = self._read_lookup("atomic_numbers.npy")
-        self._lattice = self._read_lookup("lattice.npy")
+        """Load the optional per-sample atomic-number and lattice lookups."""
 
-    def _read_lookup(self, name: str) -> dict:
-        path = osp.join(self.path, name)
-        if not osp.exists(path):
-            return {}
-        with open(path, "rb") as handle:
-            return np.load(handle, allow_pickle=True).item()
+        def _load_lookup(name: str) -> dict:
+            lookup_path = osp.join(self.path, name)
+            if not osp.exists(lookup_path):
+                return {}
+            with open(lookup_path, "rb") as handle:
+                return np.load(handle, allow_pickle=True).item()
+
+        self._atomic_numbers = _load_lookup("atomic_numbers.npy")
+        self._lattice = _load_lookup("lattice.npy")
+        element_index_path = osp.join(self.path, "element_index.npy")
+        self.element_index = (
+            np.load(element_index_path) if osp.exists(element_index_path) else None
+        )
 
     def _trajectory_sources(self):
         position_files, atomic_numbers, lattices = [], [], []
@@ -294,25 +298,6 @@ class MDTrajectoryDataset(Dataset):
             lattices.append(self._lattice.get(name))
         return position_files, self.row_data["name"], atomic_numbers, lattices
 
-    def _build_graph_cache(self, index: int, trajectory: dict, cache_path: str) -> None:
-        positions = np.asarray(trajectory["positions"])
-        lattice = np.asarray(trajectory["lattice"])
-        t_start = int(self.row_data["t_start"][index])
-        t_end = min(int(self.row_data["t_end"][index]), positions.shape[0])
-        graph_dir = osp.join(cache_path, f"{index:010d}")
-        os.makedirs(graph_dir, exist_ok=True)
-        for frame in range(t_start, t_end):
-            edge_index, shifts = get_neighbor_list_batch(
-                [positions[frame]],
-                lattice,
-                cutoff=self.cutoff,
-                periodic=self.periodic,
-            )
-            self.save_to_cache(
-                osp.join(graph_dir, f"{frame:06d}.pkl"),
-                {"edge_index": edge_index, "shifts": shifts},
-            )
-
     @staticmethod
     def save_to_cache(cache_path: str, data) -> None:
         with open(cache_path, "wb") as handle:
@@ -322,36 +307,6 @@ class MDTrajectoryDataset(Dataset):
     def load_from_cache(cache_path: str):
         with open(cache_path, "rb") as handle:
             return pickle.load(handle)
-
-    def _load_connectivity(
-        self,
-        index: int,
-        frames,
-        positions: np.ndarray,
-        lattice: np.ndarray,
-        neighbor_positions=None,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        if not self.cache_graphs:
-            if neighbor_positions is None:
-                neighbor_positions = [positions[frame] for frame in frames]
-            return get_neighbor_list_batch(
-                neighbor_positions,
-                lattice,
-                cutoff=self.cutoff,
-                periodic=self.periodic,
-            )
-        edge_attrs = []
-        for frame in frames:
-            data = self.load_from_cache(
-                osp.join(self.graphs[index], f"{frame:06d}.pkl")
-            )
-            edge_attrs.append(
-                np.hstack([data["edge_index"].T, data["shifts"]])
-            )
-        edge_attrs = np.unique(np.vstack(edge_attrs), axis=0)
-        return edge_attrs[:, :2].T.astype(np.int64), edge_attrs[:, 2:].astype(
-            np.float32
-        )
 
     def __len__(self) -> int:
         if self.split == "val":
@@ -377,7 +332,6 @@ class MDTrajectoryDataset(Dataset):
         trajectory_positions = np.asarray(trajectory["positions"], dtype=np.float32)
         lattice = np.asarray(trajectory["lattice"], dtype=np.float32)
         atomic_numbers = np.asarray(trajectory["atomic_numbers"], dtype=np.int64)
-        elements = np.asarray(self.element_index[atomic_numbers], dtype=np.int64)
         masses = self.atomic_masses[atomic_numbers]
         temperature = float(self.row_data["temp"][row_idx])
 
@@ -394,31 +348,30 @@ class MDTrajectoryDataset(Dataset):
         start_positions = pair["start_positions"]
         end_positions = pair["end_positions"]
         prior = pair["prior"]
-        edge_index, shifts = self._load_connectivity(
-            row_idx,
-            pair["graph_frames"],
-            trajectory_positions,
-            lattice,
-            neighbor_positions=pair.get("neighbor_positions"),
-        )
+        neighbor_positions = pair.get("neighbor_positions")
+        if neighbor_positions is None:
+            neighbor_positions = [
+                trajectory_positions[frame] for frame in pair["graph_frames"]
+            ]
         velocity = (end_positions - (start_positions + prior)).astype(np.float32)
-        num_nodes = int(elements.shape[0])
+        num_nodes = int(atomic_numbers.shape[0])
         node_features = {
             "start_positions": start_positions,
             "end_positions": end_positions,
             "prior": prior,
             "velocity": velocity,
-            "elements": elements,
             "atomic_numbers": atomic_numbers,
             "temperature": np.full([num_nodes], temperature, dtype=np.float32),
             "flow_time": np.full([num_nodes], flow_time, dtype=np.float32),
         }
+        graph = self.graph_converter.build_graph(
+            node_features, lattice, neighbor_positions
+        )
         return {
-            "graph": build_liflow_graph(node_features, edge_index, shifts),
-            # Kept as top-level numpy fields so Paddle's DataLoader always has a
-            # transportable tensor slot next to the opaque ``pgl.Graph``.
-            "temperature": np.array([temperature], dtype=np.float32),
-            "flow_time": np.array([flow_time], dtype=np.float32),
+            "graph": graph,
+            # The suite metric reads this top-level label. ``ConcatData`` keeps
+            # the per-sample node order, which matches ``pgl.Graph.batch``.
+            "velocity": ConcatData(velocity, as_tensor=True),
         }
 
     def _build_pair(
@@ -447,9 +400,9 @@ class MDTrajectoryDataset(Dataset):
             shape=start_positions.shape,
             rng=rng,
         )
-        graph_frames = [start_time, end_time] if self.neighbor_list_both_ends else [
-            start_time
-        ]
+        graph_frames = (
+            [start_time, end_time] if self.neighbor_list_both_ends else [start_time]
+        )
         return {
             "start_positions": start_positions,
             "end_positions": end_positions,
@@ -468,6 +421,7 @@ class NoisedFrameDataset(MDTrajectoryDataset):
     Args:
         path (str): Dataset directory.
         split (str): One of ``"train"``, ``"val"`` or ``"test"``.
+        vocab (dict): Element vocabulary forwarded to the graph converter.
         time_delay_steps (int): Minimum offset from the window start.
         cutoff (float): Neighbour-list cutoff in Angstrom.
         periodic (bool): Whether to use periodic boundary conditions.
@@ -477,10 +431,8 @@ class NoisedFrameDataset(MDTrajectoryDataset):
         noise (Optional[Prior]): Optional noise override.
         build_trajectory_cfg (Optional[Dict]): Configuration for
             :class:`BuildTrajectory`.
-        cache_path (Optional[str]): Directory used for trajectory and graph
-            caches.
-        overwrite (bool): Rebuild the caches when they already exist.
-        cache_graphs (bool): Pre-build the per-frame connectivity cache.
+        cache_path (Optional[str]): Directory used for the trajectory cache.
+        overwrite (bool): Rebuild the cache when it already exists.
         url (Optional[str]): Optional override of the archive URL.
         md5 (Optional[str]): Optional override of the archive checksum.
     """
@@ -490,6 +442,7 @@ class NoisedFrameDataset(MDTrajectoryDataset):
         path: str,
         split: str = "train",
         *,
+        vocab: Optional[dict] = None,
         time_delay_steps: int = 100,
         cutoff: float = 5.0,
         periodic: bool = True,
@@ -500,21 +453,15 @@ class NoisedFrameDataset(MDTrajectoryDataset):
         build_trajectory_cfg: Optional[Dict] = None,
         cache_path: Optional[str] = None,
         overwrite: bool = False,
-        cache_graphs: bool = False,
         url: Optional[str] = None,
         md5: Optional[str] = None,
         **kwargs,
     ):
         self.noise = noise if noise is not None else UniformScaleNormalPrior(scale=0.25)
-        if cache_graphs:
-            logger.warning(
-                "NoisedFrameDataset builds connectivity from the noised frame; "
-                "disabling the clean-frame graph cache."
-            )
-            cache_graphs = False
         super().__init__(
             path=path,
             split=split,
+            vocab=vocab,
             time_delay_steps=time_delay_steps,
             cutoff=cutoff,
             periodic=periodic,
@@ -525,7 +472,6 @@ class NoisedFrameDataset(MDTrajectoryDataset):
             build_trajectory_cfg=build_trajectory_cfg,
             cache_path=cache_path,
             overwrite=overwrite,
-            cache_graphs=cache_graphs,
             url=url,
             md5=md5,
         )

@@ -30,6 +30,7 @@ from ppmat.losses.mse_loss import MSELoss
 from ppmat.models.common.graph_converter import get_unit_vectors_and_lengths
 from ppmat.models.common.runtime import RuntimeMixin
 from ppmat.models.common.runtime import runtime_boundary
+from ppmat.schedulers.scheduling_flow_matching import FlowMatchingScheduler
 from ppmat.utils.scatter import scatter_sum
 
 
@@ -302,6 +303,7 @@ class LiFlow(RuntimeMixin, DualPaiNN):
         if prediction_mode not in {"velocity", "data"}:
             raise ValueError("prediction_mode must be 'velocity' or 'data'")
         self.prediction_mode = prediction_mode
+        self.scheduler = FlowMatchingScheduler(prediction_mode=prediction_mode)
 
     def _graph_tensors(self, batch_data):
         graph = batch_data["graph"].tensor()
@@ -345,9 +347,9 @@ class LiFlow(RuntimeMixin, DualPaiNN):
 
         # ``x_0`` uses the shifted start frame; the network conditions on the
         # unshifted frame, exactly as in the reference ``training_step``.
-        source = start_positions + prior
-        t_node = node_time[:, None]
-        flow_positions = (1.0 - t_node) * source + t_node * end_positions
+        flow_positions, label = self.scheduler.interpolate(
+            start_positions, end_positions, prior, node_time
+        )
 
         prediction = self._runtime_forward(
             start_positions,
@@ -359,12 +361,7 @@ class LiFlow(RuntimeMixin, DualPaiNN):
             node_temperature,
         )
 
-        if self.prediction_mode == "velocity":
-            pred_key = "velocity"
-            label = end_positions - source
-        else:
-            pred_key = "displacement"
-            label = end_positions - start_positions
+        pred_key = "velocity" if self.prediction_mode == "velocity" else "displacement"
         return pred_key, prediction, label, num_nodes
 
     def forward(
@@ -411,6 +408,43 @@ class LiFlow(RuntimeMixin, DualPaiNN):
         pred_key = "velocity" if self.prediction_mode == "velocity" else "displacement"
         return {pred_key: prediction}
 
+    def _integrate(
+        self,
+        prediction_fn,
+        condition_positions: paddle.Tensor,
+        flow_positions: paddle.Tensor,
+        *,
+        flow_steps: int,
+        solver: str,
+        return_trajectory: bool = False,
+    ):
+        """Integrate one flow from ``t=0`` to ``t=1``.
+
+        ``prediction_fn(flow, time)`` evaluates the network at one flow state.
+        The scheduler owns the time grid and the Euler/Heun update; this method
+        only loops over the grid.
+        """
+
+        t_list = self.scheduler.time_grid(flow_steps)
+        step_dt = float(t_list[1] - t_list[0])
+        flow = flow_positions
+        trajectory = [flow.numpy()] if return_trajectory else None
+        last_step = int(flow_steps) - 1
+
+        for i, time in enumerate(t_list[:-1]):
+            flow = self.scheduler.step(
+                prediction_fn,
+                condition_positions,
+                flow,
+                float(time),
+                step_dt,
+                solver,
+                is_last=i == last_step,
+            )
+            if trajectory is not None:
+                trajectory.append(flow.numpy())
+        return flow, trajectory
+
     @paddle.no_grad()
     def sample(
         self,
@@ -419,11 +453,10 @@ class LiFlow(RuntimeMixin, DualPaiNN):
         solver: str = "euler",
         return_trajectory: bool = False,
     ) -> dict:
-        """Integrate one flow from ``t=0`` to ``t=1``.
+        """Sample one physical step by integrating one flow.
 
-        This follows the ODE integration used by the reference LiFlow
-        propagator/corrector: the network is evaluated at every Euler/Heun
-        sub-step, and ``data`` predictions are converted to a velocity through
+        The network is evaluated at every Euler/Heun sub-step, and ``data``
+        predictions are converted to a velocity through
         ``(condition + prediction - flow) / (1 - t)``.
 
         Args:
@@ -435,9 +468,10 @@ class LiFlow(RuntimeMixin, DualPaiNN):
             return_trajectory (bool): Also return the intermediate frames.
 
         Returns:
-            A dictionary with the final ``positions`` and, optionally, the
+            A dictionary with the next-frame ``positions`` and, optionally, the
             ``trajectory`` of every sub-step.
         """
+
         if solver not in {"euler", "heun"}:
             raise ValueError(f"solver must be 'euler' or 'heun', got {solver!r}.")
         if flow_steps <= 0:
@@ -452,16 +486,9 @@ class LiFlow(RuntimeMixin, DualPaiNN):
         num_nodes = int(condition_positions.shape[0])
         node_temperature = node_feat["temperature"].reshape([num_nodes])
 
-        mode = self.prediction_mode
-        t_list = np.linspace(0.0, 1.0, int(flow_steps) + 1, dtype=np.float32)
-        step_dt = float(t_list[1] - t_list[0])
-        flow = flow_positions
-        trajectory = [flow.numpy()]
-
-        for i, time in enumerate(t_list[:-1]):
-            time = float(time)
-            node_time = paddle.full([num_nodes], time, dtype="float32")
-            prediction = self._runtime_forward(
+        def prediction_fn(flow, time):
+            node_time = paddle.full([num_nodes], float(time), dtype="float32")
+            return self._runtime_forward(
                 condition_positions,
                 flow,
                 edge_index,
@@ -470,40 +497,15 @@ class LiFlow(RuntimeMixin, DualPaiNN):
                 node_time,
                 node_temperature,
             )
-            if mode == "velocity":
-                dx_dt = prediction
-            else:
-                dx_dt = (condition_positions + prediction - flow) / (1.0 - time)
 
-            if solver == "euler":
-                flow = flow + dx_dt * step_dt
-            else:
-                next_time = time + step_dt
-                next_flow = flow + dx_dt * step_dt
-                next_node_time = paddle.full(
-                    [num_nodes], next_time, dtype="float32"
-                )
-                next_prediction = self._runtime_forward(
-                    condition_positions,
-                    next_flow,
-                    edge_index,
-                    shifts,
-                    elements,
-                    next_node_time,
-                    node_temperature,
-                )
-                if mode == "data" and i == int(flow_steps) - 1:
-                    # ``1 - next_t`` is zero at the last step; the reference
-                    # implementation returns the data prediction directly.
-                    flow = condition_positions + next_prediction
-                elif mode == "velocity":
-                    flow = flow + 0.5 * (dx_dt + next_prediction) * step_dt
-                else:
-                    next_dx_dt = (
-                        condition_positions + next_prediction - next_flow
-                    ) / (1.0 - next_time)
-                    flow = flow + 0.5 * (dx_dt + next_dx_dt) * step_dt
-            trajectory.append(flow.numpy())
+        flow, trajectory = self._integrate(
+            prediction_fn,
+            condition_positions,
+            flow_positions,
+            flow_steps=flow_steps,
+            solver=solver,
+            return_trajectory=return_trajectory,
+        )
 
         result = {"positions": flow}
         if return_trajectory:

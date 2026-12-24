@@ -1,3 +1,5 @@
+Vocabulary: liflow_universal
+
 Model:
   __class_name__: LiFlow
   __init_params__:
@@ -13,9 +15,11 @@ Model:
 Predict:
   cutoff: 5.0
   periodic: true
-  # Atomic number -> embedding index mapping can be read from the input .npz,
-  # from ``element_index.npy`` next to the input file, or from this key.
-  # element_index: path/to/element_index.npy
+  graph_converter:
+    __class_name__: LiFlowGraphConverter
+    __init_params__:
+      cutoff: 5.0
+      periodic: true
   # Optional corrector loaded after the propagator.
   # corrector_model: liflow_corrector
   # corrector_config_path: path/to/liflow_universal_corrector.yaml

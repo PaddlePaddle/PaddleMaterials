@@ -36,6 +36,7 @@ from ppmat.utils import logger
 from ppmat.utils import misc
 from ppmat.utils.eager_comp_setting import setting_eager_mode
 from ppmat.utils.io import append_timestamp_to_output_dir
+from ppmat.vocab import build_vocab
 
 if dist.get_world_size() > 1:
     fleet.init(is_collective=True)
@@ -76,7 +77,8 @@ if __name__ == "__main__":
     setting_eager_mode(enabled, white_list)
 
     model_cfg = config["Model"]
-    model = build_model(model_cfg)
+    vocab = build_vocab(config.get("Vocabulary"))
+    model = build_model(model_cfg, vocab=vocab)
 
     set_signal_handlers()
     if config["Global"].get("do_train", True):
@@ -84,14 +86,14 @@ if __name__ == "__main__":
         assert (
             train_data_cfg is not None
         ), "train_data_cfg must be defined, when do_train is true"
-        train_loader = build_dataloader(train_data_cfg)
+        train_loader = build_dataloader(train_data_cfg, vocab=vocab)
     else:
         train_loader = None
 
     if config["Global"].get("do_eval", False) or config["Global"].get("do_train", True):
         val_data_cfg = config["Dataset"].get("val")
         if val_data_cfg is not None:
-            val_loader = build_dataloader(val_data_cfg)
+            val_loader = build_dataloader(val_data_cfg, vocab=vocab)
         else:
             logger.info("No validation dataset defined.")
             val_loader = None
@@ -103,7 +105,7 @@ if __name__ == "__main__":
         assert (
             test_data_cfg is not None
         ), "test_data_cfg must be defined, when do_test is true"
-        test_loader = build_dataloader(test_data_cfg)
+        test_loader = build_dataloader(test_data_cfg, vocab=vocab)
     else:
         test_loader = None
 

@@ -20,7 +20,6 @@ from datetime import datetime
 import numpy as np
 
 from ppmat.predictor import IntegratorSampler
-from ppmat.predictor.integrator_predictor import load_element_index
 from ppmat.utils.io import write_json
 from ppmat.utils.io import write_xyz
 
@@ -85,17 +84,6 @@ def parse_args(argv=None):
     return args, config_overrides
 
 
-def _resolve_element_index(data, predict_cfg, input_path):
-    element_index = data["element_index"] if "element_index" in data else None
-    if element_index is None:
-        element_index = predict_cfg.get("element_index")
-    if element_index is None:
-        candidate = osp.join(osp.dirname(osp.abspath(input_path)), "element_index.npy")
-        if osp.exists(candidate):
-            element_index = candidate
-    return element_index
-
-
 def main():
     args, config_overrides = parse_args()
     sampler = IntegratorSampler(
@@ -113,67 +101,39 @@ def main():
         if args.temperature is not None
         else float(predict_cfg.get("temperature", 800.0))
     )
-    steps = (
-        args.steps
-        if args.steps is not None
-        else int(predict_cfg.get("steps", 25))
-    )
+    steps = args.steps if args.steps is not None else int(predict_cfg.get("steps", 25))
     flow_steps = (
         args.flow_steps
         if args.flow_steps is not None
         else int(predict_cfg.get("flow_steps", 10))
     )
     solver = (
-        args.solver
-        if args.solver is not None
-        else predict_cfg.get("solver", "euler")
+        args.solver if args.solver is not None else predict_cfg.get("solver", "euler")
     )
-    seed = (
-        args.seed
-        if args.seed is not None
-        else int(predict_cfg.get("seed", 42))
-    )
+    seed = args.seed if args.seed is not None else int(predict_cfg.get("seed", 42))
 
     with np.load(args.input_path) as data:
-        positions = np.asarray(data["positions"], dtype=np.float32)
-        atomic_numbers = np.asarray(data["atomic_numbers"], dtype=np.int64)
-        lattice = np.asarray(data["lattice"], dtype=np.float32)
-        element_index = _resolve_element_index(data, predict_cfg, args.input_path)
-        prior_Li = int(data["prior_Li"]) if "prior_Li" in data else None
-        prior_frame = int(data["prior_frame"]) if "prior_frame" in data else None
+        frame = {
+            "positions": np.asarray(data["positions"], dtype=np.float32),
+            "atomic_numbers": np.asarray(data["atomic_numbers"], dtype=np.int64),
+            "lattice": np.asarray(data["lattice"], dtype=np.float32),
+            "temperature": temperature,
+            "periodic": bool(predict_cfg.get("periodic", True)),
+            "prior_Li": int(data["prior_Li"]) if "prior_Li" in data else None,
+            "prior_frame": int(data["prior_frame"]) if "prior_frame" in data else None,
+        }
 
-    sampler.scale_Li_index = (
-        prior_Li
-        if prior_Li is not None
-        else int(predict_cfg.get("prior_Li", sampler.scale_Li_index))
-    )
-    sampler.scale_frame_index = (
-        prior_frame
-        if prior_frame is not None
-        else int(predict_cfg.get("prior_frame", sampler.scale_frame_index))
-    )
-    if sampler.element_index is None:
-        sampler.element_index = load_element_index(element_index)
-    if sampler.element_index is None:
-        raise ValueError(
-            "An `element_index` array or an atom vocabulary is required to map "
-            "atomic numbers to element embeddings. Add it to the input .npz, "
-            "set `Predict.element_index`, or pass a model config with a "
-            "`Vocabulary`."
-        )
-
-    trajectory = sampler.run(
-        positions,
-        atomic_numbers,
-        lattice,
-        temperature,
+    trajectory = sampler.from_frame(
+        frame,
         steps=steps,
-        flow_steps=flow_steps,
-        solver=solver,
-        corrector_every=int(predict_cfg.get("corrector_every", 1)),
-        fix_com=bool(predict_cfg.get("fix_com", True)),
-        num_retries=int(predict_cfg.get("num_retries", 2)),
-        seed=seed,
+        sample_params={
+            "flow_steps": flow_steps,
+            "solver": solver,
+            "corrector_every": int(predict_cfg.get("corrector_every", 1)),
+            "fix_com": bool(predict_cfg.get("fix_com", True)),
+            "num_retries": int(predict_cfg.get("num_retries", 2)),
+            "seed": seed,
+        },
     )
 
     os.makedirs(args.output_path, exist_ok=True)
@@ -182,7 +142,7 @@ def main():
     write_xyz(
         osp.join(args.output_path, "trajectory.xyz"),
         trajectory,
-        atomic_numbers,
+        frame["atomic_numbers"],
     )
     write_json(
         osp.join(args.output_path, "run_metadata.json"),
@@ -202,11 +162,9 @@ def main():
     if args.reference_path is not None:
         reference = np.load(args.reference_path)
         metrics = sampler.compute_metric(
-            trajectory, reference, atomic_numbers, lattice
+            trajectory, reference, frame["atomic_numbers"], frame["lattice"]
         )
-        metrics_path = args.metrics_output or osp.join(
-            args.output_path, "metrics.json"
-        )
+        metrics_path = args.metrics_output or osp.join(args.output_path, "metrics.json")
         metrics_dir = osp.dirname(osp.abspath(metrics_path))
         os.makedirs(metrics_dir, exist_ok=True)
         write_json(metrics_path, metrics)

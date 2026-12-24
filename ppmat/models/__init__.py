@@ -27,6 +27,7 @@ from ppmat.models.comformer.comformer import iComformer
 from ppmat.models.comformer.comformer_graph_converter import ComformerGraphConverter
 from ppmat.models.common.graph_converter import CrystalNN
 from ppmat.models.common.graph_converter import FindPointsInSpheres
+from ppmat.models.common.graph_converter import LiFlowGraphConverter
 from ppmat.models.common.graph_converter import MolecularGraphConverter
 from ppmat.models.common.graph_converter import RadiusGraphConverter
 from ppmat.models.diffcsp.diffcsp import DiffCSP
@@ -71,6 +72,7 @@ __all__ = [
     "M3GNet",
     "MolecularGraphConverter",
     "RadiusGraphConverter",
+    "LiFlowGraphConverter",
     "MolecularGraphFormer",
     "NMRNetCLIP",
     "DiffPrior",

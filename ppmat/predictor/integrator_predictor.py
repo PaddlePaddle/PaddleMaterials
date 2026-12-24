@@ -14,24 +14,23 @@
 
 """LiFlow trajectory sampler.
 
-The sampler only orchestrates the public sampling API: it loads the models
-through :class:`BasePredictor`, samples priors, builds one ``pgl.Graph`` per
-flow integration, and calls :meth:`LiFlow.sample` for the ODE steps. The Euler
-and Heun integration itself lives in the model, next to the training forward.
+The sampler orchestrates the public sampling API: it loads the models through
+:class:`BasePredictor`, samples priors, delegates graph construction to the
+configured graph converter, and calls :meth:`LiFlow.sample` for one physical
+step. The flow integration itself lives in the model and scheduler.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Optional
 
 import numpy as np
 import paddle
 from ase import data as ase_data
+from pymatgen.core import Structure
 
 from ppmat.metrics.liflow_metric import evaluate_trajectory
-from ppmat.models.common.graph_converter import build_liflow_graph
-from ppmat.models.common.graph_converter import get_neighbor_list_batch
+from ppmat.models.common.graph_converter import LiFlowGraphConverter
 from ppmat.models.liflow.prior import AdaptiveMaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import MaxwellBoltzmannPrior
 from ppmat.models.liflow.prior import Prior
@@ -44,31 +43,36 @@ DEFAULT_PROPAGATOR_PRIOR = [[1.0, 10.0], [0.316, 3.16]]
 DEFAULT_CORRECTOR_PRIOR_SCALE = 0.1
 
 
-def load_element_index(element_index) -> np.ndarray | None:
-    """Normalise ``element_index`` into a ``(max(Z) + 1,)`` lookup table.
+def _normalise_frame(frame: dict) -> dict:
+    """Validate one initial frame and return its normalised arrays."""
 
-    Accepts an array, a path to ``.npy``, or a path to ``.npz`` containing the
-    ``element_index`` array.
-    """
-    if element_index is None:
-        return None
-    if isinstance(element_index, (str, Path)):
-        path = Path(element_index)
-        if not path.exists():
-            raise FileNotFoundError(f"element_index file not found: {path}")
-        if path.suffix == ".npz":
-            with np.load(path) as archive:
-                if "element_index" not in archive:
-                    raise KeyError(f"{path} does not contain an 'element_index' array.")
-                array = np.asarray(archive["element_index"])
-        else:
-            array = np.asarray(np.load(path))
-    else:
-        array = np.asarray(element_index)
-    array = array.astype(np.int64).reshape([-1])
-    if array.size == 0:
-        raise ValueError("element_index must not be empty.")
-    return array
+    positions = np.asarray(frame["positions"], dtype=np.float32)
+    if positions.ndim != 2 or positions.shape[1] != 3:
+        raise ValueError("positions must have shape [n_atoms, 3].")
+    if not np.isfinite(positions).all():
+        raise ValueError("positions must be finite.")
+    atomic_numbers = np.asarray(frame["atomic_numbers"], dtype=np.int64).reshape([-1])
+    if atomic_numbers.shape[0] != positions.shape[0]:
+        raise ValueError(
+            "atomic_numbers and positions must contain the same number of atoms."
+        )
+    lattice = frame.get("lattice")
+    lattice = (
+        np.zeros((3, 3), dtype=np.float32)
+        if lattice is None
+        else np.asarray(lattice, dtype=np.float32)
+    )
+    if lattice.shape != (3, 3):
+        raise ValueError("lattice must have shape [3, 3].")
+    return {
+        "positions": positions,
+        "atomic_numbers": atomic_numbers,
+        "lattice": lattice,
+        "temperature": float(frame.get("temperature", 800.0)),
+        "periodic": bool(frame.get("periodic", True)),
+        "prior_Li": frame.get("prior_Li"),
+        "prior_frame": frame.get("prior_frame"),
+    }
 
 
 class IntegratorSampler(BasePredictor):
@@ -90,11 +94,9 @@ class IntegratorSampler(BasePredictor):
         config_overrides: OmegaConf dot-list overrides.
         cutoff: Neighbour-list cutoff in Angstrom.
         periodic: Whether to use periodic boundary conditions.
-        element_index: Array (or ``.npy``/``.npz`` path) mapping atomic number
-            ``Z`` to the element-embedding index used during training.
         vocab: Optional dataset vocabulary. Its
-            ``atom.atomic_number_to_id`` mapping takes precedence over
-            ``element_index``.
+            ``atom.atomic_number_to_id`` mapping encodes atomic numbers for the
+            graph converter.
         propagator_prior: Prior added before each propagator flow.
         corrector_prior: Prior sampled before each corrector flow.
         scale_Li_index: Column index of the adaptive Li prior scale.
@@ -118,7 +120,6 @@ class IntegratorSampler(BasePredictor):
         config_overrides: Optional[list[str]] = None,
         cutoff: Optional[float] = None,
         periodic: Optional[bool] = None,
-        element_index=None,
         vocab: Optional[dict] = None,
         propagator_prior: Optional[Prior] = None,
         corrector_prior: Optional[Prior] = None,
@@ -143,8 +144,18 @@ class IntegratorSampler(BasePredictor):
             self.vocab = vocab
             self.predict_config = {}
             self.execution_backend = None
+            self.graph_converter_fn = None
 
         self.vocab = vocab if vocab is not None else getattr(self, "vocab", None)
+        if (
+            self.vocab is None
+            and getattr(self, "model_name", None) == "liflow_universal"
+        ):
+            from ppmat.vocab import build_vocab
+
+            # The first released package predates the shared vocabulary. Its
+            # element ids are the published LiFlow universal table.
+            self.vocab = build_vocab("liflow_universal")
         predict_cfg = self.predict_config or {}
 
         if corrector is None:
@@ -182,7 +193,12 @@ class IntegratorSampler(BasePredictor):
         self.periodic = bool(
             periodic if periodic is not None else predict_cfg.get("periodic", True)
         )
-        self.element_index = load_element_index(element_index)
+        if self.graph_converter_fn is None:
+            self.graph_converter_fn = LiFlowGraphConverter(
+                vocab=self.vocab,
+                cutoff=self.cutoff,
+                periodic=self.periodic,
+            )
         self.propagator_prior = propagator_prior or AdaptiveMaxwellBoltzmannPrior(
             scale=DEFAULT_PROPAGATOR_PRIOR
         )
@@ -190,9 +206,7 @@ class IntegratorSampler(BasePredictor):
             scale=DEFAULT_CORRECTOR_PRIOR_SCALE
         )
         self.scale_Li_index = int(predict_cfg.get("prior_Li", scale_Li_index))
-        self.scale_frame_index = int(
-            predict_cfg.get("prior_frame", scale_frame_index)
-        )
+        self.scale_frame_index = int(predict_cfg.get("prior_frame", scale_frame_index))
 
         for module in (self.propagator, self.corrector):
             if module is not None:
@@ -217,77 +231,46 @@ class IntegratorSampler(BasePredictor):
             **kwargs,
         )
 
-    def _elements(self, atomic_numbers: np.ndarray) -> np.ndarray:
-        """Map atomic numbers ``Z`` to the contiguous element indices."""
-        atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64).reshape([-1])
-        lookup = self.element_index
-        vocab = self.vocab or {}
-        atom_vocab = vocab.get("atom") or {}
-        atomic_number_to_id = atom_vocab.get("atomic_number_to_id")
-        if atomic_number_to_id:
-            atomic_numbers_in_vocab = [int(key) for key in atomic_number_to_id]
-            lookup = np.full(
-                max(atomic_numbers_in_vocab) + 1, -1, dtype=np.int64
-            )
-            for atomic_number, index in atomic_number_to_id.items():
-                lookup[int(atomic_number)] = int(index)
-        if lookup is None:
-            raise ValueError(
-                "IntegratorSampler requires an element vocabulary or an "
-                "`element_index` array to map atomic numbers to element "
-                "embeddings."
-            )
-        max_z = int(atomic_numbers.max())
-        if max_z >= lookup.size:
-            raise ValueError(
-                f"element lookup has {lookup.size} entries but the input "
-                f"contains Z={max_z}."
-            )
-        elements = lookup[atomic_numbers]
-        if np.any(elements < 0):
-            bad_z = atomic_numbers[elements < 0]
-            raise ValueError(
-                f"No element embedding for Z={sorted(set(bad_z.tolist()))}."
-            )
-        return elements
-
-    def _build_batch(
+    def _build_graph(
         self,
-        positions: np.ndarray,
-        elements: np.ndarray,
+        condition_positions: np.ndarray,
+        atomic_numbers: np.ndarray,
         lattice: np.ndarray,
         temperature: float,
         flow_positions: np.ndarray,
+        periodic: bool,
     ) -> dict:
-        """Build the condition graph used by one flow integration."""
+        """Build the condition graph for one flow integration."""
 
-        edge_index, shifts = get_neighbor_list_batch(
-            positions_batch=[positions],
-            lattice=lattice,
-            cutoff=self.cutoff,
-            periodic=self.periodic,
+        if self.graph_converter_fn is None:
+            raise ValueError(
+                "IntegratorSampler requires a graph converter. Configure "
+                "Predict.graph_converter or pass a vocabulary."
+            )
+        graph = self.graph_converter_fn.from_arrays(
+            atomic_numbers,
+            condition_positions,
+            flow_positions,
+            temperature,
+            lattice,
+            periodic=periodic,
         )
-        num_nodes = int(positions.shape[0])
-        node_features = {
-            "condition_positions": positions.astype(np.float32),
-            "flow_positions": flow_positions.astype(np.float32),
-            "elements": elements.astype(np.int64),
-            "temperature": np.full([num_nodes], temperature, dtype=np.float32),
-        }
-        return {"graph": build_liflow_graph(node_features, edge_index, shifts)}
+        return {"graph": graph}
 
     def _step(
         self,
         positions: np.ndarray,
         atomic_numbers: np.ndarray,
-        elements: np.ndarray,
         masses: np.ndarray,
         lattice: np.ndarray,
         temperature: float,
         flow_steps: int,
         solver: str,
         use_corrector: bool,
+        periodic: bool,
         rng: np.random.Generator | None,
+        scale_Li_index: int,
+        scale_frame_index: int,
     ) -> np.ndarray:
         # Propagator: the prior shifts the start of the flow.
         prior = sample_prior(
@@ -297,15 +280,16 @@ class IntegratorSampler(BasePredictor):
             shape=positions.shape,
             temperature=temperature,
             rng=rng,
-            scale_Li_index=self.scale_Li_index,
-            scale_frame_index=self.scale_frame_index,
+            scale_Li_index=scale_Li_index,
+            scale_frame_index=scale_frame_index,
         ).astype(np.float32)
-        batch = self._build_batch(
+        batch = self._build_graph(
             positions,
-            elements,
+            atomic_numbers,
             lattice,
             temperature,
             positions + prior,
+            periodic,
         )
         new_positions = self.propagator.sample(
             batch, flow_steps=flow_steps, solver=solver
@@ -319,55 +303,58 @@ class IntegratorSampler(BasePredictor):
                 shape=new_positions.shape,
                 temperature=temperature,
                 rng=rng,
-                scale_Li_index=self.scale_Li_index,
-                scale_frame_index=self.scale_frame_index,
+                scale_Li_index=scale_Li_index,
+                scale_frame_index=scale_frame_index,
             ).astype(np.float32)
-            batch = self._build_batch(
+            batch = self._build_graph(
                 new_positions,
-                elements,
+                atomic_numbers,
                 lattice,
                 temperature,
                 new_positions + prior,
+                periodic,
             )
             new_positions = self.corrector.sample(
                 batch, flow_steps=flow_steps, solver=solver
             )["positions"].numpy()
         return new_positions.astype(np.float32)
 
-    def run(
+    def from_frame(
         self,
-        positions: np.ndarray,
-        atomic_numbers: np.ndarray,
-        lattice: np.ndarray,
-        temperature: float,
-        *,
-        steps: int = 25,
-        flow_steps: int = 10,
-        solver: str = "euler",
-        corrector_every: int = 1,
-        fix_com: bool = True,
-        num_retries: int = 2,
-        seed: Optional[int] = 42,
+        frame: dict,
+        steps: Optional[int] = None,
+        sample_params: Optional[dict] = None,
     ) -> np.ndarray:
-        """Generate a trajectory from a single initial frame.
+        """Generate a trajectory from one initial frame.
 
         Args:
-            positions: ``[n_atoms, 3]`` initial positions.
-            atomic_numbers: ``[n_atoms]`` atomic numbers.
-            lattice: ``[3, 3]`` cell.
-            temperature: Simulation temperature in Kelvin.
-            steps: Number of propagator steps (frames generated).
-            flow_steps: Euler/Heun sub-steps per flow integration.
-            solver: ``"euler"`` or ``"heun"``.
-            corrector_every: Run the corrector every ``n`` propagation steps.
-            fix_com: Remove the centre-of-mass displacement of each step.
-            num_retries: Retries allowed for a diverged step.
-            seed: Seed of the prior sampler. ``None`` uses the prior's own RNG.
+            frame: Mapping with ``positions`` ``[n_atoms, 3]``,
+                ``atomic_numbers`` ``[n_atoms]``, optional ``lattice``
+                ``[3, 3]``, ``temperature``, ``periodic``, ``prior_Li`` and
+                ``prior_frame``.
+            steps: Number of physical steps. Overrides ``sample_params``.
+            sample_params: Optional sampling overrides: ``steps``,
+                ``flow_steps``, ``solver``, ``corrector_every``, ``fix_com``,
+                ``num_retries`` and ``seed``.
 
         Returns:
             A ``[steps + 1, n_atoms, 3]`` ``float32`` trajectory whose first
             frame is the unmodified input.
         """
+        frame = _normalise_frame(frame)
+        params = dict(sample_params or {})
+        predict_cfg = self.predict_config or {}
+
+        steps = int(steps if steps is not None else params.get("steps", 25))
+        flow_steps = int(params.get("flow_steps", predict_cfg.get("flow_steps", 10)))
+        solver = params.get("solver", predict_cfg.get("solver", "euler"))
+        corrector_every = int(
+            params.get("corrector_every", predict_cfg.get("corrector_every", 1))
+        )
+        fix_com = bool(params.get("fix_com", predict_cfg.get("fix_com", True)))
+        num_retries = int(params.get("num_retries", predict_cfg.get("num_retries", 2)))
+        seed = params.get("seed", predict_cfg.get("seed", 42))
+
         if solver not in {"euler", "heun"}:
             raise ValueError(f"solver must be 'euler' or 'heun', got {solver!r}.")
         if steps <= 0:
@@ -377,29 +364,26 @@ class IntegratorSampler(BasePredictor):
         if num_retries < 0:
             raise ValueError("num_retries must be non-negative.")
 
-        positions = np.array(positions, dtype=np.float32)
-        if positions.ndim != 2 or positions.shape[1] != 3:
-            raise ValueError("positions must have shape [n_atoms, 3].")
-        atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64).reshape([-1])
-        if atomic_numbers.shape[0] != positions.shape[0]:
-            raise ValueError(
-                "atomic_numbers and positions must contain the same number of atoms."
-            )
-        lattice = (
-            np.zeros((3, 3), dtype=np.float32)
-            if lattice is None
-            else np.asarray(lattice, dtype=np.float32)
+        scale_Li_index = (
+            int(frame["prior_Li"])
+            if frame["prior_Li"] is not None
+            else self.scale_Li_index
         )
-        if lattice.shape != (3, 3):
-            raise ValueError("lattice must have shape [3, 3].")
+        scale_frame_index = (
+            int(frame["prior_frame"])
+            if frame["prior_frame"] is not None
+            else self.scale_frame_index
+        )
 
-        elements = self._elements(atomic_numbers)
+        atomic_numbers = frame["atomic_numbers"]
+        lattice = frame["lattice"]
+        temperature = frame["temperature"]
+        periodic = frame["periodic"]
         masses = ase_data.atomic_masses[atomic_numbers].astype(np.float64)
-
         rng = None if seed is None else np.random.default_rng(int(seed))
 
-        trajectory = [positions.copy()]
-        current = positions.copy()
+        trajectory = [frame["positions"].copy()]
+        current = frame["positions"].copy()
         with paddle.no_grad():
             for i_step in range(int(steps)):
                 positions_prev = current.copy()
@@ -411,14 +395,16 @@ class IntegratorSampler(BasePredictor):
                     current = self._step(
                         positions_prev,
                         atomic_numbers,
-                        elements,
                         masses,
                         lattice,
                         float(temperature),
                         int(flow_steps),
                         solver,
                         use_corrector,
+                        periodic,
                         rng,
+                        scale_Li_index,
+                        scale_frame_index,
                     )
                     if fix_com:
                         displacement = (current - positions_prev).astype(np.float64)
@@ -439,9 +425,154 @@ class IntegratorSampler(BasePredictor):
                         "returning the frames generated so far."
                     )
                     break
+                if (
+                    current.shape != trajectory[0].shape
+                    or not np.isfinite(current).all()
+                ):
+                    raise ValueError(
+                        "A sampled frame has an invalid shape or non-finite values."
+                    )
                 trajectory.append(current.copy())
 
         return np.stack(trajectory, axis=0).astype(np.float32)
 
+    def from_structures(
+        self,
+        structures,
+        *,
+        temperature: float = 800.0,
+        sample_params: Optional[dict] = None,
+    ) -> np.ndarray | list[np.ndarray]:
+        """Sample from one pymatgen/cvve structure or a list of them."""
 
-IntegratorPredictor = IntegratorSampler
+        if isinstance(structures, (list, tuple)):
+            return [
+                self.from_structures(
+                    structure,
+                    temperature=temperature,
+                    sample_params=sample_params,
+                )
+                for structure in structures
+            ]
+        if isinstance(structures, Structure):
+            frame = {
+                "positions": np.asarray(structures.cart_coords, dtype=np.float32),
+                "atomic_numbers": np.asarray(structures.atomic_numbers, dtype=np.int64),
+                "lattice": np.asarray(structures.lattice.matrix, dtype=np.float32),
+                "temperature": temperature,
+                "periodic": True,
+            }
+        else:
+            from cvve import Structure as CVVEStructure
+
+            if not isinstance(structures, CVVEStructure):
+                raise TypeError(
+                    "structures must be a pymatgen.Structure, cvve.Structure or a "
+                    "list of them."
+                )
+            from ppmat.utils.crystal import atomic_number_from_symbol
+
+            frame = {
+                "positions": np.asarray(
+                    structures.cartesian_positions(), dtype=np.float32
+                ),
+                "atomic_numbers": np.asarray(
+                    [
+                        atomic_number_from_symbol(symbol)
+                        for symbol in structures.symbols
+                    ],
+                    dtype=np.int64,
+                ),
+                "lattice": np.asarray(structures.lattice, dtype=np.float32),
+                "temperature": temperature,
+                "periodic": True,
+            }
+        return self.from_frame(frame, sample_params=sample_params)
+
+    def from_cif_file(
+        self,
+        file_path: str,
+        *,
+        temperature: float = 800.0,
+        sample_params: Optional[dict] = None,
+    ) -> np.ndarray:
+        """Sample from one CIF/POSCAR file."""
+
+        structure = Structure.from_file(file_path)
+        return self.from_structures(
+            structure, temperature=temperature, sample_params=sample_params
+        )
+
+    def from_molecule(
+        self,
+        molecule,
+        *,
+        temperature: float = 800.0,
+        sample_params: Optional[dict] = None,
+    ) -> np.ndarray:
+        """Sample from one RDKit molecule with a 3D conformer."""
+
+        if molecule.GetNumConformers() == 0:
+            raise ValueError(
+                "RDKit Mol has no 3D conformer; LiFlow needs explicit positions."
+            )
+        conformer = molecule.GetConformer()
+        positions = np.asarray(
+            [
+                [
+                    conformer.GetAtomPosition(index).x,
+                    conformer.GetAtomPosition(index).y,
+                    conformer.GetAtomPosition(index).z,
+                ]
+                for index in range(molecule.GetNumAtoms())
+            ],
+            dtype=np.float32,
+        )
+        frame = {
+            "positions": positions,
+            "atomic_numbers": np.asarray(
+                [atom.GetAtomicNum() for atom in molecule.GetAtoms()],
+                dtype=np.int64,
+            ),
+            "lattice": None,
+            "temperature": temperature,
+            "periodic": False,
+        }
+        return self.from_frame(frame, sample_params=sample_params)
+
+    def run(
+        self,
+        positions: np.ndarray,
+        atomic_numbers: np.ndarray,
+        lattice: np.ndarray,
+        temperature: float,
+        *,
+        steps: int = 25,
+        flow_steps: int = 10,
+        solver: str = "euler",
+        corrector_every: int = 1,
+        fix_com: bool = True,
+        num_retries: int = 2,
+        seed: Optional[int] = 42,
+    ) -> np.ndarray:
+        """Convenience wrapper around :meth:`from_frame` for array inputs."""
+
+        frame = {
+            "positions": positions,
+            "atomic_numbers": atomic_numbers,
+            "lattice": lattice,
+            "temperature": temperature,
+            "periodic": self.periodic,
+        }
+        return self.from_frame(
+            frame,
+            steps=steps,
+            sample_params={
+                "flow_steps": flow_steps,
+                "solver": solver,
+                "corrector_every": corrector_every,
+                "fix_com": fix_com,
+                "num_retries": num_retries,
+                "seed": seed,
+            },
+        )

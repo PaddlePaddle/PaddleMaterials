@@ -41,11 +41,14 @@ from ppmat.metrics.liflow_metric import calculate_average_rdf
 from ppmat.metrics.liflow_metric import calculate_msd
 from ppmat.models import build_model
 from ppmat.models import build_model_from_name
+from ppmat.models.common.graph_converter import LiFlowGraphConverter
 from ppmat.models.common.graph_converter import build_liflow_graph
 from ppmat.models.liflow.liflow import LiFlow
 from ppmat.models.liflow.prior import NormalPrior
 from ppmat.predictor import IntegratorSampler
 from ppmat.utils import download as download_mod
+from ppmat.vocab import LIFLOW_UNIVERSAL_ATOMIC_NUMBERS
+from ppmat.vocab import build_vocab
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DATASET_CLASSES = [MDTrajectoryDataset, NoisedFrameDataset]
@@ -74,6 +77,11 @@ TINY_INIT_PARAMS = {
     "ref_temp": 1000.0,
     "prediction_mode": "velocity",
 }
+
+
+@pytest.fixture(scope="session")
+def vocab():
+    return build_vocab("liflow_universal")
 
 
 @pytest.fixture(scope="session")
@@ -114,9 +122,11 @@ def _node_feat(sample):
 
 
 @pytest.mark.parametrize("dataset_cls", DATASET_CLASSES)
-def test_dataset_returns_flow_matching_sample(mini_dataset_path, dataset_cls):
-    sample = dataset_cls(path=mini_dataset_path, split="train", time_delay_steps=100)[0]
-    assert set(sample) == {"graph", "temperature", "flow_time"}
+def test_dataset_returns_flow_matching_sample(mini_dataset_path, dataset_cls, vocab):
+    sample = dataset_cls(
+        path=mini_dataset_path, split="train", time_delay_steps=100, vocab=vocab
+    )[0]
+    assert set(sample) == {"graph", "velocity"}
     assert isinstance(sample["graph"], pgl.Graph)
 
     node_feat = _node_feat(sample)
@@ -128,16 +138,30 @@ def test_dataset_returns_flow_matching_sample(mini_dataset_path, dataset_cls):
     assert node_feat["flow_time"].shape == (num_atoms,)
     assert sample["graph"].edge_feat["shifts"].shape[1] == 3
     assert sample["graph"].edges.shape[1] == 2
+    assert sample["velocity"].data.shape == (num_atoms, 3)
 
     expected = node_feat["end_positions"] - (
         node_feat["start_positions"] + node_feat["prior"]
     )
     np.testing.assert_allclose(node_feat["velocity"], expected, atol=1e-6)
+    np.testing.assert_allclose(sample["velocity"].data, expected, atol=1e-6)
 
 
-def test_corrector_uses_clean_frame_and_noise(mini_dataset_path):
+def test_elements_follow_the_shared_vocabulary(mini_dataset_path, vocab):
+    dataset = MDTrajectoryDataset(path=mini_dataset_path, split="train", vocab=vocab)
+    sample = dataset[0]
+    atomic_numbers = np.asarray(
+        dataset.load_from_cache(dataset.trajectories[0])["atomic_numbers"]
+    )
+    expected = np.asarray(
+        [vocab["atom"]["atomic_number_to_id"][int(z)] for z in atomic_numbers]
+    )
+    np.testing.assert_array_equal(sample["graph"].node_feat["elements"], expected)
+
+
+def test_corrector_uses_clean_frame_and_noise(mini_dataset_path, vocab):
     dataset = NoisedFrameDataset(
-        path=mini_dataset_path, split="train", seed=3, time_delay_steps=100
+        path=mini_dataset_path, split="train", seed=3, time_delay_steps=100, vocab=vocab
     )
     sample = dataset[0]
     node_feat = _node_feat(sample)
@@ -162,19 +186,21 @@ def test_corrector_uses_clean_frame_and_noise(mini_dataset_path):
     )
 
 
-def test_noised_dataset_builds_graph_from_noisy_frame(monkeypatch, mini_dataset_path):
-    import ppmat.datasets.mdtrajectory_dataset as mdtrajectory_dataset_module
+def test_noised_dataset_builds_graph_from_noisy_frame(
+    monkeypatch, mini_dataset_path, vocab
+):
+    import ppmat.models.common.graph_converter as graph_converter_module
 
     captured = {}
-    real_get_neighbor_list_batch = mdtrajectory_dataset_module.get_neighbor_list_batch
+    real_get_neighbor_list_batch = graph_converter_module.get_neighbor_list_batch
 
     def capture(positions_batch, *args, **kwargs):
         captured["positions"] = np.asarray(positions_batch[0], dtype=np.float32)
         return real_get_neighbor_list_batch(positions_batch, *args, **kwargs)
 
-    monkeypatch.setattr(mdtrajectory_dataset_module, "get_neighbor_list_batch", capture)
+    monkeypatch.setattr(graph_converter_module, "get_neighbor_list_batch", capture)
     dataset = NoisedFrameDataset(
-        path=mini_dataset_path, split="train", seed=3, time_delay_steps=100
+        path=mini_dataset_path, split="train", seed=3, time_delay_steps=100, vocab=vocab
     )
     sample = dataset[0]
     np.testing.assert_allclose(
@@ -182,13 +208,13 @@ def test_noised_dataset_builds_graph_from_noisy_frame(monkeypatch, mini_dataset_
     )
 
 
-def test_dataset_cache_is_reused(tmp_path, mini_dataset_path):
+def test_dataset_cache_is_reused(tmp_path, mini_dataset_path, vocab):
     cache_path = tmp_path / "cache"
     kwargs = {
         "path": mini_dataset_path,
         "split": "train",
         "cache_path": str(cache_path),
-        "cache_graphs": False,
+        "vocab": vocab,
     }
     first = MDTrajectoryDataset(**kwargs)
     trajectory_files = sorted((cache_path / "trajectories").glob("*.pkl"))
@@ -204,11 +230,13 @@ def test_dataset_cache_is_reused(tmp_path, mini_dataset_path):
     assert first[0]["graph"].num_nodes == second[0]["graph"].num_nodes
 
 
-def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
+def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path, vocab):
     dataset = MDTrajectoryDataset(
-        path=mini_dataset_path, split="train", time_delay_steps=100
+        path=mini_dataset_path, split="train", time_delay_steps=100, vocab=vocab
     )
-    flow_times = {float(dataset[0]["graph"].node_feat["flow_time"][0]) for _ in range(20)}
+    flow_times = {
+        float(dataset[0]["graph"].node_feat["flow_time"][0]) for _ in range(20)
+    }
     starts = {
         float(dataset[0]["graph"].node_feat["start_positions"].sum()) for _ in range(20)
     }
@@ -217,7 +245,7 @@ def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
 
     def draw():
         return MDTrajectoryDataset(
-            path=mini_dataset_path, split="train", time_delay_steps=100
+            path=mini_dataset_path, split="train", time_delay_steps=100, vocab=vocab
         )[0]["graph"].node_feat["start_positions"]
 
     np.random.seed(0)
@@ -226,43 +254,43 @@ def test_training_sampling_is_dynamic_and_seeded(mini_dataset_path):
     np.testing.assert_array_equal(first, draw())
 
 
-def test_dataset_builds_connectivity_on_the_fly(mini_dataset_path, tmp_path):
+def test_dataset_builds_connectivity_on_the_fly(mini_dataset_path, tmp_path, vocab):
     dataset = MDTrajectoryDataset(
         path=mini_dataset_path,
         split="train",
         cache_path=str(tmp_path / "cache"),
-        cache_graphs=False,
+        vocab=vocab,
     )
-    assert dataset.graphs is None
+    assert not hasattr(dataset, "graphs")
     sample = dataset[0]
     assert sample["graph"].edges.shape[1] > 0
     assert not (tmp_path / "cache" / "graphs").exists()
 
 
-def test_existing_path_skips_download(mini_dataset_path, tmp_path, monkeypatch):
+def test_existing_path_skips_download(mini_dataset_path, tmp_path, vocab, monkeypatch):
     def fail(*args, **kwargs):
         raise AssertionError("download must not run when path exists")
 
-    monkeypatch.setattr(MDTrajectoryDataset, "_download", classmethod(fail))
+    monkeypatch.setattr(download_mod, "get_datasets_path_from_url", fail)
     dataset = MDTrajectoryDataset(
         path=str(mini_dataset_path),
         split="train",
         cache_path=str(tmp_path / "cache"),
-        cache_graphs=False,
+        vocab=vocab,
     )
     assert Path(dataset.path) == Path(mini_dataset_path)
 
 
 def test_custom_url_does_not_inherit_default_md5(
-    mini_dataset_path, tmp_path, monkeypatch
+    mini_dataset_path, tmp_path, vocab, monkeypatch
 ):
     calls = []
 
-    def fake_download(cls, path, url, md5):
+    def fake_download(url, md5):
         calls.append((url, md5))
         return str(mini_dataset_path)
 
-    monkeypatch.setattr(MDTrajectoryDataset, "_download", classmethod(fake_download))
+    monkeypatch.setattr(download_mod, "get_datasets_path_from_url", fake_download)
     monkeypatch.setattr(MDTrajectoryDataset, "url", "https://example.com/default.zip")
     monkeypatch.setattr(MDTrajectoryDataset, "md5", "default-md5")
 
@@ -270,12 +298,12 @@ def test_custom_url_does_not_inherit_default_md5(
         path=str(tmp_path / "missing"),
         url="https://example.com/custom.zip",
         cache_path=str(tmp_path / "cache_custom"),
-        cache_graphs=False,
+        vocab=vocab,
     )
     MDTrajectoryDataset(
         path=str(tmp_path / "missing"),
         cache_path=str(tmp_path / "cache_default"),
-        cache_graphs=False,
+        vocab=vocab,
     )
     assert calls == [
         ("https://example.com/custom.zip", None),
@@ -287,34 +315,19 @@ def test_download_resolves_archive_root(tmp_path, monkeypatch):
     root = tmp_path / "datasets" / "LiMDTrajectory"
     nested = root / "LiMDTrajectory"
     nested.mkdir(parents=True)
-    (nested / "element_index.npy").write_bytes(b"")
-    monkeypatch.setattr(
-        download_mod, "get_datasets_path_from_url", lambda url, md5: str(root)
-    )
-    assert MDTrajectoryDataset._download(
-        str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
-    ) == str(nested)
+    (nested / "train.csv").write_text("")
+    assert MDTrajectoryDataset._resolve_dataset_root(str(root), "train") == str(nested)
 
     flat = tmp_path / "flat"
     flat.mkdir()
-    (flat / "element_index.npy").write_bytes(b"")
-    monkeypatch.setattr(
-        download_mod, "get_datasets_path_from_url", lambda url, md5: str(flat)
-    )
-    assert MDTrajectoryDataset._download(
-        str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
-    ) == str(flat)
+    (flat / "train.csv").write_text("")
+    assert MDTrajectoryDataset._resolve_dataset_root(str(flat), "train") == str(flat)
 
     empty = tmp_path / "empty"
     empty.mkdir()
-    monkeypatch.setattr(
-        download_mod, "get_datasets_path_from_url", lambda url, md5: str(empty)
-    )
     with pytest.raises(FileNotFoundError) as exc:
-        MDTrajectoryDataset._download(
-            str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
-        )
-    assert "element_index.npy" in str(exc.value)
+        MDTrajectoryDataset._resolve_dataset_root(str(empty), "train")
+    assert "train.csv" in str(exc.value)
     assert str(empty / "LiMDTrajectory") in str(exc.value)
 
 
@@ -322,17 +335,58 @@ def test_download_handles_real_zip_layout(tmp_path, monkeypatch):
     archive_path = tmp_path / "LiMDTrajectory.zip"
     with zipfile.ZipFile(archive_path, "w") as archive:
         archive.writestr("LiMDTrajectory/", "")
-        archive.writestr("LiMDTrajectory/element_index.npy", b"")
+        archive.writestr("LiMDTrajectory/train.csv", "")
 
     extracted = download_mod._uncompress_file_zip(str(archive_path))
     monkeypatch.setattr(
         download_mod, "get_datasets_path_from_url", lambda url, md5: extracted
     )
-    resolved = MDTrajectoryDataset._download(
-        str(tmp_path / "missing"), "https://example.com/LiMDTrajectory.zip", None
-    )
+    resolved = MDTrajectoryDataset._resolve_dataset_root(extracted, "train")
     assert Path(resolved) == Path(extracted) / "LiMDTrajectory"
-    assert (Path(resolved) / "element_index.npy").exists()
+    assert (Path(resolved) / "train.csv").exists()
+
+
+def test_download_zip_initializes_dataset(tmp_path, vocab, monkeypatch):
+    import io
+
+    buffer = io.BytesIO()
+    np.savez(
+        buffer,
+        a=np.cumsum(np.random.default_rng(0).normal(size=(120, 4, 3)), axis=0),
+    )
+    buffer.seek(0)
+    atomic_numbers = io.BytesIO()
+    np.save(atomic_numbers, np.array({"a": np.array([3, 8, 3, 8])}, dtype=object))
+    atomic_numbers.seek(0)
+    lattice = io.BytesIO()
+    np.save(lattice, np.array({"a": np.eye(3) * 10.0}, dtype=object))
+    lattice.seek(0)
+
+    archive_path = tmp_path / "LiMDTrajectory.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        archive.writestr("LiMDTrajectory/", "")
+        archive.writestr(
+            "LiMDTrajectory/train.csv",
+            "name,temp,t_start,t_end,prior_Li,prior_frame\na,800,0,119,0,0\n",
+        )
+        archive.writestr("LiMDTrajectory/positions_800K.npz", buffer.getvalue())
+        archive.writestr("LiMDTrajectory/atomic_numbers.npy", atomic_numbers.getvalue())
+        archive.writestr("LiMDTrajectory/lattice.npy", lattice.getvalue())
+
+    monkeypatch.setattr(
+        download_mod,
+        "get_datasets_path_from_url",
+        lambda url, md5: download_mod._uncompress_file_zip(str(archive_path)),
+    )
+    dataset = MDTrajectoryDataset(
+        path=str(tmp_path / "missing"),
+        split="train",
+        cache_path=str(tmp_path / "cache"),
+        vocab=vocab,
+    )
+    sample = dataset[0]
+    assert sample["graph"].num_nodes == 4
+    assert sample["graph"].node_feat["elements"].shape[0] == 4
 
 
 @pytest.mark.parametrize(
@@ -345,7 +399,9 @@ def test_download_handles_real_zip_layout(tmp_path, monkeypatch):
         ("liflow_universal_corrector.yaml", "val"),
     ],
 )
-def test_real_config_dataloaders(config_name, split, mini_dataset_path, tmp_path):
+def test_real_config_dataloaders(
+    config_name, split, mini_dataset_path, tmp_path, vocab
+):
     config_path = (
         REPO_ROOT / "molecular_dynamics_integrator" / "configs" / "liflow" / config_name
     )
@@ -354,19 +410,19 @@ def test_real_config_dataloaders(config_name, split, mini_dataset_path, tmp_path
     init_params = split_cfg.dataset.__init_params__
     init_params.path = str(mini_dataset_path)
     init_params.cache_path = str(tmp_path / f"cache_{split}")
-    init_params.cache_graphs = False
     split_cfg.loader.num_workers = 0
     split_cfg.loader.use_shared_memory = False
     split_cfg.sampler.__init_params__.batch_size = 2
     split_cfg.sampler.__init_params__.shuffle = False
 
-    batches = list(build_dataloader(split_cfg))
+    batches = list(build_dataloader(split_cfg, vocab=vocab))
     assert batches
     graph = batches[0]["graph"]
     assert isinstance(graph, pgl.Graph)
     assert graph.num_nodes > 0
     assert graph.node_feat["start_positions"].shape[1] == 3
     assert graph.node_feat["elements"].shape[0] == graph.num_nodes
+    assert tuple(batches[0]["velocity"].shape) == (graph.num_nodes, 3)
 
 
 def test_zero_edge_graphs_batch_through_default_collator():
@@ -391,7 +447,7 @@ def test_zero_edge_graphs_batch_through_default_collator():
 @pytest.mark.parametrize("dataset_cls", DATASET_CLASSES)
 @pytest.mark.parametrize("num_workers", [0, 2])
 def test_build_dataloader_transports_collated_graphs(
-    mini_dataset_path, dataset_cls, num_workers
+    mini_dataset_path, dataset_cls, num_workers, vocab
 ):
     cfg = OmegaConf.create(
         {
@@ -418,12 +474,13 @@ def test_build_dataloader_transports_collated_graphs(
             },
         }
     )
-    batches = list(build_dataloader(cfg))
+    batches = list(build_dataloader(cfg, vocab=vocab))
     assert len(batches) == 2
     graph = batches[0]["graph"]
     assert isinstance(graph, pgl.Graph)
     assert graph.node_feat["start_positions"].shape[1] == 3
     assert graph.node_feat["temperature"].shape[0] == graph.num_nodes
+    assert tuple(batches[0]["velocity"].shape) == (graph.num_nodes, 3)
 
 
 def test_build_dataloader_keeps_default_collator_for_other_datasets(tmp_path):
@@ -494,12 +551,12 @@ def test_build_dataloader_keeps_default_collator_for_other_datasets(tmp_path):
 
 
 def _make_training_batch():
-    start = np.random.RandomState(0).uniform(2.0, 5.0, size=(N_ATOMS, 3)).astype(
+    start = (
+        np.random.RandomState(0).uniform(2.0, 5.0, size=(N_ATOMS, 3)).astype("float32")
+    )
+    end = start + np.random.RandomState(1).uniform(-0.5, 0.5, size=(N_ATOMS, 3)).astype(
         "float32"
     )
-    end = start + np.random.RandomState(1).uniform(
-        -0.5, 0.5, size=(N_ATOMS, 3)
-    ).astype("float32")
     prior = np.zeros([N_ATOMS, 3], dtype=np.float32)
     node_feat = {
         "start_positions": start,
@@ -561,7 +618,11 @@ def test_liflow_forward_and_loss(model, training_batch):
     assert set(output) == {"loss_dict", "pred_dict"}
     pred = output["pred_dict"]["velocity"]
     expected = paddle.mean(
-        paddle.sum((pred - paddle.to_tensor(training_batch["graph"].node_feat["velocity"])) ** 2, axis=-1)
+        paddle.sum(
+            (pred - paddle.to_tensor(training_batch["graph"].node_feat["velocity"]))
+            ** 2,
+            axis=-1,
+        )
     )
     np.testing.assert_allclose(
         output["loss_dict"]["loss"].numpy(), expected.numpy(), rtol=1e-6, atol=1e-7
@@ -606,15 +667,13 @@ class _RecordingModel(paddle.nn.Layer):
         return {"positions": graph.node_feat["flow_positions"]}
 
 
-def make_predictor() -> IntegratorSampler:
-    element_index = np.zeros(100, dtype=np.int64)
-    element_index[[1, 3, 6, 8]] = [0, 1, 2, 3]
+def make_predictor(vocab) -> IntegratorSampler:
     return IntegratorSampler(
         model=_ZeroVelocityModel(),
         corrector=_ZeroVelocityModel(),
         cutoff=5.0,
         periodic=True,
-        element_index=element_index,
+        vocab=vocab,
     )
 
 
@@ -629,8 +688,8 @@ def initial_sample():
     }
 
 
-def test_predictor_runs_and_validates_solver(initial_sample):
-    predictor = make_predictor()
+def test_predictor_runs_and_validates_solver(initial_sample, vocab):
+    predictor = make_predictor(vocab)
     for solver in ("euler", "heun"):
         trajectory = predictor.run(
             **initial_sample, steps=2, flow_steps=3, solver=solver, seed=42
@@ -643,17 +702,32 @@ def test_predictor_runs_and_validates_solver(initial_sample):
     assert "end_positions" not in inspect.signature(IntegratorSampler.run).parameters
 
 
-def test_corrector_flow_starts_from_prior(initial_sample):
+def test_from_frame_matches_run(initial_sample, vocab):
+    predictor = make_predictor(vocab)
+    frame = {
+        "positions": initial_sample["positions"],
+        "atomic_numbers": initial_sample["atomic_numbers"],
+        "lattice": initial_sample["lattice"],
+        "temperature": initial_sample["temperature"],
+    }
+    from_frame = predictor.from_frame(
+        frame,
+        steps=2,
+        sample_params={"flow_steps": 2, "solver": "euler", "seed": 7},
+    )
+    run = predictor.run(**initial_sample, steps=2, flow_steps=2, solver="euler", seed=7)
+    np.testing.assert_array_equal(from_frame, run)
+
+
+def test_corrector_flow_starts_from_prior(initial_sample, vocab):
     corrector = _RecordingModel()
-    element_index = np.zeros(100, dtype=np.int64)
-    element_index[[1, 3, 6, 8]] = [0, 1, 2, 3]
     predictor = IntegratorSampler(
         model=_ZeroVelocityModel(),
         corrector=corrector,
         corrector_prior=NormalPrior(scale=1.0),
         cutoff=5.0,
         periodic=True,
-        element_index=element_index,
+        vocab=vocab,
     )
     predictor.run(
         **initial_sample,
@@ -667,12 +741,86 @@ def test_corrector_flow_starts_from_prior(initial_sample):
     assert np.abs(corrector.flow - corrector.condition).max() > 0
 
 
-def test_elements_uses_vocab_with_string_keys():
-    predictor = object.__new__(IntegratorSampler)
-    predictor.element_index = None
-    predictor.vocab = {"atom": {"atomic_number_to_id": {"3": 0, "8": 1}}}
-    elements = predictor._elements(np.array([3, 8, 3], dtype=np.int64))
+def test_graph_converter_encodes_vocab_with_string_keys():
+    converter = LiFlowGraphConverter(
+        vocab={"atom": {"atomic_number_to_id": {"3": 0, "8": 1}}}
+    )
+    elements = converter.encode_elements(np.array([3, 8, 3], dtype=np.int64))
     np.testing.assert_array_equal(elements, [0, 1, 0])
+    with pytest.raises(KeyError, match="missing from the atom vocabulary"):
+        converter.encode_elements(np.array([6], dtype=np.int64))
+
+
+def test_liflow_vocab_matches_released_element_index():
+    vocab = build_vocab("liflow_universal")
+    id_to_atomic_number = vocab["atom"]["id_to_atomic_number"]
+    assert vocab["atom"]["num_embeddings"] == 77
+    assert [id_to_atomic_number[index] for index in range(77)] == list(
+        LIFLOW_UNIVERSAL_ATOMIC_NUMBERS
+    )
+    assert id_to_atomic_number[0] == 1
+    assert id_to_atomic_number[1] == 3
+    assert id_to_atomic_number[76] == 92
+
+
+def test_collated_velocity_matches_graph_node_order(mini_dataset_path, vocab):
+    dataset = MDTrajectoryDataset(
+        path=mini_dataset_path, split="train", time_delay_steps=100, vocab=vocab
+    )
+    samples = [dataset[0], dataset[1]]
+    batch = DefaultCollator()(samples)
+    expected = np.concatenate([sample["velocity"].data for sample in samples], axis=0)
+    np.testing.assert_array_equal(np.asarray(batch["velocity"]), expected)
+    assert tuple(batch["velocity"].shape) == (batch["graph"].num_nodes, 3)
+    metric = paddle.nn.MSELoss()(batch["velocity"], batch["velocity"])
+    assert float(metric) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_sampler_no_longer_has_private_element_or_batch_helpers():
+    assert not hasattr(IntegratorSampler, "_elements")
+    assert not hasattr(IntegratorSampler, "_build_batch")
+    assert not hasattr(IntegratorSampler, "element_index")
+
+
+def test_sampler_accepts_structures_cif_and_molecule(tmp_path, vocab):
+    from pymatgen.core import Lattice
+    from pymatgen.core import Structure
+    from rdkit import Chem
+    from rdkit.Chem import AllChem
+
+    sampler = IntegratorSampler(
+        model=_ZeroVelocityModel(),
+        cutoff=5.0,
+        periodic=True,
+        vocab=vocab,
+    )
+    structure = Structure(
+        Lattice.cubic(8.0),
+        ["Li", "O", "Li", "O"],
+        [[0, 0, 0], [0.5, 0.5, 0.5], [0.25, 0.25, 0.25], [0.75, 0.75, 0.75]],
+    )
+    trajectory = sampler.from_structures(
+        structure, sample_params={"flow_steps": 1, "seed": 0}
+    )
+    assert trajectory.shape == (26, 4, 3)
+
+    cif_path = tmp_path / "structure.cif"
+    structure.to(filename=str(cif_path))
+    assert sampler.from_cif_file(
+        str(cif_path), sample_params={"flow_steps": 1, "seed": 0}
+    ).shape == (26, 4, 3)
+
+    molecule = Chem.AddHs(Chem.MolFromSmiles("CO"))
+    AllChem.EmbedMolecule(molecule, randomSeed=0)
+    molecule_trajectory = sampler.from_molecule(
+        molecule, sample_params={"flow_steps": 1, "seed": 0}
+    )
+    assert molecule_trajectory.shape == (26, molecule.GetNumAtoms(), 3)
+    assert np.isfinite(molecule_trajectory).all()
+
+    without_conformer = Chem.MolFromSmiles("CO")
+    with pytest.raises(ValueError, match="conformer"):
+        sampler.from_molecule(without_conformer)
 
 
 def test_metrics_are_consistent():
@@ -707,10 +855,15 @@ def _write_tiny_checkpoint(directory: Path) -> tuple[Path, Path]:
     checkpoint = directory / "best.pdparams"
     paddle.save(LiFlow(**TINY_INIT_PARAMS).state_dict(), str(checkpoint))
     config = {
+        "Vocabulary": "liflow_universal",
         "Model": {"__class_name__": "LiFlow", "__init_params__": TINY_INIT_PARAMS},
         "Predict": {
             "cutoff": 5.0,
             "periodic": True,
+            "graph_converter": {
+                "__class_name__": "LiFlowGraphConverter",
+                "__init_params__": {"cutoff": 5.0, "periodic": True},
+            },
             "temperature": 800.0,
             "steps": 2,
             "flow_steps": 2,
@@ -902,7 +1055,7 @@ def test_runtime_uses_single_forward_boundary(monkeypatch, inference_batch):
     }
 
 
-def test_config_propagates_to_trainer_and_predictor(monkeypatch, tmp_path):
+def test_config_propagates_to_trainer_and_predictor(monkeypatch, tmp_path, vocab):
     patch_cinn_compile(monkeypatch)
     from ppmat.trainer.base_trainer import BaseTrainer
 
@@ -947,6 +1100,7 @@ def test_config_propagates_to_trainer_and_predictor(monkeypatch, tmp_path):
         corrector=_make_runtime_model(execution_backend="cinn"),
         cutoff=5.0,
         periodic=True,
+        vocab=vocab,
     )
     assert sampler.propagator.get_runtime_options("cinn") == {
         "full_graph": False,
