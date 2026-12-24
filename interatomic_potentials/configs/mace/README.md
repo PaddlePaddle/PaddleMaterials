@@ -37,9 +37,6 @@ energy gradients with respect to positions and strain.
 
 ## Results
 
-Validation mean absolute errors on the 754-frame MPtrj validation subset.
-Energy is in meV/atom, force in meV/Å, and stress in GPa.
-
 <table>
     <head>
         <tr>
@@ -72,7 +69,7 @@ Energy is in meV/atom, force in meV/Å, and stress in GPa.
             <td nowrap="nowrap">0.3106</td>
             <td nowrap="nowrap">-</td>
             <td nowrap="nowrap">-</td>
-            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium_converted.zip">checkpoint</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip">checkpoint</a></td>
         </tr>
     </body>
 </table>
