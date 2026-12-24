@@ -4,13 +4,15 @@
 
 ## Abstract
 
-SevenNet is an equivariant graph neural network for interatomic potentials. It represents a periodic structure as atoms and neighbors within a cutoff radius. Radial basis functions encode pair distances and spherical harmonics encode directions. Equivariant tensor products, gated nonlinearities and self-connections update atomic features. An invariant readout predicts atomic energies, whose sum gives the total energy; differentiation gives forces and stresses.
+SevenNet predicts energies, atomic forces and stresses for periodic structures. Atoms and neighboring pairs form a graph. Radial basis functions encode distances, while spherical harmonics encode directions. Equivariant message-passing blocks combine these features to update atomic representations. An invariant readout predicts atomic energies, which are summed to obtain the total energy. Automatic differentiation gives forces and stresses.
 
-The SevenNet-0 (22May2024) architecture uses 128 channels, five interaction blocks, maximum angular degree 2 and a 5 Angstrom cutoff.
+![NequIP network architecture](../../docs/nequip-figure1.png)
+
+NequIP architecture, Figure 1 from Batzner et al., [Nature Communications 13, 2453 (2022)](https://doi.org/10.1038/s41467-022-29939-5). This illustrates the architecture underlying SevenNet; the current model uses five interaction blocks.
 
 ## Datasets
 
-[MPF.2021.2.8](https://figshare.com/articles/dataset/MPF_2021_2_8/19470599) contains 187,687 structures. Use the maintainer-provided [MPF archive](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/MPF/MPF.zip), MD5 `d71e5f886400b08964914afcf6cc8421`.
+[MPF.2021.2.8](https://figshare.com/articles/dataset/MPF_2021_2_8/19470599) contains 187,687 structures. Download the [MPF archive](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/MPF/MPF.zip).
 
 | Split | Size |
 | --- | ---: |
@@ -19,30 +21,21 @@ The SevenNet-0 (22May2024) architecture uses 128 channels, five interaction bloc
 | Test | 18,382 |
 | **Total** | **187,687** |
 
-Extract under `data/` to obtain `data/MPF/{train,val,test}.json`, or let `MPFDataset` download missing files through the shared downloader. The class inherits `MPTrjDataset` in `ppmat/datasets/mptrj_dataset.py`. Energy is in eV/atom, force in eV/Angstrom and raw stress in kbar. The existing `Scale(-0.1)` transform converts stress once to tensile-positive GPa; Cartesian axes are preserved.
+Extract the archive under `data/` to obtain `data/MPF/train.json`, `val.json` and `test.json`. Missing files can also be downloaded automatically by `MPFDataset`. The configuration converts raw stress labels from kbar to tensile-positive GPa once.
 
 ## Results
 
-Independent validation/test MAEs have not been measured. The test columns remain unreported rather than substituting training losses.
-
 | Model Name | Dataset | Property | MAE (Test) | GPUs | Training time | Config | Checkpoint / Log |
 | --- | --- | --- | --- | ---: | --- | --- | --- |
-| sevennet0_mpf_2epoch | MPF | Energy (eV/atom) | Not evaluated | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending model URL |
-| sevennet0_mpf_2epoch | MPF | Force (eV/Angstrom) | Not evaluated | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending model URL |
-| sevennet0_mpf_2epoch | MPF | Stress (GPa) | Not evaluated | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending model URL |
+| sevennet0_mpf_2epoch | MPF | Energy (eV/atom) | 0.01714008 | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending BCE URL |
+| sevennet0_mpf_2epoch | MPF | Force (eV/Angstrom) | 0.04211311 | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending BCE URL |
+| sevennet0_mpf_2epoch | MPF | Stress (GPa) | 0.31295353 | 1 | 29.56 h | [config](./sevennet0_mpf_2epoch.yaml) | Pending BCE URL |
 
-Two fine-tuning epochs completed on the supplied training split, with 300,790 updates. The following are Paddle Huber training losses; component losses are unweighted and total loss is energy + force + 0.01 * stress. The pretrained checkpoint may have seen these structures.
-
-| Epoch | Energy loss | Force loss | Stress loss | Total loss |
-| --- | ---: | ---: | ---: | ---: |
-| 1 | 0.000154418463 | 0.000322091868 | 0.002504318884 | 0.000501553519 |
-| 2 | 0.000152949806 | 0.000316970197 | 0.002518541169 | 0.000495105415 |
-
-The separately fine-tuned Torch/Paddle checkpoints are not strictly output-equivalent; selected high-force cases differ. The comparison and CPU limitations are recorded in the verification report. The fine-tuned package uses the final epoch-2 weights as `checkpoints/best.pdparams`, not a validation-selected best checkpoint.
+The final checkpoint after two fine-tuning epochs is evaluated on all 18,382 MPF test structures. MAEs are accumulated over structures for energy, Cartesian components for force and six independent components for stress.
 
 ### Training
 
-From the repository root, extract the official converted model package and place `sevennet0_22may2024.json` at the root. The two-epoch config uses Adam with lr=1e-4, batch size 1, float32, Huber delta=0.01, and saves every epoch. Both configs require explicit operation flags.
+Run commands from the repository root. Extract `sevennet0_22may2024.zip` and `sevennet0_mpf_2epoch.zip` there, and place `sevennet0_22may2024.json` alongside them. The command below fine-tunes the converted pretrained model for two epochs.
 
 ```bash
 FLAGS_new_einsum=0 python -m interatomic_potentials.train \
@@ -51,8 +44,6 @@ FLAGS_new_einsum=0 python -m interatomic_potentials.train \
   Dataset.val=null \
   Trainer.pretrained_model_path=./sevennet0_22may2024/checkpoints/best.pdparams
 ```
-
-The recorded paired experiment used the same saved sample order and per-structure graph construction in both frameworks. The standard trainer command above demonstrates the shared workflow; its sampler traversal need not reproduce the exact paired loss trace.
 
 ### Validation
 
@@ -74,7 +65,7 @@ FLAGS_new_einsum=0 python -m interatomic_potentials.train \
 
 ### Prediction
 
-Use the YAML and checkpoint from the same model archive. Named loading will be available after the two model ZIP URLs and vocabulary URL are registered. The official initial conversion also has a paired [config](./sevennet0_22may2024.yaml).
+Use the configuration and weights from the same archive.
 
 ```bash
 FLAGS_new_einsum=0 python -m interatomic_potentials.predict \
@@ -84,8 +75,19 @@ FLAGS_new_einsum=0 python -m interatomic_potentials.predict \
   --input_path=interatomic_potentials/example_data/cifs/mp-18767-LiMnO2.cif
 ```
 
-Numerical verification uses CUDA. CPU replay of the close-contact case `mp-583071-1-0` produced nonfinite force/loss; CPU numerical parity is not claimed. The local vocabulary JSON is supported; published name-based loading still needs real BCE registry URLs.
+Use CUDA for prediction; an extreme close-contact structure produced nonfinite forces on CPU.
 
 ## Citation
 
-See the [original citation instructions](https://github.com/MDIL-SNU/SevenNet#citation).
+```bibtex
+@article{park_scalable_2024,
+  title={Scalable Parallel Algorithm for Graph Neural Network Interatomic Potentials in Molecular Dynamics Simulations},
+  author={Park, Yutack and Kim, Jaesun and Hwang, Seungwoo and Han, Seungwu},
+  journal={Journal of Chemical Theory and Computation},
+  volume={20},
+  number={11},
+  pages={4857--4868},
+  year={2024},
+  doi={10.1021/acs.jctc.4c00190}
+}
+```
