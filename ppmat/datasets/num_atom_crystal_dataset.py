@@ -31,6 +31,7 @@ class NumAtomsCrystalDataset(paddle.io.Dataset):
         dist_name="ALEX_MP_20",
         prop_names=None,
         prop_values=None,
+        num_atoms=None,
     ):
         super().__init__()
 
@@ -42,15 +43,27 @@ class NumAtomsCrystalDataset(paddle.io.Dataset):
         else:
             self.chem_list = None
 
-            assert dist_name in NUM_ATOMS_DISTRIBUTIONS
-            distribution = NUM_ATOMS_DISTRIBUTIONS.get(dist_name)
-            self.distribution = distribution
+            if num_atoms is not None:
+                if (
+                    isinstance(num_atoms, bool)
+                    or not isinstance(num_atoms, numbers.Integral)
+                    or num_atoms <= 0
+                ):
+                    raise ValueError(
+                        f"num_atoms must be a positive integer, got {num_atoms!r}."
+                    )
+                self.distribution = None
+                self.num_atoms = np.full(total_num, num_atoms, dtype="int64")
+            else:
+                assert dist_name in NUM_ATOMS_DISTRIBUTIONS
+                distribution = NUM_ATOMS_DISTRIBUTIONS.get(dist_name)
+                self.distribution = distribution
 
-            self.num_atoms = np.random.choice(
-                list(self.distribution.keys()),
-                size=total_num,
-                p=list(self.distribution.values()),
-            )
+                self.num_atoms = np.random.choice(
+                    list(self.distribution.keys()),
+                    size=total_num,
+                    p=list(self.distribution.values()),
+                )
         self.prop_names = prop_names
         self.prop_values = prop_values
         if prop_names is not None and prop_values is not None:
