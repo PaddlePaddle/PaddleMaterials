@@ -780,16 +780,17 @@ class DiffNMR(_DiffNMRSamplingMixin, RuntimeMixin, nn.Layer):
                 splitemb_num=splitemb_num,
                 integralemb_num=integralemb_num,
             )
-        # load spectrum encoder model from pretrained model
-        state_dict = paddle.load(encoder_cfg["pretrained_path"])
-        prefixes = ("spectrum_encoder.", "encoder.")
-        encoder_state_dict = {
-            k[len(pref) :]: v
-            for k, v in state_dict.items()
-            for pref in prefixes
-            if k.startswith(pref)
-        }
-        self.encoder.set_state_dict(encoder_state_dict)
+        # An explicit None keeps the layer's random initialization.
+        if encoder_cfg["pretrained_path"] is not None:
+            state_dict = paddle.load(encoder_cfg["pretrained_path"])
+            prefixes = ("spectrum_encoder.", "encoder.")
+            encoder_state_dict = {
+                k[len(pref) :]: v
+                for k, v in state_dict.items()
+                for pref in prefixes
+                if k.startswith(pref)
+            }
+            self.encoder.set_state_dict(encoder_state_dict)
 
         # set graph decoder model
         self.decoder = GraphTransformer(
@@ -801,14 +802,14 @@ class DiffNMR(_DiffNMRSamplingMixin, RuntimeMixin, nn.Layer):
             act_fn_in=nn.ReLU(),
             act_fn_out=nn.ReLU(),
         )
-        # load graph decoder model from pretrained model
-        state_dict = paddle.load(decoder_cfg["pretrained_path"])
-        decoder_state_dict = {
-            k[len("decoder.") :]: v
-            for k, v in state_dict.items()
-            if k.startswith("decoder.")
-        }
-        self.decoder.set_state_dict(decoder_state_dict)
+        if decoder_cfg["pretrained_path"] is not None:
+            state_dict = paddle.load(decoder_cfg["pretrained_path"])
+            decoder_state_dict = {
+                k[len("decoder.") :]: v
+                for k, v in state_dict.items()
+                if k.startswith("decoder.")
+            }
+            self.decoder.set_state_dict(decoder_state_dict)
 
         # set connector model
         self.connector_flag = False
