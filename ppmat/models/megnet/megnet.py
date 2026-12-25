@@ -320,6 +320,18 @@ class EmbeddingBlock(paddle.nn.Layer):
         return node_feat, edge_feat, state_feat
 
 
+class _TensorGraph:
+    """View of the graph tensors prepared before entering the static program."""
+
+    def __init__(self, edges, node_id, edge_id, node_ptr, dst, eid):
+        self.edges = edges
+        self.graph_node_id = node_id
+        self.graph_edge_id = edge_id
+        self._graph_node_index = node_ptr
+        self.dst = dst
+        self.eid = eid
+
+
 class MEGNetGraphConv(paddle.nn.Layer):
     """A MEGNet graph convolution layer in DGL."""
 
@@ -376,8 +388,10 @@ class MEGNetGraphConv(paddle.nn.Layer):
         return edge_feat
 
     def node_update(self, graph, node_feat, edge_feat, u):
-        src, dst, eid = graph.sorted_edges(sort_by="dst")
-        # node_feat_e = paddle.geometric.segment_mean(edge_feat[eid], dst)
+        if isinstance(graph, _TensorGraph):
+            dst, eid = graph.dst, graph.eid
+        else:
+            _, dst, eid = graph.sorted_edges(sort_by="dst")
         node_feat_e = self.sorted_segment_mean(edge_feat[eid], dst, node_feat.shape[0])
         node_feat = paddle.concat([node_feat, node_feat_e, u], axis=1)
         node_feat = self.node_func(node_feat)
@@ -447,11 +461,13 @@ class MEGNetGraphConv(paddle.nn.Layer):
         Returns:
             (edge features, node features, graph attributes)
         """
-        batch_num_nodes = graph._graph_node_index
-        batch_num_nodes = batch_num_nodes[1:] - batch_num_nodes[:-1]
-        u = paddle.repeat_interleave(
-            state_feat, batch_num_nodes, axis=0
-        )  # shape: [num_nodes, 32]
+        if isinstance(graph, _TensorGraph):
+            # Batched graphs store nodes consecutively in graph order.
+            u = paddle.index_select(state_feat, graph.graph_node_id, axis=0)
+        else:
+            batch_num_nodes = graph._graph_node_index
+            counts = batch_num_nodes[1:] - batch_num_nodes[:-1]
+            u = paddle.repeat_interleave(state_feat, counts, axis=0)
 
         edge_feat = self.edge_update(graph, node_feat, edge_feat, u)
         node_feat = self.node_update(graph, node_feat, edge_feat, u)
@@ -786,8 +802,48 @@ class MEGNetPlus(RuntimeMixin, paddle.nn.Layer):
         elif isinstance(m, nn.LSTM):
             initializer.lstm_init_(m)
 
-    @runtime_boundary("forward")
     def _forward(self, data):
+        if not self._use_cinn_full_graph():
+            return self._forward_graph(data)
+
+        g = data["graph"].tensor()
+        _, dst, eid = g.sorted_edges(sort_by="dst")
+        return self._forward_tensors(
+            g.node_feat["atom_types"],
+            g.edge_feat["bond_dist"],
+            g.edges,
+            g.graph_node_id,
+            g.graph_edge_id,
+            g._graph_node_index,
+            dst,
+            eid,
+        )
+
+    @runtime_boundary(
+        "forward",
+        dynamic_train=True,
+        dynamic_dims={
+            "node_attr": 0,
+            "bond_dist": 0,
+            "edges": 0,
+            "node_id": 0,
+            "edge_id": 0,
+            "dst": 0,
+            "eid": 0,
+        },
+    )
+    def _forward_tensors(
+        self, node_attr, bond_dist, edges, node_id, edge_id, node_ptr, dst, eid
+    ):
+        g = _TensorGraph(edges, node_id, edge_id, node_ptr, dst, eid)
+        state_attr = paddle.zeros(
+            [node_ptr.shape[0] - 1, self.embedding.dim_state_embedding], dtype="float32"
+        )
+        edge_attr = self.bond_expansion(bond_dist)
+        return self._network(g, node_attr, edge_attr, state_attr)
+
+    @runtime_boundary("forward")
+    def _forward_graph(self, data):
         #  The data in data['graph'] is numpy.ndarray, convert it to paddle.Tensor
         g = data["graph"].tensor()
         # print(data["id"])
@@ -797,6 +853,9 @@ class MEGNetPlus(RuntimeMixin, paddle.nn.Layer):
         )
         node_attr = g.node_feat["atom_types"]
         edge_attr = self.bond_expansion(g.edge_feat["bond_dist"])
+        return self._network(g, node_attr, edge_attr, state_attr)
+
+    def _network(self, g, node_attr, edge_attr, state_attr):
         node_feat, edge_feat, state_feat = self.embedding(
             node_attr, edge_attr, state_attr
         )

@@ -68,6 +68,7 @@ class RuntimeBackend(Protocol):
 
 DynamicDims = Mapping[str, int | Sequence[int]]
 _DYNAMIC_DIMS_ATTR = "_runtime_dynamic_dims"
+_DYNAMIC_TRAIN_ATTR = "_runtime_dynamic_train"
 
 
 _RUNTIME_BACKENDS: dict[str, RuntimeBackend] = {}
@@ -128,7 +129,12 @@ def _normalize_dynamic_dims(
     return normalized
 
 
-def runtime_boundary(name: str, *, dynamic_dims: DynamicDims | None = None):
+def runtime_boundary(
+    name: str,
+    *,
+    dynamic_dims: DynamicDims | None = None,
+    dynamic_train: bool = False,
+):
     """Mark a complete numerical method as a runtime execution boundary.
 
     ``dynamic_dims`` maps argument names to the axes whose sizes change from
@@ -137,7 +143,8 @@ def runtime_boundary(name: str, *, dynamic_dims: DynamicDims | None = None):
     static program (CINN with ``full_graph=True``) compiles those axes as
     dynamic in eval mode, so a new edge or triplet count reuses the compiled
     program. Every other axis and every non-tensor argument stays part of the
-    program cache key.
+    program cache key. Opt in with ``dynamic_train=True`` only for training
+    boundaries whose forward and backward both support the declared axes.
     """
 
     dims = _normalize_dynamic_dims(dynamic_dims)
@@ -157,6 +164,8 @@ def runtime_boundary(name: str, *, dynamic_dims: DynamicDims | None = None):
                     f"arguments {unknown}."
                 )
             setattr(function, _DYNAMIC_DIMS_ATTR, dims)
+            if dynamic_train:
+                setattr(function, _DYNAMIC_TRAIN_ATTR, True)
 
         @wraps(function)
         def wrapped(self, *args, **kwargs):
@@ -196,8 +205,8 @@ class DynamicShapeRuntime:
 
     The signature holds the static axes, dtype and ``stop_gradient`` of every
     tensor argument and the value of every other argument. A call that only
-    changes a dynamic axis reuses the program; any other change compiles a new
-    one, so a different atom count can never run a program traced for another.
+    changes a dynamic axis reuses the program; a change to a static axis or constant
+    compiles a new program.
     """
 
     def __init__(
@@ -335,6 +344,13 @@ class RuntimeMixin:
             options = get_runtime_backend(backend).normalize_options(None)
         return dict(options)
 
+    def _use_cinn_full_graph(self) -> bool:
+        """Whether to pass only tensor inputs and static constants to CINN."""
+        return (
+            self.execution_backend == "cinn"
+            and self.get_runtime_options("cinn")["full_graph"]
+        )
+
     def invalidate_runtime(self) -> None:
         self._runtime_cache.clear()
 
@@ -352,10 +368,11 @@ class RuntimeMixin:
             self.validate_execution_backend()
             backend = get_runtime_backend(backend_name)
             options = self.get_runtime_options(backend_name)
-            # Dynamic axes are an inference feature: a training batch also
-            # changes the atom count, and force training relies on the traced
-            # empty-input branches staying static (see docs/cinn.md).
-            dynamic_dims = boundary_dynamic_dims(function) if mode == "eval" else {}
+            # Keep training signatures static unless the boundary opts in.
+            # Force training can depend on shape-specific empty-input branches.
+            dynamic_dims = {}
+            if mode == "eval" or getattr(function, _DYNAMIC_TRAIN_ATTR, False):
+                dynamic_dims = boundary_dynamic_dims(function)
             accepts_input_spec = getattr(backend, "accepts_input_spec", None)
             if dynamic_dims and accepts_input_spec and accepts_input_spec(options):
                 runtime = DynamicShapeRuntime(backend, function, options, dynamic_dims)

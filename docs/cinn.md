@@ -26,8 +26,9 @@ overrides, for example `Execution.backend=cinn`.
   from its input; see the model README for the exact setting.
 - `dynamic_shape: true` compiles the axes that a boundary declares as dynamic
   (see [Dynamic axes](#dynamic-axes)), so that one program serves every edge or
-  triplet count. It applies to AST capture in eval mode.
-  `dynamic_shape: false` compiles one program per input shape.
+  triplet count. This applies to AST capture in eval mode and to training
+  boundaries that opt in. With `dynamic_shape: false`, AST capture traces
+  one program per input shape.
 
 CINN requires a CUDA device and a Paddle build with CINN enabled. AMP and
 distributed execution are not supported by this runtime.
@@ -57,15 +58,23 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 
 With `full_graph: true` and `dynamic_shape: true`, an eval-mode call passes
 `paddle.jit.to_static` an `InputSpec` in which these axes are `None`. Calls that
-differ only in declared axes share one program. A change in any other axis, such
-as the atom count, or in a non-tensor argument compiles a new program. `M3GNet`,
+differ only in declared axes share one program. A change in any other axis or
+in a non-tensor argument compiles a new program. `M3GNet`,
 `CHGNet` and the `SphereNet` potentials declare their edge, triplet and angle
 axes.
 
-Training keeps static shapes. A training batch also changes the atom count,
-which stays static, so dynamic edge axes would not remove its recompilation.
-The second-order force gradient of `SphereNet` training also relies on an
-empty-triplet branch that a static shape resolves while tracing.
+Training keeps static shapes unless the boundary declares `dynamic_train=True`.
+For example, the second-order force gradient in `SphereNet` training relies on
+an empty-triplet branch that a static shape resolves while tracing.
+
+For `MEGNetPlus` and `DimeNetPlusPlus`, CINN defaults to SOT. Set
+`full_graph: true` to use `_forward_tensors` for training, validation and
+prediction. Both models prepare PGL inputs outside the compiled
+region. `DimeNetPlusPlus` also computes distances, triplet indices and angles
+there. With `dynamic_shape: true`, batches can vary in atom and edge counts,
+and in triplet count for `DimeNetPlusPlus`. Training and evaluation cache
+separate programs. A different number of structures per batch, such as a
+smaller final batch, can trigger a new trace.
 
 Inside a boundary with dynamic axes, a size such as `x.shape[0]` is a tensor
 while tracing. Do not branch on it (`if x.shape[0] == 0:`): AST conversion turns
@@ -84,13 +93,14 @@ Boundary names describe stable roles:
 
 The table records the registered-checkpoint workflows qualified with Paddle
 3.3. See the [performance matrix](cinn_performance.md) for the test environment
-and timings.
+and timings. The optional AST path for `MEGNetPlus` and `DimeNetPlusPlus`
+was tested separately in short runs with crystal formation energy configs.
 
 | Model | Boundary | Capture | Qualified workflow |
 | --- | --- | --- | --- |
-| `MEGNetPlus` | `forward` | SOT | prediction and training |
+| `MEGNetPlus` | `forward` | SOT (default), AST | prediction and training |
 | `iComformer` | `forward` | SOT | prediction |
-| `DimeNetPlusPlus` | `forward` | SOT | prediction and training |
+| `DimeNetPlusPlus` | `forward` | SOT (default), AST | prediction and training |
 | `SphereNet` | `forward` | SOT for properties; AST for potentials | property and energy/force inference |
 | `SFIN` | `forward` | AST | image inference |
 | `M3GNet` | `forward` | AST | energy/force inference |
