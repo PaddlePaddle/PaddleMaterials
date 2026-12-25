@@ -7,7 +7,7 @@
 
 | 入口 | 工作流 | 输出用途 |
 | --- | --- | --- |
-| `cinn/run_synthetic.py` | 固定随机输入的推理与训练 | 比较推理输出、训练首末步 loss 和稳态平均耗时 |
+| `cinn/run_synthetic.py` | 固定随机输入的推理与训练 | 比较推理输出、逐步训练 loss 和稳态平均耗时 |
 | `cinn/run_registry_matrix.py` | 已有 Predictor/Sampler 的预测或采样 | 注册权重推理/采样耗时与 eager/CINN 对比 |
 | `cinn/run_accuracy_matrix.py` | 生产 Trainer 的训练与带标签评估 | 训练 loss、推理 loss/metric、数值误差与耗时对比 |
 
@@ -72,7 +72,9 @@ python -c "import paddle; print(paddle.__version__, paddle.is_compiled_with_cuda
 ## 随机数据测试
 
 沿用 [PaddleScience #1276](https://github.com/PaddlePaddle/PaddleScience/pull/1276)
-的测试流程。每个用例在同一张 GPU 上依次启动动态图（`dynamic`）和 CINN
+的测试流程，精度判据与 [PaddleScience #1279](https://github.com/PaddlePaddle/PaddleScience/pull/1279)
+和 [PaddleCFD](https://github.com/PaddlePaddle/PaddleCFD/pull/145) 对齐。
+每个用例在同一张 GPU 上依次启动动态图（`dynamic`）和 CINN
 （`cinn`）两个独立进程，共用初始权重、输入和标签。两个进程都将 Dropout 层的
 丢弃概率设为 0，避免随机掩码影响数值比较。无需下载数据集或预训练权重。
 
@@ -87,6 +89,16 @@ python benchmark/cinn/run_synthetic.py
 
 # 指定用例和 GPU，每张卡同时运行一个用例
 python benchmark/cinn/run_synthetic.py --cases megnet,chgnet --devices 0,1
+
+# 比较 DiffCSP 前 500 步的 loss，默认用第 400 至 500 步判定
+python benchmark/cinn/run_synthetic.py --cases diffcsp --stages train --iters 500
+
+# 将全部 500 步纳入判定，最多允许 10 步超标
+python benchmark/cinn/run_synthetic.py --cases diffcsp --stages train --window 1,500
+
+# 快速检查训练流程，两步都必须通过
+python benchmark/cinn/run_synthetic.py --cases megnet --stages train \
+  --warmup 1 --iters 2 --window 1,2 --max-outliers 0
 
 # 只测推理，预热 10 次，再计时 50 次
 python benchmark/cinn/run_synthetic.py --iters 50 --warmup 10 --stages infer
@@ -103,11 +115,12 @@ python benchmark/cinn/run_synthetic.py --cases megnet --output-dir copied --reus
 | `--devices` | `0` | 用逗号分隔 GPU 编号 |
 | `--stages` | `infer,train` | 可单独选择 `infer` 或 `train` |
 | `--warmup` | `5` | 每阶段预热次数，至少 1 次 |
-| `--iters` | `20` | 每阶段稳态计时次数，至少 2 次 |
+| `--iters` | `500` | 每阶段稳态计时次数，也是逐步比较的训练步数，至少 2 次 |
 | `--timeout` | `1800` | 每个子进程的超时时间，单位为秒 |
-| `--infer-rtol` | `1e-3` | 推理输出的最大相对误差阈值 |
-| `--train-first-rtol` | `1e-3` | 训练首步 loss 的相对误差阈值 |
-| `--train-final-rtol` | `1e-2` | 训练末步 loss 的相对误差阈值 |
+| `--infer-rtol` | `1e-2` | 推理输出的最大相对误差阈值 |
+| `--window` | `400,500` | 训练精度判定起止步，从 1 开始，包含两端，结束步不得超过 `--iters` |
+| `--train-tol` | `1e-2` | 单步 loss 误差严格大于此值计为超标 |
+| `--max-outliers` | `10` | 窗口内允许的最大超标步数 |
 | `--python` | 当前 Python 解释器 | 启动子进程的解释器路径 |
 | `--output-dir` | `benchmark/cinn/outputs/<时间戳>` | 结果和输入目录 |
 | `--reuse-inputs` | 关闭 | 让动态图进程也读取已保存的权重和数据 |
@@ -145,18 +158,24 @@ MatterGen 和 DiffNMR 使用缩小的网络配置。完整采样流程见[全量
   `max(abs(cinn - dynamic)) / max(max(abs(dynamic)), 1e-12)`，
   取各张量的最大值，要求不超过 `--infer-rtol`。
 - 训练从初始权重开始，每步执行前向、损失计算、反向传播和 Adam 更新
-  （学习率 `1e-3`）。按 `abs(cinn - dynamic) / max(abs(dynamic), 1e-12)`
-  计算每步 loss 的相对误差。首步（预热第 1 步）和末步误差分别不能超过
-  `--train-first-rtol` 和 `--train-final-rtol`。
-  全程最大误差也会记录，仅供排查。
+  （学习率 `1e-3`）。以每步动态图 loss 为基准，`abs(dynamic) > 1` 时计算
+  相对误差 `abs(cinn - dynamic) / abs(dynamic)`，其余情况计算绝对误差
+  `abs(cinn - dynamic)`，避免接近零的 loss 放大相对误差。
+- 默认逐步比较前 500 步，取第 400 至 500 步（共 101 步）判定精度。
+  其中误差大于 `1e-2` 的步数不超过 10 步时通过，达到 11 步时失败。
+  任一后端出现非有限 loss 或两端步数不匹配也会失败。
+- 从第一次参数更新开始编号，预热只影响计时。默认执行 505 次更新，比较第 1 至
+  500 步的 loss，统计第 6 至 505 步的稳态耗时。仅推理时不受训练窗口限制。
 - 每步同步设备后记录耗时。首次耗时单独记录，稳态平均值、中位数和标准差
   均排除预热。各阶段加速比为动态图稳态平均耗时除以 CINN 稳态平均耗时。
 
 ### 结果与状态
 
-`summary.md` 列出每个用例的误差、动态图和 CINN 耗时（毫秒）、加速比及状态
-汇总。`summary.json` 保存运行参数和各用例的分阶段结果。脚本在单个用例失败后
-继续执行，自动化流程请读取 `summary.json` 中的 `cases[].status` 判断结果。
+`summary.md` 列出每个用例的推理误差、训练窗口最大误差及超标步数、动态图和
+CINN 耗时（毫秒）、加速比及状态。`summary.json` 中的 `cases[].train.loss_diffs`
+按步保存误差，`window_max_diff` 和 `window_mean_diff` 记录窗口最大和平均误差，
+`outliers` 记录超标总数，`outlier_steps` 列出前 20 个超标步号。
+脚本在单个用例失败后继续执行，自动化流程请读取 `cases[].status` 判断结果。
 
 每个用例子目录保存 `dynamic.log`、`cinn.log`、`init.pdparams` 和 `batch.npz`。
 两份日志末尾的 `[CINN_TEST_RESULT]` 记录各阶段的耗时统计和逐步训练 loss。
