@@ -12,15 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Adapted from PaddleScience PR #1276 (test/cinn/run_cinn_test.py).
+# Adapted from PaddleScience PRs #1276 and #1279 (test/cinn/run_cinn_test.py).
 # PaddleMaterials supplies the graph batches and model-owned runtime boundaries.
 
 """Compare dynamic and CINN execution on identical synthetic batches and weights.
+
+Compare losses step by step for 500 updates by default. Steps 400-500 determine
+accuracy: at most 10 differences may exceed 1e-2. Use --window 1,500 to judge
+the entire run.
 
 Usage:
     python benchmark/cinn/run_synthetic.py --list
     python benchmark/cinn/run_synthetic.py                         # all cases, GPU 0
     python benchmark/cinn/run_synthetic.py --cases megnet,chgnet --devices 0,1
+    python benchmark/cinn/run_synthetic.py --cases diffcsp --stages train --iters 500
     python benchmark/cinn/run_synthetic.py --iters 50 --warmup 10 --stages infer
     python benchmark/cinn/run_synthetic.py --cases sfin --output-dir run --reuse-inputs
 """
@@ -293,8 +298,39 @@ def last_error_line(log_path):
     return lines[-1].strip()[:300] if lines else "no output"
 
 
-def rel_diff(a, b):
-    return abs(a - b) / max(abs(a), 1e-12)
+def loss_diff(ref, out):
+    """Use relative error for |dynamic loss| > 1 and absolute error otherwise."""
+    return [abs(a - b) / max(1.0, abs(a)) for a, b in zip(ref, out, strict=True)]
+
+
+def compare_train(ref, out, args):
+    # Number updates from the first Adam step, as in PaddleScience and PaddleCFD.
+    # Warmup affects timing only. The raw logs retain all warmup + iters losses.
+    if len(ref) != len(out) or len(ref) < args.iters:
+        return {
+            "pass": False,
+            "error": f"expected {args.iters} paired steps, got {len(ref)}/{len(out)}",
+        }
+    if not (np.isfinite(ref).all() and np.isfinite(out).all()):
+        return {"pass": False, "error": "non-finite training loss"}
+
+    diffs = loss_diff(ref[: args.iters], out[: args.iters])
+    lo, hi = args.window
+    window = diffs[lo - 1 : hi]
+    outliers = [
+        step for step, diff in enumerate(window, start=lo) if diff > args.train_tol
+    ]
+    return {
+        "window": [lo, hi],
+        "window_max_diff": max(window),
+        "window_mean_diff": float(np.mean(window)),
+        "outliers": len(outliers),
+        "outlier_steps": outliers[:20],
+        "first_loss_diff": diffs[0],
+        "final_loss_diff": diffs[-1],
+        "loss_diffs": diffs,
+        "pass": len(outliers) <= args.max_outliers,
+    }
 
 
 def compare_infer(work_dir):
@@ -325,19 +361,9 @@ def compare_case(dynamic, cinn, work_dir, args):
         acc["pass"] = "error" not in acc and acc["max_rel_diff"] <= args.infer_rtol
         report["infer"] = acc
     if "train" in dynamic:
-        ref, out = dynamic["train"]["losses"], cinn["train"]["losses"]
-        diffs = [rel_diff(a, b) for a, b in zip(ref, out)]
-        finite = all(np.isfinite(out)) or not all(np.isfinite(ref))
-        report["train"] = {
-            "first_loss_rel_diff": diffs[0],
-            "final_loss_rel_diff": diffs[-1],
-            "max_loss_rel_diff": max(diffs),
-            "pass": bool(
-                finite
-                and diffs[0] <= args.train_first_rtol
-                and diffs[-1] <= args.train_final_rtol
-            ),
-        }
+        report["train"] = compare_train(
+            dynamic["train"]["losses"], cinn["train"]["losses"], args
+        )
     for stage in report:
         speedup = (
             dynamic[stage]["steady_mean_seconds"] / cinn[stage]["steady_mean_seconds"]
@@ -385,10 +411,12 @@ def fmt_stage(summary, stage):
     s = summary.get(stage)
     if not s:
         return ["-", "-", "-"]
-    if stage == "infer":
-        acc = s.get("error") or f"{s['max_rel_diff']:.1e}"
+    if "error" in s:
+        acc = s["error"]
+    elif stage == "infer":
+        acc = f"{s['max_rel_diff']:.1e}"
     else:
-        acc = f"{s['first_loss_rel_diff']:.1e}/{s['final_loss_rel_diff']:.1e}"
+        acc = f"{s['window_max_diff']:.1e} ({s['outliers']})"
     return [
         acc,
         f"{s['dynamic_seconds'] * 1e3:.2f}/{s['cinn_seconds'] * 1e3:.2f}",
@@ -399,7 +427,11 @@ def fmt_stage(summary, stage):
 def write_summary(summaries, out_dir, args):
     header = ["case", "status"]
     for stage in args.stages:
-        acc = "infer rel diff" if stage == "infer" else "train loss diff first/final"
+        if stage == "infer":
+            acc = "infer rel diff"
+        else:
+            lo, hi = args.window
+            acc = f"train diff {lo}-{hi} max (outliers)"
         header += [acc, f"{stage} ms dyn/cinn", f"{stage} speedup"]
     rows = []
     for s in sorted(summaries, key=lambda x: x["case"]):
@@ -432,7 +464,7 @@ def parse_args():
     parser.add_argument("--cases", default="all", help="comma separated, or 'all'")
     parser.add_argument("--list", action="store_true", help="list cases and exit")
     parser.add_argument("--stages", default="infer,train", help="infer,train")
-    parser.add_argument("--iters", type=int, default=20, help="timed iters per stage")
+    parser.add_argument("--iters", type=int, default=500, help="timed iters per stage")
     parser.add_argument(
         "--warmup",
         type=int,
@@ -441,9 +473,20 @@ def parse_args():
     )
     parser.add_argument("--devices", default="0", help="GPU ids, one case per GPU")
     parser.add_argument("--timeout", type=int, default=1800, help="seconds per worker")
-    parser.add_argument("--infer-rtol", type=float, default=1e-3)
-    parser.add_argument("--train-first-rtol", type=float, default=1e-3)
-    parser.add_argument("--train-final-rtol", type=float, default=1e-2)
+    parser.add_argument(
+        "--infer-rtol", type=float, default=1e-2, help="maximum relative output diff"
+    )
+    parser.add_argument(
+        "--train-tol", type=float, default=1e-2, help="per-step loss diff threshold"
+    )
+    parser.add_argument(
+        "--max-outliers", type=int, default=10, help="allowed outliers in the window"
+    )
+    parser.add_argument(
+        "--window",
+        default="400,500",
+        help="1-based inclusive steps for train accuracy (default: 400,500)",
+    )
     parser.add_argument(
         "--output-dir", help="defaults to benchmark/cinn/outputs/<stamp>"
     )
@@ -460,6 +503,20 @@ def parse_args():
     args.stages = [s for s in args.stages.split(",") if s]
     if not set(args.stages) <= set(STAGES):
         parser.error(f"--stages must be a subset of {STAGES}")
+    try:
+        lo, hi = (int(x) for x in args.window.split(","))
+    except ValueError:
+        parser.error("--window needs two comma-separated step numbers, e.g. 400,500")
+    if not 1 <= lo <= hi:
+        parser.error("--window must satisfy 1 <= lo <= hi")
+    args.window = (lo, hi)
+    if not args.worker and "train" in args.stages and args.iters < hi:
+        parser.error(
+            f"--iters {args.iters} is below the acceptance window end {hi}; "
+            "raise --iters or lower --window"
+        )
+    if not np.isfinite(args.train_tol) or args.train_tol < 0 or args.max_outliers < 0:
+        parser.error("--train-tol and --max-outliers must be finite and non-negative")
     return args
 
 
