@@ -23,8 +23,9 @@ Execution:
   下表标记为 **AST** 的模型。算力和应力模型需要它，因为 SOT 捕获可能在
   `paddle.grad` 和它的输入之间断开，具体设置见模型 README；
 - `dynamic_shape: true` 把边界声明的动态维按动态形状编译（见[动态维](#动态维)），
-  任意边数、三体数共用一个程序。只对 eval 模式下的 AST 捕获生效。
-  `dynamic_shape: false` 时每种输入形状编译一个程序。
+  不同边数、三体数可共用一个程序。该选项适用于 eval 模式以及显式启用动态维的
+  训练边界，均需使用 AST 捕获。`dynamic_shape: false` 时，AST 为每种输入形状
+  跟踪一个程序。
 
 CINN 要求 CUDA 设备以及启用 CINN 的 Paddle。当前运行时不支持 AMP 和分布式
 执行。
@@ -52,12 +53,19 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 
 `full_graph: true` 且 `dynamic_shape: true` 时，eval 模式的调用会给
 `paddle.jit.to_static` 传入 `InputSpec`，其中这些维为 `None`。只有声明维不同的
-调用共用一个程序；其他维（例如原子数）或非张量参数变化时会编译新程序。`M3GNet`、
+调用共用一个程序；其他维或非张量参数变化时会编译新程序。`M3GNet`、
 `CHGNet` 和 `SphereNet` 势模型声明了各自的边、三体和键角维。
 
-训练保持静态形状：训练 batch 的原子数也在变，而原子维是静态的，只把边维设为
-动态并不能消除训练时的重编；`SphereNet` 训练所需的二阶力梯度还依赖空三元组
-分支，这个分支只有在静态形状下才能在跟踪时确定。
+训练默认保持静态形状，只有声明了 `dynamic_train=True` 的边界才使用动态维。
+例如，`SphereNet` 训练所需的二阶力梯度依赖空三元组分支，该分支需要在跟踪时
+通过静态形状确定。
+
+`MEGNetPlus` 和 `DimeNetPlusPlus` 的 CINN 路径默认使用 SOT。设置
+`full_graph: true` 后，训练、验证和预测均通过 `_forward_tensors` 执行前向计算。
+两个模型都在编译区域外处理 PGL 图，`DimeNetPlusPlus` 还在此计算距离、三元组索引
+和夹角。设置 `dynamic_shape: true` 后，各批次的原子数和边数可以变化，
+`DimeNetPlusPlus` 的三元组数也可以变化。训练和评估分别缓存程序。每批结构数变化
+时，例如最后一批结构较少，可能需要重新跟踪。
 
 在带动态维的边界内，`x.shape[0]` 这类尺寸在跟踪时是张量。不要在它上面分支
 （`if x.shape[0] == 0:`）：AST 转换会把它变成 `pd_op.if`，其反向曾使 `M3GNet`
@@ -73,13 +81,14 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 ## 模型支持
 
 下表记录使用 Paddle 3.3 完成注册 checkpoint 验证的流程。测试环境和耗时见
-[性能矩阵](cinn_performance_ch.md)。
+[性能矩阵](cinn_performance_ch.md)。`MEGNetPlus` 和 `DimeNetPlusPlus` 的
+可选 AST 路径另行使用晶体形成能配置进行了短程测试。
 
 | 模型 | 边界 | 捕获方式 | 已验证流程 |
 | --- | --- | --- | --- |
-| `MEGNetPlus` | `forward` | SOT | 预测和训练 |
+| `MEGNetPlus` | `forward` | SOT（默认）、AST | 预测和训练 |
 | `iComformer` | `forward` | SOT | 预测 |
-| `DimeNetPlusPlus` | `forward` | SOT | 预测和训练 |
+| `DimeNetPlusPlus` | `forward` | SOT（默认）、AST | 预测和训练 |
 | `SphereNet` | `forward` | 属性 SOT；势模型 AST | 属性和能量/力推理 |
 | `SFIN` | `forward` | AST | 图像推理 |
 | `M3GNet` | `forward` | AST | 能量/力推理 |

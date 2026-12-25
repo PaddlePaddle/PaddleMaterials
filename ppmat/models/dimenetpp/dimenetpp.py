@@ -99,6 +99,9 @@ class SphericalBasisLayer(paddle.nn.Layer):
                 bessel = sym.lambdify([x], bessel_forms[i][j], modules)
                 self.bessel_funcs.append(bessel)
 
+    # Execute the SymPy-generated functions while tracing. Their tensor ops
+    # enter the static program without AST conversion of the generated code.
+    @paddle.jit.not_to_static
     def forward(
         self, dist: paddle.Tensor, angle: paddle.Tensor, idx_kj: paddle.Tensor
     ) -> paddle.Tensor:
@@ -117,7 +120,7 @@ class SphericalBasisLayer(paddle.nn.Layer):
         # fuses the gather rbf[idx_kj] into the ops that produce rbf and evaluates
         # all n * k Bessel functions once per triplet.
         rbf = paddle.index_add(
-            paddle.zeros_like(rbf), paddle.arange(rbf.shape[0]), 0, rbf
+            paddle.zeros_like(rbf), paddle.arange(paddle.shape(rbf)[0]), 0, rbf
         )
         rbf_kj = paddle.gather(rbf, idx_kj)
         out = (rbf_kj.reshape([-1, n, k]) * cbf.reshape([-1, n, 1])).reshape(
@@ -485,8 +488,7 @@ class DimeNetPlusPlus(RuntimeMixin, paddle.nn.Layer):
     def unnormalize(self, tensor):
         return tensor * self.data_std + self.data_mean
 
-    @runtime_boundary("forward")
-    def _forward(self, data):
+    def _prepare_graph(self, data):
         # Graph.tensor() converts the numpy arrays in place and returns the same
         # graph. Writing it back into data would make SOT guard on the graph object
         # and recompile for every new graph.
@@ -538,23 +540,55 @@ class DimeNetPlusPlus(RuntimeMixin, paddle.nn.Layer):
         b = paddle.cross(pos_ji, pos_kj).norm(axis=-1)
         angle = paddle.atan2(b, a)
 
-        # basis expansions
+        return atom_types, batch, dist, i, j, idx_kj, idx_ji, angle, graph_count(graph)
+
+    def _forward(self, data):
+        if self._use_cinn_full_graph():
+            return self._forward_tensors(*self._prepare_graph(data))
+        return self._forward_graph(data)
+
+    @runtime_boundary("forward")
+    def _forward_graph(self, data):
+        return self._network(*self._prepare_graph(data))
+
+    @runtime_boundary(
+        "forward",
+        dynamic_train=True,
+        dynamic_dims={
+            "atom_types": 0,
+            "batch": 0,
+            "dist": 0,
+            "i": 0,
+            "j": 0,
+            "idx_kj": 0,
+            "idx_ji": 0,
+            "angle": 0,
+        },
+    )
+    def _forward_tensors(
+        self, atom_types, batch, dist, i, j, idx_kj, idx_ji, angle, batch_size
+    ):
+        return self._network(
+            atom_types, batch, dist, i, j, idx_kj, idx_ji, angle, batch_size
+        )
+
+    def _network(
+        self, atom_types, batch, dist, i, j, idx_kj, idx_ji, angle, batch_size
+    ):
         rbf = self.rbf(dist)
         sbf = self.sbf(dist, angle, idx_kj)
         x = self.emb(atom_types, rbf, i, j)
 
         # output and interactions
-        P = self.output_blocks[0](x, rbf, i, num_nodes=pos.shape[0])
+        P = self.output_blocks[0](x, rbf, i, num_nodes=atom_types.shape[0])
         for interact, out_block in zip(self.interaction_blocks, self.output_blocks[1:]):
             x = interact(x, rbf, sbf, idx_kj, idx_ji)
-            P += out_block(x, rbf, i, num_nodes=pos.shape[0])
+            P += out_block(x, rbf, i, num_nodes=atom_types.shape[0])
 
         # readout
         # Without dim_size, scatter() reads index.max() back from the device, which
         # breaks the SOT graph.
-        energy = scatter(
-            P, batch, dim=0, dim_size=graph_count(graph), reduce=self.readout
-        )
+        energy = scatter(P, batch, dim=0, dim_size=batch_size, reduce=self.readout)
         return energy
 
     def forward(self, data, return_loss=True, return_prediction=True):
