@@ -69,7 +69,7 @@ energy gradients with respect to positions and strain.
             <td nowrap="nowrap">0.3106</td>
             <td nowrap="nowrap">-</td>
             <td nowrap="nowrap">-</td>
-            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium.zip">checkpoint</a></td>
+            <td nowrap="nowrap"><a href="https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/interatomic_potentials/mace/mace_mp0_medium_converted.zip">checkpoint</a></td>
         </tr>
     </body>
 </table>
