@@ -68,9 +68,10 @@ class Contraction(nn.Layer):
         self.weights = nn.ParameterList()
         for i in range(correlation, 0, -1):
             num_params = self.U_tensors(i).shape[-1]
-            w = paddle.randn(
-                [num_elements, num_params, self.num_features], dtype=dtype
-            ) / num_params
+            w = (
+                paddle.randn([num_elements, num_params, self.num_features], dtype=dtype)
+                / num_params
+            )
             # ``paddle.nn.Parameter`` only exists from Paddle 3.2 onwards, while
             # the repository still supports Paddle 3.1. ``create_parameter`` is
             # available in every supported version and registers the tensor under
@@ -117,9 +118,7 @@ class Contraction(nn.Layer):
     def _weighting(self, u_matrix, weight, attrs, correlation):
         """``be,epf,o l0..l_{c-1} p -> bf o l0..l_{c-1}``."""
         labels = _u_labels(u_matrix, correlation)
-        equation = (
-            "be,epf," + "".join(labels) + "->bf" + "".join(labels[:-1])
-        )
+        equation = "be,epf," + "".join(labels) + "->bf" + "".join(labels[:-1])
         return einsum(equation, attrs, weight, u_matrix)
 
     def _features(self, c_tensor, feats, correlation):
@@ -127,12 +126,7 @@ class Contraction(nn.Layer):
         has_irrep_out = c_tensor.ndim == correlation + 3
         labels = (["o"] if has_irrep_out else []) + list(_L_LABELS[:correlation])
         equation = (
-            "bf"
-            + "".join(labels)
-            + ",bf"
-            + labels[-1]
-            + "->bf"
-            + "".join(labels[:-1])
+            "bf" + "".join(labels) + ",bf" + labels[-1] + "->bf" + "".join(labels[:-1])
         )
         return einsum(equation, c_tensor, feats)
 

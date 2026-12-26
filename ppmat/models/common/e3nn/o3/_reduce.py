@@ -126,7 +126,9 @@ def U_matrix_real(
     irrepss = [o3.Irreps(irreps_in)] * correlation
     dtype, _ = explicit_default_types(dtype)
 
-    wigners = _wigner_nj(*irrepss, normalization=normalization, filter_ir_mid=None, dtype=dtype)
+    wigners = _wigner_nj(
+        *irrepss, normalization=normalization, filter_ir_mid=None, dtype=dtype
+    )
 
     current_ir = wigners[0][0]
     out = []

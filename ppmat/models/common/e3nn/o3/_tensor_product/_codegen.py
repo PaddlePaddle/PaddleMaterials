@@ -21,8 +21,8 @@ import paddle
 from ppmat.models.common.e3nn import o3
 from ppmat.models.common.e3nn.util import prod
 
-from ._instruction import Instruction
 from .._einsum import einsum as _einsum
+from ._instruction import Instruction
 
 
 def reshape(self, *args, **kwargs):
@@ -190,9 +190,7 @@ def codegen_tensor_product_right(
                     else:
                         w3j = w3j_dict[in1_l, in2_l, out_l]
                         if shared_weights:
-                            path_result = _einsum(
-                                "uvw,ijk,bvj->buiwk", w, w3j, x2_part
-                            )
+                            path_result = _einsum("uvw,ijk,bvj->buiwk", w, w3j, x2_part)
                         else:
                             path_result = _einsum(
                                 "buvw,ijk,bvj->buiwk", w, w3j, x2_part
@@ -211,23 +209,15 @@ def codegen_tensor_product_right(
                     if specialized_code and (in1_l, in2_l, out_l) == (0, 0, 0):
                         x2_reshaped = x2_part.reshape(batch_size, in2_mul)
                         if shared_weights:
-                            path_result = _einsum(
-                                "u,uw,bu->buw", w, e2, x2_reshaped
-                            )
+                            path_result = _einsum("u,uw,bu->buw", w, e2, x2_reshaped)
                         else:
-                            path_result = _einsum(
-                                "bu,uw,bu->buw", w, e2, x2_reshaped
-                            )
+                            path_result = _einsum("bu,uw,bu->buw", w, e2, x2_reshaped)
                         path_result = path_result.reshape(batch_size, in1_mul, out_mul)
                     elif specialized_code and in1_l == 0:
                         if shared_weights:
-                            path_result = _einsum(
-                                "u,uw,bui->buwi", w, e2, x2_part
-                            )
+                            path_result = _einsum("u,uw,bui->buwi", w, e2, x2_part)
                         else:
-                            path_result = _einsum(
-                                "bu,uw,bui->buwi", w, e2, x2_part
-                            )
+                            path_result = _einsum("bu,uw,bui->buwi", w, e2, x2_part)
                         path_result = path_result.reshape(
                             batch_size, in1_mul, out_mul * out_dim
                         )
@@ -248,13 +238,9 @@ def codegen_tensor_product_right(
                         path_result = path_result / sqrt(out_dim)
                     elif specialized_code and out_l == 0:
                         if shared_weights:
-                            path_result = _einsum(
-                                "u,uw,bui->buiw", w, e2, x2_part
-                            )
+                            path_result = _einsum("u,uw,bui->buiw", w, e2, x2_part)
                         else:
-                            path_result = _einsum(
-                                "bu,uw,bui->buiw", w, e2, x2_part
-                            )
+                            path_result = _einsum("bu,uw,bui->buiw", w, e2, x2_part)
                         path_result = path_result.reshape(
                             batch_size, in1_mul * in1_dim, out_mul
                         )

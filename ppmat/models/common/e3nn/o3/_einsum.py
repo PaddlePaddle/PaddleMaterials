@@ -46,11 +46,13 @@ def _merge(a, labels_a, b, labels_b, out, later):
         for label in labels_a
         if label in labels_b and label not in out and label not in later
     ]
-    batch = [
-        label for label in labels_a if label in labels_b and label not in contract
+    batch = [label for label in labels_a if label in labels_b and label not in contract]
+    a_keep = [
+        label for label in labels_a if label not in batch and label not in contract
     ]
-    a_keep = [label for label in labels_a if label not in batch and label not in contract]
-    b_keep = [label for label in labels_b if label not in batch and label not in contract]
+    b_keep = [
+        label for label in labels_b if label not in batch and label not in contract
+    ]
 
     shapes = dict(zip(labels_a + labels_b, tuple(a.shape) + tuple(b.shape)))
     batch_dims = [shapes[label] for label in batch]
@@ -119,9 +121,7 @@ def einsum(equation, *operands):
         )
 
     # sum labels that do not appear in the output
-    reduce_axes = [
-        axis for axis, label in enumerate(result_labels) if label not in out
-    ]
+    reduce_axes = [axis for axis, label in enumerate(result_labels) if label not in out]
     if reduce_axes:
         result = paddle.sum(result, axis=reduce_axes)
         result_labels = [label for label in result_labels if label in out]

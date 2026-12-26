@@ -23,7 +23,6 @@ the same result on a freshly built cache and on a cache hit.
 import json
 
 import numpy as np
-import paddle
 import pytest
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
@@ -117,9 +116,7 @@ def test_explicit_energy_source_uses_raw_total_energy_per_atom(tmp_path):
 def test_energy_source_and_cache_hit_match_fresh_cache(tmp_path):
     path = _write_dataset(tmp_path)
     cache = tmp_path / "shared_cache"
-    fresh = _dataset(
-        path, cache, energy_source="uncorrected_total_energy"
-    )
+    fresh = _dataset(path, cache, energy_source="uncorrected_total_energy")
     hit = _dataset(path, cache, energy_source="uncorrected_total_energy")
     other_fresh = _dataset(
         path, tmp_path / "other_cache", energy_source="uncorrected_total_energy"

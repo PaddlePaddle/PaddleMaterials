@@ -104,17 +104,12 @@ def get_symmetric_displacement(
     )  # [n_graphs, 3, 3]
     # r' = r + r @ eps, written with bmm because Paddle's einsum gradient has no
     # second-order implementation.
-    positions = (
-        positions
-        + paddle.bmm(
-            positions.unsqueeze(-2), symmetric_displacement[batch]
-        ).squeeze(-2)
-    )
+    positions = positions + paddle.bmm(
+        positions.unsqueeze(-2), symmetric_displacement[batch]
+    ).squeeze(-2)
     cell = cell.reshape([-1, 3, 3])
     cell = cell + paddle.matmul(cell, symmetric_displacement)
-    shifts = paddle.bmm(
-        unit_shifts.unsqueeze(-2), cell[batch[sender]]
-    ).squeeze(-2)
+    shifts = paddle.bmm(unit_shifts.unsqueeze(-2), cell[batch[sender]]).squeeze(-2)
     return positions, shifts, displacement
 
 
@@ -225,9 +220,7 @@ class EquivariantProductBasisBlock(nn.Layer):
         node_attrs: paddle.Tensor,
     ) -> paddle.Tensor:
         if self.use_agnostic_product:
-            node_attrs = paddle.ones(
-                [node_feats.shape[0], 1], dtype=node_feats.dtype
-            )
+            node_attrs = paddle.ones([node_feats.shape[0], 1], dtype=node_feats.dtype)
         node_feats = self.symmetric_contractions(node_feats, node_attrs)
         if self.use_sc and sc is not None:
             return self.linear(node_feats) + sc
@@ -468,8 +461,10 @@ class MaceBesselBasis(SphericalBesselBasis):
         self.prefactor = float(self.norm_const) * cutoff
 
     def forward(self, edge_lengths: paddle.Tensor) -> paddle.Tensor:  # [n_edges, 1]
-        return self.prefactor * paddle.sin(self.bessel_weights * edge_lengths) / (
-            edge_lengths
+        return (
+            self.prefactor
+            * paddle.sin(self.bessel_weights * edge_lengths)
+            / (edge_lengths)
         )
 
 
@@ -611,9 +606,7 @@ class MACE(nn.Layer):
 
         # Embedding
         node_attr_irreps = o3.Irreps([(num_elements, (0, 1))])
-        node_feats_irreps = o3.Irreps(
-            [(hidden_irreps.count(o3.Irrep(0, 1)), (0, 1))]
-        )
+        node_feats_irreps = o3.Irreps([(hidden_irreps.count(o3.Irrep(0, 1)), (0, 1))])
         self.node_embedding = LinearNodeEmbeddingBlock(
             irreps_in=node_attr_irreps,
             irreps_out=node_feats_irreps,
@@ -783,9 +776,9 @@ class MACE(nn.Layer):
             self.atomic_energies_fn(node_attrs),
             paddle.stack([num_atoms_arange, node_heads], axis=1),
         )
-        e0 = scatter_sum(
-            src=node_e0, index=batch, dim=0, dim_size=num_graphs
-        ).astype(vectors.dtype)
+        e0 = scatter_sum(src=node_e0, index=batch, dim=0, dim_size=num_graphs).astype(
+            vectors.dtype
+        )
 
         # Embeddings
         node_feats = self.node_embedding(node_attrs)
@@ -852,9 +845,9 @@ class MACE(nn.Layer):
 
         # Keep the per-graph shape [num_graphs, 1] used by the dataset labels and
         # by the other interatomic potentials, so metrics can compare directly.
-        energy_per_atom = (
-            total_energy / paddle.clip(num_atoms, min=1.0)
-        ).reshape([num_graphs, 1])
+        energy_per_atom = (total_energy / paddle.clip(num_atoms, min=1.0)).reshape(
+            [num_graphs, 1]
+        )
 
         pred_dict = {}
         if "energy_per_atom" in self.property_names:

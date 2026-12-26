@@ -25,8 +25,8 @@ from ppmat.models.common.e3nn import o3
 from ppmat.models.common.e3nn.util import prod
 from ppmat.models.common.e3nn.util.codegen import CodeGenMixin
 
-from ._tensor_product._codegen import _sum_tensors
 from ._einsum import einsum as _einsum
+from ._tensor_product._codegen import _sum_tensors
 
 
 class Instruction(NamedTuple):

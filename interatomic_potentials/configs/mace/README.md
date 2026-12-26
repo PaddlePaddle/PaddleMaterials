@@ -15,8 +15,10 @@ respect to positions and strain.
 ![Construction of high-body-order ACE features](../../docs/mace.png)
 
 *Construction of the high-body-order ACE features used by MACE. Source: Batatia
-et al., "The design space of E(3)-equivariant atom-centred interatomic
-potentials", Nature Machine Intelligence (2025), Fig. 1, CC BY 4.0.*
+et al., "[The design space of E(3)-equivariant atom-centred interatomic
+potentials](https://doi.org/10.1038/s42256-024-00956-x)", Nature Machine
+Intelligence (2025), Fig. 1,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
 
 ## Datasets:
 
@@ -36,6 +38,9 @@ energy is the sum of atomic contributions. Forces and stress are derived from
 energy gradients with respect to positions and strain.
 
 ## Results
+
+The table reports the first 60 materials (754 frames) of the MPtrj validation
+split.
 
 <table>
     <head>

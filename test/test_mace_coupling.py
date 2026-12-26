@@ -33,6 +33,13 @@ from ppmat.models.mace.symmetric_contraction import Contraction
 L_LABELS = "kmnqrstuvw"
 
 
+@pytest.fixture(autouse=True)
+def restore_default_dtype():
+    default_dtype = paddle.get_default_dtype()
+    yield
+    paddle.set_default_dtype(default_dtype)
+
+
 def _u_labels(u_matrix, correlation):
     has_irrep_out = u_matrix.ndim == correlation + 2
     return (["o"] if has_irrep_out else []) + list(L_LABELS[:correlation]) + ["p"]
@@ -56,9 +63,7 @@ def _reference_wigner_nj(irrepss, normalization="component"):
     *left_irrepss, right_irreps = irrepss
     dims_left = [irs.dim for irs in left_irrepss]
     ret = []
-    for ir_left, ops_left, c_left in _reference_wigner_nj(
-        left_irrepss, normalization
-    ):
+    for ir_left, ops_left, c_left in _reference_wigner_nj(left_irrepss, normalization):
         i = 0
         for mul, ir in right_irreps:
             for ir_out in ir_left * ir:
@@ -73,20 +78,13 @@ def _reference_wigner_nj(irrepss, normalization="component"):
                 for i_out, j_mid, k_right in itertools.product(
                     range(ir_out.dim), range(ir_left.dim), range(ir.dim)
                 ):
-                    for left_idx in itertools.product(
-                        *[range(d) for d in dims_left]
-                    ):
+                    for left_idx in itertools.product(*[range(d) for d in dims_left]):
                         c[(i_out,) + left_idx + (k_right,)] += (
-                            w[i_out, j_mid, k_right]
-                            * c_left[(j_mid,) + left_idx]
+                            w[i_out, j_mid, k_right] * c_left[(j_mid,) + left_idx]
                         )
                 for u in range(mul):
                     sl = slice(i + u * ir.dim, i + (u + 1) * ir.dim)
-                    e = np.zeros(
-                        [ir_out.dim]
-                        + dims_left
-                        + [right_irreps.dim]
-                    )
+                    e = np.zeros([ir_out.dim] + dims_left + [right_irreps.dim])
                     e[..., sl] = c
                     ret.append(
                         (
@@ -130,12 +128,12 @@ def _explicit_third_order_entry(ir0, ir1, ir2, ir_mid, ir_out, offsets, idx, out
     j2 = c - offsets[2]
     if not (0 <= j0 < ir0.dim and 0 <= j1 < ir1.dim and 0 <= j2 < ir2.dim):
         return 0.0
-    w_mid = o3.wigner_3j(
-        ir_mid.l, ir0.l, ir1.l, dtype="float64"
-    ).numpy() * (ir_mid.dim**0.5)
-    w_out = o3.wigner_3j(
-        ir_out.l, ir_mid.l, ir2.l, dtype="float64"
-    ).numpy() * (ir_out.dim**0.5)
+    w_mid = o3.wigner_3j(ir_mid.l, ir0.l, ir1.l, dtype="float64").numpy() * (
+        ir_mid.dim**0.5
+    )
+    w_out = o3.wigner_3j(ir_out.l, ir_mid.l, ir2.l, dtype="float64").numpy() * (
+        ir_out.dim**0.5
+    )
     total = 0.0
     for j in range(ir_mid.dim):
         total += w_out[out_idx, j, j2] * w_mid[j, j0, j1]
@@ -181,12 +179,7 @@ def _contract_from_tables(u_by_order, w_by_order, x, y, correlation):
     u = u_by_order[correlation]
     labels = _u_labels(u, correlation)
     eq = (
-        "be,epf,bf"
-        + labels[-2]
-        + ","
-        + "".join(labels)
-        + "->bf"
-        + "".join(labels[:-2])
+        "be,epf,bf" + labels[-2] + "," + "".join(labels) + "->bf" + "".join(labels[:-2])
     )
     out = einsum(eq, y, w_by_order[correlation], x, u)
     for nu in range(correlation - 1, 0, -1):
@@ -197,14 +190,7 @@ def _contract_from_tables(u_by_order, w_by_order, x, y, correlation):
         c_tensor = c_tensor + out
         has_o = c_tensor.ndim == nu + 3
         labels = (["o"] if has_o else []) + list(L_LABELS[:nu])
-        eq = (
-            "bf"
-            + "".join(labels)
-            + ",bf"
-            + labels[-1]
-            + "->bf"
-            + "".join(labels[:-1])
-        )
+        eq = "bf" + "".join(labels) + ",bf" + labels[-1] + "->bf" + "".join(labels[:-1])
         out = einsum(eq, c_tensor, x)
     return out.reshape([out.shape[0], -1])
 
@@ -263,16 +249,10 @@ def test_weight_migration_preserves_output_and_gradients(
         y = paddle.to_tensor(y_np)
         x.stop_gradient = False
         y.stop_gradient = False
-        u = {
-            nu: paddle.to_tensor(u_tables[nu])
-            for nu in range(1, correlation + 1)
-        }
+        u = {nu: paddle.to_tensor(u_tables[nu]) for nu in range(1, correlation + 1)}
         for t in u.values():
             t.stop_gradient = True
-        w = {
-            nu: paddle.to_tensor(w_tables[nu])
-            for nu in range(1, correlation + 1)
-        }
+        w = {nu: paddle.to_tensor(w_tables[nu]) for nu in range(1, correlation + 1)}
         for t in w.values():
             t.stop_gradient = False
         out = _contract_from_tables(u, w, x, y, correlation)
@@ -305,6 +285,4 @@ def test_weight_migration_preserves_output_and_gradients(
     y = paddle.to_tensor(y_np)
     with paddle.no_grad():
         layer_out = layer(x, y).numpy()
-    np.testing.assert_allclose(
-        out_new, layer_out, atol=1e-10, rtol=0
-    )
+    np.testing.assert_allclose(out_new, layer_out, atol=1e-10, rtol=0)

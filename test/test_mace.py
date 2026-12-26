@@ -107,6 +107,7 @@ def test_mace_loss_backward_reaches_all_parameters(mace_model, structure):
     assert all(np.isfinite(g.numpy()).all() for g in gradients)
     assert any(np.any(g.numpy() != 0) for g in gradients)
 
+
 def test_avg_num_neighbors_is_registered_buffer_and_reloaded():
     config = {
         "__class_name__": "MACE",
