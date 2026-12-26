@@ -88,13 +88,15 @@ this LGPS 1400 K benchmark.
 | :--- | :--- | :--- | :---: | :---: | :--- |
 | `liflow_universal` | LGPS 1400 K | MSD Li (Å²) | 188.8345 | 188.8347 | [inference](configs/liflow/liflow_universal_inference.yaml) |
 | `liflow_universal` | LGPS 1400 K | MSD framework (Å²) | 187.7847 | 187.7845 | [inference](configs/liflow/liflow_universal_inference.yaml) |
-| `liflow_universal` | LGPS 1400 K | RDF MAE | 0.129267 | 0.129267 | [inference](configs/liflow/liflow_universal_inference.yaml) |
+| `liflow_universal` | LGPS 1400 K | RDF MAE | 0.124405 | 0.124399 | [inference](configs/liflow/liflow_universal_inference.yaml) |
 | `liflow_universal` | LGPS 1400 K | Max coordinate difference (Å) | 7.13e-4 | — | [inference](configs/liflow/liflow_universal_inference.yaml) |
 
 MSD is the final-frame displacement squared from the initial frame, summed over
 `x, y, z` and averaged over the atom group, on centre-of-mass-recentred,
 non-unwrapped coordinates. The predicted RDF uses frames 6-26; the reference
-uses `positions_1400K.npz[500::100]` with a 5.0 Å cutoff and 50 bins.
+uses `positions_1400K.npz[500::100]` with a 5.0 Å cutoff and 50 bins. Both
+trajectories are evaluated with the same PaddleMaterials metric implementation
+in `ppmat/metrics/liflow_metric.py`.
 
 ## Training
 
