@@ -33,6 +33,7 @@ def _wigner_nj(
     irrepss = [o3.Irreps(irreps) for irreps in irrepss]
     if filter_ir_mid is not None:
         filter_ir_mid = [o3.Irrep(ir) for ir in filter_ir_mid]
+    dtype, _ = explicit_default_types(dtype)
 
     if len(irrepss) == 1:
         (irreps,) = irrepss
@@ -66,12 +67,20 @@ def _wigner_nj(
                 if normalization == "norm":
                     C *= ir_left.dim**0.5 * ir.dim**0.5
 
-                C = paddle.einsum(
-                    "jk,ijl->ikl", C_left.reshape([-1, C_left.shape[-1]]), C
+                # Equivalent of einsum("jk,ijl->ikl", C_left.flatten(1), C):
+                # the flat index j runs over the product of the left axes in
+                # their original order, so the contraction axis ``ir_left`` has
+                # to be moved to the front before the flatten.
+                dims_left = [irreps.dim for irreps in irrepss_left]
+                prod_left = 1
+                for d in dims_left:
+                    prod_left *= d
+                tmp = paddle.matmul(
+                    C_left.reshape([C_left.shape[0], prod_left]).t(),
+                    C.transpose([1, 0, 2]).reshape([C.shape[1], -1]),
                 )
-                C = C.reshape(
-                    [ir_out.dim] + [irreps.dim for irreps in irrepss_left] + [ir.dim]
-                )
+                C = tmp.reshape([prod_left, ir_out.dim, ir.dim]).transpose([1, 0, 2])
+                C = C.reshape([ir_out.dim] + dims_left + [ir.dim])
 
                 for u in range(mul):
                     E = paddle.zeros(
@@ -98,6 +107,55 @@ def _wigner_nj(
             i += mul * ir.dim
 
     return sorted(ret, key=lambda x: x[0])
+
+
+def U_matrix_real(
+    irreps_in,
+    irreps_out,
+    correlation: int,
+    normalization: str = "component",
+    dtype=None,
+):
+    """Coupling matrix from ``correlation`` copies of ``irreps_in`` to ``irreps_out``.
+
+    Returns ``[irreps_out_label, U]`` where ``U`` has shape
+    ``(irreps_out.dim, irreps_in.dim, ..., irreps_in.dim, num_paths)`` with one
+    trailing path axis per coupling path that reaches each output irrep.
+    """
+    irreps_out = o3.Irreps(irreps_out)
+    irrepss = [o3.Irreps(irreps_in)] * correlation
+    dtype, _ = explicit_default_types(dtype)
+
+    wigners = _wigner_nj(
+        *irrepss, normalization=normalization, filter_ir_mid=None, dtype=dtype
+    )
+
+    current_ir = wigners[0][0]
+    out = []
+    stack = []
+    last_ir = None
+
+    for ir, _, base_o3 in wigners:
+        if ir in irreps_out and ir == current_ir:
+            stack.append(base_o3.squeeze().unsqueeze(-1))
+            last_ir = current_ir
+        elif ir in irreps_out and ir != current_ir:
+            if len(stack) != 0:
+                out += [last_ir, paddle.concat(stack, axis=-1)]
+            stack = [base_o3.squeeze().unsqueeze(-1)]
+            current_ir, last_ir = ir, ir
+        else:
+            current_ir = ir
+    if len(stack) != 0:
+        out += [last_ir, paddle.concat(stack, axis=-1)]
+    else:
+        first_dim = irreps_out.dim
+        if first_dim != 1:
+            size = [first_dim] + [o3.Irreps(irreps_in).dim] * correlation + [1]
+        else:
+            size = [o3.Irreps(irreps_in).dim] * correlation + [1]
+        out = [str(irreps_out)[:-2], paddle.zeros(size, dtype=dtype)]
+    return out
 
 
 def _get_ops(path):
