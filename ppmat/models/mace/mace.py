@@ -31,8 +31,6 @@ from ppmat.models.common.e3nn.nn import Activation
 from ppmat.models.common.e3nn.nn import FullyConnectedNet
 from ppmat.models.common.radial_basis import PolynomialEnvelope
 from ppmat.models.common.radial_basis import SphericalBesselBasis
-from ppmat.models.mace.irreps_tools import reshape_irreps
-from ppmat.models.mace.irreps_tools import tp_out_irreps_with_instructions
 from ppmat.models.mace.symmetric_contraction import SymmetricContraction
 from ppmat.utils.scatter import scatter_sum
 
@@ -179,6 +177,70 @@ def silu(x: paddle.Tensor) -> paddle.Tensor:
 
 
 silu.e3nn_cst = 1.6791767923989418
+
+
+def tp_out_irreps_with_instructions(irreps1, irreps2, target_irreps):
+    """Enumerate the ``"uvu"`` tensor product paths that end up in
+    ``target_irreps``.
+
+    Returns the sorted output irreps and the corresponding instruction list.
+    """
+    irreps1 = o3.Irreps(irreps1)
+    irreps2 = o3.Irreps(irreps2)
+    target_irreps = o3.Irreps(target_irreps)
+
+    trainable = True
+    irreps_out_list = []
+    instructions = []
+    for i, (mul, ir_in) in enumerate(irreps1):
+        for j, (_, ir_edge) in enumerate(irreps2):
+            for ir_out in ir_in * ir_edge:
+                if ir_out in target_irreps:
+                    k = len(irreps_out_list)
+                    irreps_out_list.append((mul, ir_out))
+                    instructions.append((i, j, k, "uvu", trainable))
+
+    irreps_out = o3.Irreps(irreps_out_list)
+    irreps_out, permut, _ = irreps_out.sort()
+
+    instructions = [
+        (i1, i2, permut[i_out], mode, train)
+        for i1, i2, i_out, mode, train in instructions
+    ]
+
+    instructions = sorted(instructions, key=lambda x: x[2])
+    return irreps_out, instructions
+
+
+class reshape_irreps(nn.Layer):
+    """Reshape ``[batch, irreps.dim]`` into ``[batch, mul * irreps.dim]`` blocks.
+
+    Mirrors ``mace.modules.irreps_tools.reshape_irreps`` (the ``mul_ir``
+    layout); the module has no parameters, so it does not appear in the
+    checkpoint.
+    """
+
+    def __init__(self, irreps) -> None:
+        super().__init__()
+        self.irreps = o3.Irreps(irreps)
+        self.dims = []
+        self.muls = []
+        for mul, ir in self.irreps:
+            self.dims.append(ir.dim)
+            self.muls.append(mul)
+
+    def forward(self, tensor: paddle.Tensor) -> paddle.Tensor:
+        ix = 0
+        out = []
+        batch = tensor.shape[0]
+        for mul, d in zip(self.muls, self.dims):
+            field = tensor[:, ix : ix + mul * d]
+            ix += mul * d
+            out.append(field.reshape([batch, mul, d]))
+        return paddle.concat(out, axis=-1)
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}({self.irreps})"
 
 
 class EquivariantProductBasisBlock(nn.Layer):
