@@ -39,6 +39,7 @@ from ppmat.datasets.mdtrajectory_dataset import MDTrajectoryDataset
 from ppmat.datasets.mdtrajectory_dataset import NoisedFrameDataset
 from ppmat.metrics.liflow_metric import calculate_average_rdf
 from ppmat.metrics.liflow_metric import calculate_msd
+from ppmat.metrics.liflow_metric import evaluate_trajectory
 from ppmat.models import build_model
 from ppmat.models import build_model_from_name
 from ppmat.models.common.graph_converter import LiFlowGraphConverter
@@ -873,6 +874,79 @@ def test_metrics_are_consistent():
     )
     assert metrics["final_step"] == 29
     assert np.isfinite(metrics["rdf_mae"])
+
+
+@pytest.mark.parametrize("num_frames", [0, 500])
+def test_evaluate_trajectory_rejects_short_reference(num_frames):
+    reference = np.zeros((num_frames, N_ATOMS, 3), dtype=np.float32)
+    prediction = np.ones((2, N_ATOMS, 3), dtype=np.float32)
+    with pytest.raises(ValueError) as exc:
+        evaluate_trajectory(
+            prediction,
+            reference,
+            np.array([3, 8, 3, 8]),
+            np.eye(3, dtype=np.float32) * 10.0,
+        )
+    message = str(exc.value)
+    assert f"{num_frames} frames" in message
+    assert "501" in message
+
+
+@pytest.mark.parametrize("num_frames", [501, 600])
+def test_evaluate_trajectory_accepts_minimum_reference(num_frames):
+    rng = np.random.default_rng(0)
+    reference = rng.normal(scale=0.1, size=(num_frames, N_ATOMS, 3)).astype(np.float32)
+    prediction = reference[:2].copy()
+    metrics = evaluate_trajectory(
+        prediction,
+        reference,
+        np.array([3, 8, 3, 8]),
+        np.eye(3, dtype=np.float32) * 10.0,
+    )
+    assert metrics["final_step"] == 1
+    assert np.isfinite(metrics["rdf_mae"])
+
+
+def test_evaluate_trajectory_normal_metrics_are_unchanged():
+    base = np.array(
+        [[1.0, 1.0, 1.0], [4.0, 1.0, 1.0], [1.0, 4.0, 1.0], [1.0, 1.0, 4.0]]
+    )
+    time = np.arange(600, dtype=np.float64)[:, None, None]
+    axis = np.arange(3)[None, None, :]
+    reference = (base[None] + 0.05 * np.sin(time / 10.0 + axis)).astype(np.float32)
+    prediction = (reference[:26] + 1e-4).astype(np.float32)
+    metrics = evaluate_trajectory(
+        prediction,
+        reference,
+        np.array([3, 8, 3, 8]),
+        np.eye(3, dtype=np.float32) * 10.0,
+    )
+    assert metrics["msd_Li"] == pytest.approx(0.013349427087547383, rel=1e-9)
+    assert metrics["msd_Li_ref"] == pytest.approx(0.015330245656901553, rel=1e-9)
+    assert metrics["msd_frame"] == pytest.approx(0.013349428833876686, rel=1e-9)
+    assert metrics["msd_frame_ref"] == pytest.approx(0.015330235298401718, rel=1e-9)
+    assert metrics["rdf_mae"] == pytest.approx(0.021069792809179404, rel=1e-9)
+    assert metrics["final_step"] == 25
+
+
+def test_evaluate_trajectory_rejects_empty_prediction():
+    reference = np.zeros((501, N_ATOMS, 3), dtype=np.float32)
+    prediction = np.zeros((0, N_ATOMS, 3), dtype=np.float32)
+    with pytest.raises(ValueError, match="prediction trajectory"):
+        evaluate_trajectory(
+            prediction,
+            reference,
+            np.array([3, 8, 3, 8]),
+            np.eye(3, dtype=np.float32) * 10.0,
+        )
+
+
+def test_calculate_average_rdf_rejects_empty_trajectory():
+    with pytest.raises(ValueError, match="at least one frame"):
+        calculate_average_rdf(
+            np.zeros((0, N_ATOMS, 3), dtype=np.float32),
+            np.eye(3, dtype=np.float32) * 10.0,
+        )
 
 
 def _load_predict_module():

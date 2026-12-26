@@ -22,8 +22,9 @@ from ppmat.utils import download
 
 # Element ids used by the released LiFlow universal weights. Row ``i`` of the
 # ``atom_embedding`` table belongs to ``LIFLOW_UNIVERSAL_ATOMIC_NUMBERS[i]``.
-# The order is the published ``element_index`` inverse (see the LiFlow README),
-# so this table must not be re-sorted without re-checking the checkpoint.
+# This atomic-number table ordered by embedding row is the inverse of the
+# published ``element_index`` mapping (atomic number -> embedding row), so the
+# order must not be changed without re-checking the checkpoint.
 LIFLOW_UNIVERSAL_ATOMIC_NUMBERS = (
     1,
     3,

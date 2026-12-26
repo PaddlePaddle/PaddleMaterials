@@ -18,6 +18,11 @@ from __future__ import annotations
 
 import numpy as np
 
+# Default LGPS reference sampling protocol used by the published alignment run.
+RDF_REFERENCE_START = 500
+RDF_REFERENCE_STRIDE = 100
+MIN_RDF_REFERENCE_FRAMES = RDF_REFERENCE_START + 1
+
 
 def calculate_msd(
     trajectory: np.ndarray,
@@ -48,6 +53,11 @@ def calculate_average_rdf(
 
     trajectory = np.asarray(trajectory, dtype=np.float64)
     lattice = np.asarray(lattice, dtype=np.float64)
+    if trajectory.ndim != 3 or trajectory.shape[0] == 0:
+        raise ValueError(
+            "trajectory must have shape [num_frames, num_atoms, 3] with at least "
+            "one frame."
+        )
     num_atoms = trajectory.shape[1]
     volume = abs(np.linalg.det(lattice))
     bins = np.linspace(0, rmax, nbins + 1)
@@ -91,6 +101,21 @@ def evaluate_trajectory(
     atomic_numbers = np.asarray(atomic_numbers, dtype=np.int64)
     prediction = np.asarray(prediction, dtype=np.float64)
     reference = np.asarray(reference, dtype=np.float64)
+    if prediction.ndim != 3 or prediction.shape[0] == 0:
+        raise ValueError(
+            "prediction trajectory must have shape [num_frames, num_atoms, 3] with "
+            "at least one frame."
+        )
+    if reference.ndim != 3:
+        raise ValueError(
+            "reference trajectory must have shape [num_frames, num_atoms, 3]."
+        )
+    if reference.shape[0] < MIN_RDF_REFERENCE_FRAMES:
+        raise ValueError(
+            f"reference trajectory has {reference.shape[0]} frames, but the "
+            f"default LGPS RDF protocol (reference[500::100]) requires at least "
+            f"{MIN_RDF_REFERENCE_FRAMES} frames."
+        )
     li_mask = atomic_numbers == 3
     frame_mask = ~li_mask
 
@@ -99,10 +124,8 @@ def evaluate_trajectory(
     msd_frame = calculate_msd(prediction, frame_mask)
     msd_frame_reference = calculate_msd(reference, frame_mask)
     trajectory_for_rdf = prediction[-1:] if prediction.shape[0] <= 5 else prediction[5:]
-    reference_for_rdf = reference[500::100]
-    _, rdf = calculate_average_rdf(
-        trajectory_for_rdf, lattice, rmax=rmax, nbins=nbins
-    )
+    reference_for_rdf = reference[RDF_REFERENCE_START::RDF_REFERENCE_STRIDE]
+    _, rdf = calculate_average_rdf(trajectory_for_rdf, lattice, rmax=rmax, nbins=nbins)
     _, reference_rdf = calculate_average_rdf(
         reference_for_rdf, lattice, rmax=rmax, nbins=nbins
     )
