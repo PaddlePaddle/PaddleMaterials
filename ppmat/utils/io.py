@@ -137,6 +137,43 @@ def write_cube(
     )
 
 
+def write_xyz(
+    destination: str | os.PathLike[str],
+    trajectory,
+    atom_numbers,
+) -> None:
+    """Write a trajectory as a multi-frame XYZ file with ASE.
+
+    Args:
+        destination: Plain XYZ output path.
+        trajectory: Positions with shape ``[num_frames, num_atoms, 3]``.
+        atom_numbers: Atomic numbers with shape ``[num_atoms]``.
+    """
+
+    from ase import Atoms
+    from ase.io import write as ase_write
+
+    destination = Path(destination)
+    if destination.suffix.lower() in {".gz", ".xz", ".lz4"}:
+        raise ValueError("ASE XYZ output requires an uncompressed path.")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+
+    trajectory = np.asarray(trajectory, dtype=float)
+    atom_numbers = np.asarray(atom_numbers, dtype=np.int64).reshape(-1)
+    if trajectory.ndim != 3 or trajectory.shape[2] != 3:
+        raise ValueError("trajectory must have shape [num_frames, num_atoms, 3].")
+    if trajectory.shape[1] != atom_numbers.shape[0]:
+        raise ValueError(
+            "trajectory and atom_numbers must contain the same number of atoms."
+        )
+
+    frames = [
+        Atoms(numbers=atom_numbers, positions=positions, pbc=False)
+        for positions in trajectory
+    ]
+    ase_write(destination, frames, format="xyz")
+
+
 def count_samples_json_lines(path: str):
     """Fast count of samples in a line-delimited JSON file."""
     with open(path, "r") as f:
