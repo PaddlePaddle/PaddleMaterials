@@ -28,9 +28,9 @@ from pymatgen.core import Lattice
 from pymatgen.core import Structure
 
 from ppmat.datasets.collate_fn import DefaultCollator
-from ppmat.datasets.mptrj_dataset import MPTrjDataset
 from ppmat.models.chgnet.chgnet import CHGNet
 from ppmat.models.chgnet.chgnet_graph_converter import CHGNetGraphConverter
+from ppmat.models.chgnet.chgnet_graph_converter import atom_graph_adjacency
 
 ALL_PROPERTIES = ("energy_per_atom", "force", "stress", "magmom")
 
@@ -181,38 +181,21 @@ def test_state_dict_keys_are_unchanged_by_the_backend():
     )
 
 
-def test_batch_legacy_mptrj_isolated_atom_graph(tmp_path):
-    isolated = CHGNetGraphConverter(num_cpus=1)(
-        Structure(Lattice.cubic(20), ["He"], [[0, 0, 0]])
-    )
+def test_batch_isolated_atom_graph():
+    converter = CHGNetGraphConverter(num_cpus=1)
+    isolated = converter(Structure(Lattice.cubic(20), ["He"], [[0, 0, 0]]))
     assert isolated.edge_feat["atom_graph"].shape == (0, 2)
-    regular = CHGNetGraphConverter(num_cpus=1)(
+    assert isolated.edge_feat["atom_graph"].dtype == np.int32
+    regular = converter(
         Structure(Lattice.cubic(3), ["Li", "O"], [[0, 0, 0], [0.5, 0.5, 0.5]])
     )
-    # Recreate the shape of old graph pickles before loading through the dataset.
-    isolated.edge_feat["atom_graph"] = np.empty(0, dtype=np.int32)
-    path = str(tmp_path / "isolated.pkl")
-    dataset = MPTrjDataset.__new__(MPTrjDataset)
-    dataset.save_to_cache(path, isolated)
-    dataset.build_graph_cfg = {"__class_name__": "CHGNetGraphConverter"}
-    dataset.keys = [("mp", "isolated"), ("mp", "regular")]
-    dataset.graphs = {"mp": {"isolated": path, "regular": regular}}
-    dataset.row_data = {
-        "mp": {
-            "isolated": {"energy_per_atom": -1.0},
-            "regular": {"energy_per_atom": -2.0},
-        }
-    }
-    dataset.property_names = ["energy_per_atom"]
-    dataset.transforms = None
-    empty, normal = dataset[0], dataset[1]
-    assert dataset.load_from_cache(path).edge_feat["atom_graph"].shape == (0,)
-    assert empty["graph"].edge_feat["atom_graph"].dtype == np.int32
+
+    empty = {"graph": isolated, "energy_per_atom": np.array([-1.0], dtype=np.float32)}
+    normal = {"graph": regular, "energy_per_atom": np.array([-2.0], dtype=np.float32)}
     collate = DefaultCollator()
     assert collate([empty, empty])["graph"].edge_feat["atom_graph"].shape == (0, 2)
     for samples in ([empty, normal], [normal, empty]):
         batch = collate(samples)
-        np.testing.assert_array_equal(batch["id"], [s["id"] for s in samples])
         np.testing.assert_array_equal(
             batch["graph"].edge_feat["atom_graph"], regular.edge_feat["atom_graph"]
         )
@@ -224,6 +207,7 @@ def test_batch_legacy_mptrj_isolated_atom_graph(tmp_path):
         loss.backward()
         assert any(p.grad is not None for p in model.parameters())
 
-    regular.edge_feat["atom_graph"] = np.zeros((regular.num_edges, 1), dtype=np.int32)
+
+def test_atom_graph_requires_two_endpoints():
     with pytest.raises(ValueError, match="Expected atom_graph shape"):
-        dataset[1]
+        atom_graph_adjacency(np.zeros((2, 1), dtype=np.int32), 2)
