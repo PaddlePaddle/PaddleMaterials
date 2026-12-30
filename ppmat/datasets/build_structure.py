@@ -126,14 +126,23 @@ class BuildStructure:
             )
         return crystal
 
-    def _build(self, crystal_data):
-        return self.build_one(
-            crystal_data, self.format, self.primitive, self.niggli, self.canocial
-        )
-
     def __call__(self, crystals_data):
-        if not isinstance(crystals_data, list):
-            return self._build(crystals_data)
-        if self.num_cpus == 1:
-            return [self._build(data) for data in crystals_data]
-        return p_map(self._build, crystals_data, num_cpus=self.num_cpus)
+        if isinstance(crystals_data, list):
+            canonical_crystal = p_map(
+                BuildStructure.build_one,
+                crystals_data,
+                [self.format] * len(crystals_data),
+                [self.primitive] * len(crystals_data),
+                [self.niggli] * len(crystals_data),
+                [self.canocial] * len(crystals_data),
+                num_cpus=self.num_cpus,
+            )
+            return canonical_crystal
+        else:
+            return BuildStructure.build_one(
+                crystals_data,
+                self.format,
+                self.primitive,
+                self.niggli,
+                self.canocial,
+            )

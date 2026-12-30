@@ -18,6 +18,7 @@ from typing import Optional
 import numpy as np
 import paddle
 from omegaconf import OmegaConf
+from p_tqdm import p_map
 from pymatgen.core import Composition
 from pymatgen.io.cif import CifWriter
 
@@ -35,9 +36,14 @@ from ppmat.utils.execution import configure_execution_backend
 class _SampleStructureBuilder(BuildStructure):
     """Keep failed predictions in place for generation metrics."""
 
-    def _build(self, crystal_data):
+    def __call__(self, crystals_data):
+        if isinstance(crystals_data, list):
+            if self.num_cpus == 1:
+                return [self(data) for data in crystals_data]
+            return p_map(self, crystals_data, num_cpus=self.num_cpus)
+
         try:
-            return super()._build(crystal_data)
+            return super().__call__(crystals_data)
         except Exception as exc:
             logger.warning(f"Failed to build sampled structure: {exc}")
             return None

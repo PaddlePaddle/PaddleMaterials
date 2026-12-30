@@ -22,7 +22,6 @@ from pymatgen.core.structure import StructureError
 
 from benchmark.cinn.benchmark_config import build_benchmark_sampler
 from ppmat import metrics
-from ppmat.datasets import build_structure
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.metrics.csp_metric import CSPMetric
 from ppmat.metrics.utils import Crystal
@@ -183,7 +182,7 @@ def test_failed_sample_keeps_its_batch_position(
     sampler.sample_config["build_structure_cfg"]["num_cpus"] = num_cpus
 
     with patch.object(
-        build_structure, "p_map", wraps=build_structure.p_map
+        structure_sampler, "p_map", wraps=structure_sampler.p_map
     ) as parallel:
         result = sampler.compute_metric(save_path=tmp_path)
 
