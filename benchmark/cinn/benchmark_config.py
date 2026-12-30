@@ -679,6 +679,7 @@ def flatten_sample_outputs(structures):
 
 def build_benchmark_sampler(model, sample_config, loader=None):
     """Reuse the configured model and replay fixed batches through the sampler."""
+    from ppmat.datasets.transform import build_post_transforms
     from ppmat.sampler import StructureSampler
 
     class BenchmarkSampler(StructureSampler):
@@ -686,11 +687,22 @@ def build_benchmark_sampler(model, sample_config, loader=None):
             self.model = model
             self.config = {"Sample": sample_config}
             self.execution_backend = getattr(model, "execution_backend", None)
-            self._init_sample_config(sample_config)
+            self.sample_config = sample_config
+            self.post_transforms_cfg = sample_config.get("post_transforms")
+            self.post_transforms = build_post_transforms(self.post_transforms_cfg)
             self._sum_metric = None
 
-        def _build_dataloader(self):
-            return loader
+        def sample_by_dataloader(self, save_path=None):
+            if loader is None:
+                return super().sample_by_dataloader(save_path)
+
+            results = []
+            for index, batch in enumerate(loader, start=1):
+                prediction = self.sample(batch)
+                if save_path is not None:
+                    self._save_result(prediction, save_path, prefix=f"{index}_")
+                results.extend(prediction["result"])
+            return results
 
         def compute_metric(self, save_path=None):
             cfg = self.sample_config["metrics"]
@@ -702,8 +714,7 @@ def build_benchmark_sampler(model, sample_config, loader=None):
                 from ppmat.metrics import build_metric
 
                 self._sum_metric = build_metric(cfg)
-            structures = self._sample_by_dataloader(save_path, return_structures=True)
-            return self._sum_metric(structures)
+            return self._sum_metric(self.sample_by_dataloader(save_path))
 
     return BenchmarkSampler()
 

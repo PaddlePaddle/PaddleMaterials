@@ -120,9 +120,8 @@ class StructureSampler:
 
         self.model.eval()
 
-        self._init_sample_config(config.get("Sample"))
-
-    def _init_sample_config(self, sample_config):
+        # sample config
+        sample_config = config.get("Sample", None)
         self.sample_config = sample_config
 
         self.post_transforms_cfg = self.sample_config.get("post_transforms", None)
@@ -139,7 +138,7 @@ class StructureSampler:
         assert metrics_cfg is not None, "metrics config must be provided."
         metrics_fn = build_metric(metrics_cfg)
 
-        total_results = self._sample_by_dataloader(save_path, return_structures=True)
+        total_results = self.sample_by_dataloader(save_path)
 
         metric = metrics_fn(total_results)
         return metric
@@ -161,30 +160,17 @@ class StructureSampler:
         self,
         save_path=None,
     ):
-        return self._sample_by_dataloader(save_path, return_structures=False)
-
-    def _build_dataloader(self):
-        return build_dataloader(self.sample_config["data"])
-
-    def _sample_by_dataloader(self, save_path, *, return_structures):
-        """Build each structure once for evaluation or saving, keeping failed slots."""
-        data_loader = self._build_dataloader()
-        if save_path is not None:
-            os.makedirs(save_path, exist_ok=True)
+        dataset_cfg = self.sample_config["data"]
+        data_loader = build_dataloader(dataset_cfg)
 
         logger.info(f"Total iterations: {len(data_loader)}")
         logger.info("Start sampling process...\n")
 
         total_results = []
         for iter_id, batch_data in enumerate(data_loader):
-            results = self.sample(batch_data)["result"]
-            if save_path is None and not return_structures:
-                total_results.extend(results)
-                continue
-            structures = self._build_structures(results)
-            total_results.extend(structures if return_structures else results)
-            if save_path is not None:
-                self._save_structures(structures, save_path, prefix=f"{iter_id + 1}_")
+            pred_data = self.sample(batch_data)
+            self._save_result(pred_data, save_path, prefix=f"{iter_id + 1}_")
+            total_results.extend(pred_data["result"])
         return total_results
 
     def sample_by_num_atoms(self, num_atoms, save_path=None, sample_params=None):
@@ -266,30 +252,24 @@ class StructureSampler:
         self._save_result(result, save_path)
         return result
 
-    def _build_structures(self, results):
+    def _save_result(self, result, save_path, prefix=""):
+        if save_path is None:
+            return
+        os.makedirs(save_path, exist_ok=True)
+        logger.info(f"Save results to {save_path}")
         converter = BuildStructure(**self.sample_config["build_structure_cfg"])
 
-        def build_one(result):
+        def build_one(data):
             try:
-                return converter(result)
+                return converter(data)
             except Exception as exc:
                 logger.warning(f"Failed to build sampled structure: {exc}")
                 return None
 
         if converter.num_cpus == 1:
-            return [build_one(result) for result in results]
-        return p_map(build_one, results, num_cpus=converter.num_cpus)
-
-    def _save_result(self, result, save_path):
-        if save_path is None:
-            return
-        os.makedirs(save_path, exist_ok=True)
-        logger.info(f"Save results to {save_path}")
-        structures = self._build_structures(result["result"])
-        self._save_structures(structures, save_path)
-
-    @staticmethod
-    def _save_structures(structures, save_path, prefix=""):
+            structures = map(build_one, result["result"])
+        else:
+            structures = p_map(build_one, result["result"], num_cpus=converter.num_cpus)
         for i, structure in enumerate(structures, start=1):
             if structure is None:
                 continue

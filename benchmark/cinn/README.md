@@ -38,8 +38,8 @@ DiffNMR 沿用原有入口显式选择 `best.pdparams` 的规则。
 匹配的新工作流可整体替换旧包的 `Sample.metrics` 组件，避免不同 metric 的参数混用。
 
 结构生成推理同时检查真实标签上的 loss 与生产 `Sample.metrics`。批测复用已加载的
-模型，每轮从缓存中取出相同批次的独立副本。采样、后处理和结构转换沿用
-`StructureSampler` 的实现，构造失败的样本在原位置保留为 `None`。
+模型，每轮从缓存中取出相同批次的独立副本。批测复用 `StructureSampler` 的采样和
+后处理逻辑，按原顺序将预测结果交给指标计算。结构构建失败的样本仍计入评估分母。
 每个用例在首次评估时加载 `SUMMetric` 的参考数据和辅助势，预热和正式测量时
 复用同一评估器。每轮都重新采样、弛豫和计算指标。
 loss 与采样指标分别计时，`sample_metric_seconds` 不计入 Trainer

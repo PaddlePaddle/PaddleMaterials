@@ -55,28 +55,6 @@ class BatchModel:
         return {"result": self.predictions[batch["index"]]}
 
 
-class GeometrySummary:
-    """Expose the structures received at the metric boundary."""
-
-    def __call__(self, structures):
-        return {
-            "num_generated": len(structures),
-            "num_failed": sum(structure is None for structure in structures),
-            "formulas": [
-                None if structure is None else structure.composition.reduced_formula
-                for structure in structures
-            ],
-            "num_atoms": [
-                None if structure is None else len(structure)
-                for structure in structures
-            ],
-            "volumes": [
-                None if structure is None else structure.volume
-                for structure in structures
-            ],
-        }
-
-
 @pytest.fixture
 def sampling_case(monkeypatch):
     # The mismatched species/coordinate counts fail in real pymatgen construction.
@@ -104,7 +82,7 @@ def sampling_case(monkeypatch):
             "canocial": False,
             "num_cpus": 1,
         },
-        "metrics": {"__class_name__": "GeometrySummary", "__init_params__": {}},
+        "metrics": {"__class_name__": "RawPredictions", "__init_params__": {}},
     }
     monkeypatch.setattr(
         structure_sampler,
@@ -112,7 +90,7 @@ def sampling_case(monkeypatch):
         lambda cfg: [{"index": 0}, {"index": 1}],
     )
     monkeypatch.setattr(
-        structure_sampler, "build_metric", lambda cfg: GeometrySummary()
+        structure_sampler, "build_metric", lambda cfg: lambda predictions: predictions
     )
 
     conversions = []
@@ -127,47 +105,37 @@ def sampling_case(monkeypatch):
 
 
 @pytest.mark.parametrize("save_results", [False, True])
-def test_compute_metric_preserves_failed_positions_and_builds_each_output_once(
-    sampling_case, tmp_path, save_results
+@pytest.mark.parametrize("method", ["compute_metric", "sample_by_dataloader"])
+def test_sampler_preserves_raw_predictions_and_builds_only_for_cif(
+    sampling_case, tmp_path, save_results, method
 ):
     sampler, predictions, conversions = sampling_case
     save_path = tmp_path / "samples" if save_results else None
 
-    result = sampler.compute_metric(save_path=save_path)
+    result = getattr(sampler, method)(save_path=save_path)
 
-    assert result["num_generated"] == 3
-    assert result["num_failed"] == 1
-    assert result["formulas"] == ["Cu", None, "Au"]
-    # The requested primitive conversion reduces the four-site FCC cells to one.
-    assert result["num_atoms"] == [1, None, 1]
-    assert result["volumes"][0] == pytest.approx(3.6**3 / 4)
-    assert result["volumes"][1] is None
-    assert result["volumes"][2] == pytest.approx(16.0)
-    assert len(conversions) == 3
-    assert all(
-        format == "array" and primitive and not niggli and not canocial
-        for _, format, primitive, niggli, canocial in conversions
-    )
-    assert [id(call[0]) for call in conversions] == [
-        id(predictions[0][0]),
-        id(predictions[0][1]),
-        id(predictions[1][0]),
-    ]
-
-    if save_results:
-        assert {path.name for path in save_path.glob("*.cif")} == {
-            "Cu1_1_1.cif",
-            "Au1_2_1.cif",
-        }
-        copper = Structure.from_file(save_path / "Cu1_1_1.cif")
-        gold = Structure.from_file(save_path / "Au1_2_1.cif")
-        assert copper.composition.reduced_formula == "Cu"
-        assert gold.composition.reduced_formula == "Au"
-        assert len(copper) == len(gold) == 1
-        assert copper.volume == pytest.approx(3.6**3 / 4, rel=1e-7)
-        assert gold.volume == pytest.approx(16.0, rel=1e-7)
-    else:
+    # The metric must see every prediction in order, including the invalid one.
+    assert len(result) == 3
+    assert result[0] is predictions[0][0]
+    assert result[1] is predictions[0][1]
+    assert result[2] is predictions[1][0]
+    if not save_results:
+        assert conversions == []
         assert not (tmp_path / "samples").exists()
+        return
+
+    assert [id(call[0]) for call in conversions] == [id(raw) for raw in result]
+    assert {path.name for path in save_path.glob("*.cif")} == {
+        "Cu1_1_1.cif",
+        "Au1_2_1.cif",
+    }
+    # The requested primitive conversion only applies to the exported CIFs.
+    copper = Structure.from_file(save_path / "Cu1_1_1.cif")
+    gold = Structure.from_file(save_path / "Au1_2_1.cif")
+    assert len(copper) == len(gold) == 1
+    assert copper.volume == pytest.approx(3.6**3 / 4, rel=1e-7)
+    assert gold.volume == pytest.approx(16.0, rel=1e-7)
+    assert len(result[0]["atom_types"]) == 4
 
 
 @pytest.mark.parametrize("num_cpus", [1, 2])
@@ -189,12 +157,13 @@ def test_failed_sample_keeps_its_batch_position(
     if num_cpus > 1:
         parallel.assert_called_once()
         assert parallel.call_args.kwargs["num_cpus"] == num_cpus
-    assert result["formulas"] == ["Cu", None, "Au"]
+    else:
+        parallel.assert_not_called()
+    assert result == predictions[0]
     assert {path.name for path in tmp_path.glob("*.cif")} == {
         "Cu1_1_1.cif",
         "Au1_1_3.cif",
     }
-    assert sampler.sample_by_dataloader(save_path=tmp_path) == predictions[0]
 
 
 def test_build_structure_raises_by_default(sampling_case):
@@ -206,28 +175,10 @@ def test_build_structure_raises_by_default(sampling_case):
             converter(data)
 
 
-@pytest.mark.parametrize("save_results", [False, True])
-def test_sample_by_dataloader_keeps_raw_prediction_contract(
-    sampling_case, tmp_path, save_results
-):
-    sampler, predictions, conversions = sampling_case
-    save_path = tmp_path / "raw_samples" if save_results else None
-
-    result = sampler.sample_by_dataloader(save_path=save_path)
-
-    assert len(result) == 3
-    assert result[0] is predictions[0][0]
-    assert result[1] is predictions[0][1]
-    assert result[2] is predictions[1][0]
-    if save_results:
-        assert len(conversions) == 3
-        assert {path.name for path in save_path.glob("*.cif")} == {
-            "Cu1_1_1.cif",
-            "Au1_2_1.cif",
-        }
-    else:
-        # Returning raw predictions should not require constructing any structures.
-        assert conversions == []
+def test_single_sample_save_skips_invalid_structures(sampling_case, tmp_path):
+    sampler, predictions, _ = sampling_case
+    sampler._save_result({"result": [predictions[0][1], predictions[1][0]]}, tmp_path)
+    assert [path.name for path in tmp_path.glob("*.cif")] == ["Au1_2.cif"]
 
 
 def test_crystal_uses_prebuilt_structure_without_reconstructing():
@@ -274,9 +225,14 @@ def test_csp_raw_arrays_keep_matching_semantics():
     }
     gold = {**copper, "atom_types": [79]}
 
-    result = metric([copper, copper], [copper, gold])
+    invalid = {**copper, "atom_types": [29, 29]}
+    missing_lattice = {"atom_types": [29], "frac_coords": [[0, 0, 0]]}
+    result = metric(
+        [copper, invalid, missing_lattice, gold, copper],
+        [copper, copper, copper, gold, gold],
+    )
 
-    assert result["match_rate"] == pytest.approx(0.5)
+    assert result["match_rate"] == pytest.approx(2 / 5)
     assert result["rms_dist"] == pytest.approx(0.0, abs=1e-8)
 
 
@@ -294,7 +250,8 @@ def test_benchmark_sampler_preserves_model_runtime_and_postprocessing(monkeypatc
     monkeypatch.setattr(structure_sampler, "configure_execution_backend", unexpected)
     transformed = object()
     monkeypatch.setattr(
-        structure_sampler, "build_post_transforms", lambda cfg: lambda data: transformed
+        "ppmat.datasets.transform.build_post_transforms",
+        lambda cfg: lambda data: transformed,
     )
     config = {"post_transforms": [{"__class_name__": "test"}], "data": {}}
 
@@ -308,10 +265,11 @@ def test_benchmark_sampler_preserves_model_runtime_and_postprocessing(monkeypatc
     assert sampler.post_process({}) is transformed
 
 
-def test_provided_loader_preserves_metrics_and_failed_slots(sampling_case, monkeypatch):
+def test_provided_loader_preserves_metrics_and_failed_slots(
+    sampling_case, monkeypatch, tmp_path
+):
     sampler, _, conversions = sampling_case
     expected = sampler.compute_metric()
-    conversions.clear()
 
     def unexpected_loader(*args, **kwargs):
         pytest.fail("A provided cached loader must not be rebuilt")
@@ -325,9 +283,13 @@ def test_provided_loader_preserves_metrics_and_failed_slots(sampling_case, monke
     actual = benchmark_sampler.compute_metric()
 
     assert actual == expected
-    assert actual["num_generated"] == 3
-    assert actual["num_failed"] == 1
-    assert len(conversions) == 3
+    assert len(actual) == 3
+    assert conversions == []
+    assert benchmark_sampler.compute_metric(save_path=tmp_path) == expected
+    assert {path.name for path in tmp_path.glob("*.cif")} == {
+        "Cu1_1_1.cif",
+        "Au1_2_1.cif",
+    }
 
 
 def test_benchmark_reuses_sum_evaluator_but_resamples(sampling_case, monkeypatch):
@@ -336,7 +298,9 @@ def test_benchmark_reuses_sum_evaluator_but_resamples(sampling_case, monkeypatch
     evaluators = []
 
     def build_metric(cfg):
-        evaluator = GeometrySummary()
+        def evaluator(data):
+            return [row["atom_types"][0] for row in data]
+
         evaluators.append(evaluator)
         return evaluator
 
@@ -344,15 +308,22 @@ def test_benchmark_reuses_sum_evaluator_but_resamples(sampling_case, monkeypatch
     monkeypatch.setattr(structure_sampler, "build_metric", build_metric)
     loader = [{"index": 0}]
     first = build_benchmark_sampler(sampler.model, sampler.sample_config, loader)
-    assert first.compute_metric()["formulas"] == ["Cu", None]
+    assert first.compute_metric() == [29, 29]
     predictions[0][0] = conventional_fcc(79, 4.0)
-    assert first.compute_metric()["formulas"] == ["Au", None]
-    assert len(conversions) == 4
+    assert first.compute_metric() == [79, 29]
+    assert conversions == []
     assert len(evaluators) == 1
 
     second = build_benchmark_sampler(sampler.model, sampler.sample_config, loader)
     second.compute_metric()
     assert len(evaluators) == 2
+
+
+def test_benchmark_without_cached_loader_uses_sampler_data(sampling_case):
+    sampler, _, conversions = sampling_case
+    benchmark_sampler = build_benchmark_sampler(sampler.model, sampler.sample_config)
+    assert benchmark_sampler.compute_metric() == sampler.compute_metric()
+    assert conversions == []
 
 
 def test_provided_empty_loader_does_not_fall_back(sampling_case, monkeypatch):
