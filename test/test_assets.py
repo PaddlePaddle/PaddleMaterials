@@ -15,7 +15,6 @@
 import gzip
 import hashlib
 import importlib
-import json
 import pickle
 import subprocess
 import sys
@@ -56,12 +55,10 @@ def reference_asset(tmp_path, monkeypatch):
     thread.start()
     spec = {
         "url": f"http://127.0.0.1:{server.server_port}/reference.gz",
-        "filename": "reference.gz",
-        "sha256": hashlib.sha256(payload).hexdigest(),
-        "unpacked_filename": "reference.lmdb",
-        "unpacked_sha256": hashlib.sha256(raw).hexdigest(),
+        "md5": hashlib.md5(payload).hexdigest(),
     }
-    monkeypatch.setitem(assets.ASSET_REGISTRY, "test_reference", spec)
+    monkeypatch.setitem(assets.ASSET_REGISTRY, "test_reference", spec["url"])
+    monkeypatch.setitem(assets.ASSET_MD5_REGISTRY, "test_reference", spec["md5"])
     monkeypatch.setenv("PADDLEMATERIALS_ASSET_HOME", str(tmp_path / "cache"))
     try:
         yield assets, spec, state, raw
@@ -83,7 +80,7 @@ def test_verified_cache_works_offline_without_repeated_decompression(
         return original_open(path, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", reject_temp_reread)
-    first = assets.get_asset_path("test_reference")
+    first = assets.build_assets("test_reference")
     assert Path(first).read_bytes() == raw
 
     def forbidden(*args, **kwargs):
@@ -91,7 +88,7 @@ def test_verified_cache_works_offline_without_repeated_decompression(
 
     monkeypatch.setattr(assets.download, "_download", forbidden)
     monkeypatch.setattr(gzip, "open", forbidden)
-    assert assets.get_asset_path("test_reference") == first
+    assert assets.build_assets("test_reference") == first
     assert state["requests"] == 1
 
 
@@ -106,7 +103,7 @@ def test_asset_lock_does_not_enter_distributed_rank_barriers(
         )
 
     monkeypatch.setattr(assets.download.misc, "RankZeroOnly", forbidden)
-    assert Path(assets.get_asset_path("test_reference")).read_bytes() == raw
+    assert Path(assets.build_assets("test_reference")).read_bytes() == raw
     assert state["requests"] == 1
 
 
@@ -114,13 +111,14 @@ def test_concurrent_processes_share_one_cold_download(reference_asset, tmp_path)
     assets, spec, state, raw = reference_asset
     cache = tmp_path / "concurrent"
     code = (
-        "import json,sys; from ppmat.assets import ASSET_REGISTRY,get_asset_path; "
-        "ASSET_REGISTRY['test_reference']=json.loads(sys.argv[1]); "
-        "print('ASSET_PATH='+get_asset_path('test_reference',sys.argv[2]))"
+        "import sys; from ppmat import assets; "
+        "assets.ASSET_REGISTRY['test_reference']=sys.argv[1]; "
+        "assets.ASSET_MD5_REGISTRY['test_reference']=sys.argv[2]; "
+        "print('ASSET_PATH='+assets.build_assets('test_reference',sys.argv[3]))"
     )
     processes = [
         subprocess.Popen(
-            [sys.executable, "-c", code, json.dumps(spec), str(cache)],
+            [sys.executable, "-c", code, spec["url"], spec["md5"], str(cache)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -140,7 +138,7 @@ def test_concurrent_processes_share_one_cold_download(reference_asset, tmp_path)
                 process.kill()
                 process.wait()
     assert state["requests"] == 1
-    assert assets.get_asset_path("test_reference", cache_dir=cache) == str(
+    assert assets.build_assets("test_reference", cache_dir=cache) == str(
         cache / "test_reference/reference.lmdb"
     )
     assert (cache / "test_reference/reference.lmdb").read_bytes() == raw
@@ -154,89 +152,112 @@ def test_archive_checksum_fails_before_decompression(reference_asset, monkeypatc
         raise AssertionError("Unverified bytes must not be decompressed or loaded")
 
     monkeypatch.setattr(gzip, "open", forbidden)
-    with pytest.raises(ValueError, match="checksum"):
-        assets.get_asset_path("test_reference")
+    with pytest.raises(RuntimeError, match="Retry limit reached"):
+        assets.build_assets("test_reference")
 
 
-def test_unpacked_checksum_failure_does_not_publish_a_cache(reference_asset, tmp_path):
-    assets, spec, _, _ = reference_asset
-    spec["unpacked_sha256"] = "0" * 64
-    with pytest.raises(ValueError, match="checksum mismatch for unpacked"):
-        assets.get_asset_path("test_reference")
-    directory = tmp_path / "cache/test_reference"
-    assert not (directory / "reference.lmdb").exists()
-    assert not (directory / "reference.lmdb.tmp").exists()
+def test_new_archive_md5_invalidates_unpacked_cache(reference_asset):
+    assets, _, state, raw = reference_asset
+    path = Path(assets.build_assets("test_reference"))
+    state["payload"] = gzip.compress(b"updated reference")
+    assets.ASSET_MD5_REGISTRY["test_reference"] = hashlib.md5(
+        state["payload"]
+    ).hexdigest()
+
+    assert path.read_bytes() == raw
+    assert (
+        Path(assets.build_assets("test_reference")).read_bytes() == b"updated reference"
+    )
+    assert state["requests"] == 2
 
 
 def test_gzip_crc_failure_does_not_publish_a_cache(reference_asset, tmp_path):
-    assets, spec, state, _ = reference_asset
+    assets, _, state, _ = reference_asset
     payload = bytearray(state["payload"])
     payload[-8] ^= 1
     state["payload"] = bytes(payload)
-    spec["sha256"] = hashlib.sha256(state["payload"]).hexdigest()
+    assets.ASSET_MD5_REGISTRY["test_reference"] = hashlib.md5(
+        state["payload"]
+    ).hexdigest()
     with pytest.raises(gzip.BadGzipFile):
-        assets.get_asset_path("test_reference")
+        assets.build_assets("test_reference")
     assert not (tmp_path / "cache/test_reference/reference.lmdb").exists()
     assert not (tmp_path / "cache/test_reference/reference.lmdb.tmp").exists()
 
 
 def test_corrupt_unpacked_cache_is_repaired_before_use(reference_asset):
     assets, _, state, raw = reference_asset
-    path = Path(assets.get_asset_path("test_reference"))
+    path = Path(assets.build_assets("test_reference"))
     path.write_bytes(b"x" * len(raw))
-    assert Path(assets.get_asset_path("test_reference")).read_bytes() == raw
+    assert Path(assets.build_assets("test_reference")).read_bytes() == raw
     assert state["requests"] == 1
 
 
 def test_explicit_cache_directory_overrides_environment(reference_asset, tmp_path):
     assets, _, _, _ = reference_asset
-    path = assets.get_asset_path("test_reference", cache_dir=tmp_path / "explicit")
+    path = assets.build_assets("test_reference", cache_dir=tmp_path / "explicit")
     assert Path(path) == tmp_path / "explicit/test_reference/reference.lmdb"
     assert not (tmp_path / "cache").exists()
 
 
 @pytest.mark.parametrize(
-    "field,value",
+    "registry,value",
     [
-        ("filename", "../outside.gz"),
-        ("unpacked_filename", "../outside.lmdb"),
-        ("url", "https://example.invalid/different.gz"),
-        ("sha256", ""),
+        ("ASSET_REGISTRY", "file:///outside.gz"),
+        ("ASSET_REGISTRY", "https://example.invalid/data.gz?file=bad"),
+        ("ASSET_REGISTRY", "https://example.invalid/data.zip"),
+        ("ASSET_MD5_REGISTRY", "invalid"),
     ],
 )
 def test_invalid_registry_metadata_is_rejected_before_network(
-    reference_asset, field, value
+    reference_asset, registry, value
 ):
-    assets, spec, state, _ = reference_asset
-    spec[field] = value
+    assets, _, state, _ = reference_asset
+    getattr(assets, registry)["test_reference"] = value
     with pytest.raises(ValueError):
-        assets.get_asset_path("test_reference")
+        assets.build_assets("test_reference")
     assert state["requests"] == 0
 
 
 def test_asset_name_cannot_escape_cache(reference_asset):
-    assets, spec, state, _ = reference_asset
-    assets.ASSET_REGISTRY["../escape"] = spec
-    try:
-        with pytest.raises(ValueError):
-            assets.get_asset_path("../escape")
-    finally:
-        assets.ASSET_REGISTRY.pop("../escape")
+    assets, _, state, _ = reference_asset
+    assert assets.build_assets(None) is None
+    with pytest.raises(ValueError):
+        assets.build_assets("../escape")
     with pytest.raises(KeyError):
-        assets.get_asset_path("unknown")
+        assets.build_assets("unknown")
     assert state["requests"] == 0
 
 
-def test_sum_metric_resolves_default_registered_reference(reference_asset, monkeypatch):
+def test_sum_metric_loads_registered_reference_once_on_demand(
+    reference_asset, monkeypatch
+):
     from ppmat.metrics.sum_metric import SUMMetric
 
     assets, spec, state, _ = reference_asset
-    monkeypatch.setitem(assets.ASSET_REGISTRY, "mattergen_mp2020", spec)
+    monkeypatch.setitem(assets.ASSET_REGISTRY, "mattergen_mp2020", spec["url"])
+    monkeypatch.setitem(assets.ASSET_MD5_REGISTRY, "mattergen_mp2020", spec["md5"])
     metric = SUMMetric()
-    assert metric.reference_path.endswith("mattergen_mp2020/reference.lmdb")
+    assert metric.reference_path is None
+    assert state["requests"] == 0
+
     metric._load_reference()
-    assert metric.reference.name == "asset_fixture"
+    assert metric.reference_path.endswith("mattergen_mp2020/reference.lmdb")
+    reference = metric.reference
+    assert reference.name == "asset_fixture"
+    metric._load_reference()
+    assert metric.reference is reference
     assert state["requests"] == 1
+
+
+def test_sum_metric_resolves_custom_reference_only_when_loaded(reference_asset):
+    from ppmat.metrics.sum_metric import SUMMetric
+
+    metric = SUMMetric(reference_name="unknown")
+    with pytest.raises(KeyError):
+        metric._load_reference()
+    assert metric.reference is None
+    assert metric.reference_path is None
 
 
 def test_sum_explicit_local_path_keeps_positional_compatibility_and_stays_offline(
@@ -253,7 +274,7 @@ def test_sum_explicit_local_path_keeps_positional_compatibility_and_stays_offlin
             "An explicit local path must not resolve a registered asset"
         )
 
-    monkeypatch.setattr(sum_metric, "get_asset_path", forbidden)
+    monkeypatch.setattr(sum_metric, "build_assets", forbidden)
     metric = sum_metric.SUMMetric(
         str(reference), "mattersim_1M", reference_name="unknown"
     )

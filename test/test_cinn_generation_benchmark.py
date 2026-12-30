@@ -38,7 +38,7 @@ class GenerationBenchmarkTests(unittest.TestCase):
         self.addCleanup(self.fixture.temporary.cleanup)
         self.worker = self.fixture.worker
 
-    def prepare_reference(self, params):
+    def prepare_reference(self, params, **request):
         config = {
             "Sample": {
                 "data": {
@@ -62,7 +62,7 @@ class GenerationBenchmarkTests(unittest.TestCase):
         provenance = {}
         self.worker.prepare_sampling_loader(
             config,
-            {"steps": 1},
+            {"steps": 1, **request},
             provenance,
             build_loader=lambda cfg: Loader(),
         )
@@ -75,7 +75,7 @@ class GenerationBenchmarkTests(unittest.TestCase):
         reference = self.fixture.root / "reference.lmdb"
         reference.write_bytes(b"verified uncompressed asset")
         assets = types.ModuleType("ppmat.assets")
-        assets.get_asset_path = lambda name: {"mattergen_mp2020": reference}[name]
+        assets.build_assets = lambda name: {"mattergen_mp2020": reference}[name]
         for params in ({"reference_name": "mattergen_mp2020"}, {}):
             with self.subTest(params=params), patch.dict(
                 sys.modules, {"ppmat.assets": assets}
@@ -91,13 +91,20 @@ class GenerationBenchmarkTests(unittest.TestCase):
             ).hexdigest()
             self.assertEqual(provenance["metric_config_hash"], expected)
 
+    def test_sampling_only_skips_registered_reference(self):
+        assets = types.ModuleType("ppmat.assets")
+        assets.build_assets = lambda name: self.fail("Unexpected reference download")
+        with patch.dict(sys.modules, {"ppmat.assets": assets}):
+            provenance = self.prepare_reference({}, inference_scope="sampling_only")
+        self.assertNotIn("metric_reference_hashes", provenance)
+
     def test_invalid_explicit_reference_path_never_falls_back_to_an_asset(self):
         assets = types.ModuleType("ppmat.assets")
 
         def forbidden(name):
             raise AssertionError("Explicit local references must never fall back")
 
-        assets.get_asset_path = forbidden
+        assets.build_assets = forbidden
         for path in (str(self.fixture.root / "missing.lmdb"), ""):
             with self.subTest(path=path), patch.dict(
                 sys.modules, {"ppmat.assets": assets}

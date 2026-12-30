@@ -763,9 +763,9 @@ def prepare_sampling_loader(config, request, provenance, *, build_loader=None):
             metric["__class_name__"] == "SUMMetric"
             and params.get("reference_path") is None
         ):
-            from ppmat.assets import get_asset_path
+            from ppmat.assets import build_assets
 
-            reference_inputs["reference_path"] = get_asset_path(
+            reference_inputs["reference_path"] = build_assets(
                 params.get("reference_name", "mattergen_mp2020")
             )
         for key in ("reference_path", "gt_file_path"):

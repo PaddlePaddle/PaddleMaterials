@@ -24,7 +24,7 @@ from ase.optimize import FIRE
 from pymatgen.io.ase import AseAtomsAdaptor
 from tqdm import tqdm
 
-from ppmat.assets import get_asset_path
+from ppmat.assets import build_assets
 from ppmat.calculator.ase import ASECalculator
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.metrics.sum_utils import ReferenceDataset
@@ -76,7 +76,7 @@ class SUMMetric:
             "ordered". Defaults to "disordered".
         reference_name (str, optional): Registered reference asset used when
             ``reference_path`` is None. Defaults to "mattergen_mp2020", which
-            downloads, verifies and caches the unpacked reference once.
+            downloads and caches the reference on first evaluation.
 
     Returns a dict with ``sun_rate``, ``stable_rate``, ``unique_rate`` and
     ``novel_rate`` (fractions), ``relaxation_rmsd`` (the root-mean-square atomic
@@ -97,11 +97,10 @@ class SUMMetric:
     ):
         from pymatgen.entries.compatibility import MaterialsProject2020Compatibility
 
-        if reference_path is None:
-            reference_path = get_asset_path(reference_name)
-        if not os.path.isfile(reference_path):
+        if reference_path is not None and not os.path.isfile(reference_path):
             raise FileNotFoundError(f"Reference dataset {reference_path} not found")
         self.reference_path = reference_path
+        self.reference_name = reference_name
         self.potential_name = potential_name
         self.potential_weights_name = potential_weights_name
         self.fmax = fmax
@@ -216,12 +215,18 @@ class SUMMetric:
     def _load_reference(self):
         if self.reference is not None:
             return
-        reference = ReferenceDataset(self.reference_path)
+        path = self.reference_path
+        if path is None:
+            path = build_assets(self.reference_name)
+            if path is None:
+                raise ValueError("SUMMetric requires reference_path or reference_name")
+        reference = ReferenceDataset(path)
         if "TRI2024" in str(reference.name):
             raise ValueError(
                 "SUMMetric applies MP2020 corrections; use the MP2020 "
                 "reference dataset."
             )
+        self.reference_path = path
         self.reference = reference
 
     @staticmethod
