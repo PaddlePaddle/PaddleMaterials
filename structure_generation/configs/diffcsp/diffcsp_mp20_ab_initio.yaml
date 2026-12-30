@@ -179,7 +179,6 @@ Sample:
     niggli: False
 
   # S.U.N. metrics: relax with MatterSim and compare with the MatterGen reference
-  # dataset (https://huggingface.co/microsoft/mattergen/tree/main/data-release/alex-mp)
   metrics:
     __class_name__: SUMMetric
     __init_params__:
