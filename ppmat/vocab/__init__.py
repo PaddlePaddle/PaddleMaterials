@@ -20,6 +20,7 @@ import json
 from ppmat.utils import download
 
 VOCAB_REGISTRY = {
+    "gegnn_binary_activity": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/gegnn_binary_activity_vocab.json",
     "infgcn_md17": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_md17.json",
     "infgcn_qm9": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_qm9.json",
     "infgcn_mp": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/infgcn_mp.json",
@@ -28,6 +29,7 @@ VOCAB_REGISTRY = {
 }
 
 VOCAB_MD5_REGISTRY = {
+    "gegnn_binary_activity": "e1ce9d374b655342b3d5add125f14004",
     "infgcn_md17": "1bcbc1e4e67c3da8e59ff8eeb49380eb",
     "infgcn_qm9": "ec80669b0653c6c03d9019481d8a53e0",
     "infgcn_mp": "43be5eaad8204401be0264ca513d78f2",
