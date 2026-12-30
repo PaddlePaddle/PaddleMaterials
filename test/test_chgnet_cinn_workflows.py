@@ -28,6 +28,7 @@ from pymatgen.core import Lattice
 from pymatgen.core import Structure
 
 from ppmat.datasets.collate_fn import DefaultCollator
+from ppmat.models.chgnet.chgnet import AngleEncoder
 from ppmat.models.chgnet.chgnet import CHGNet
 from ppmat.models.chgnet.chgnet_graph_converter import CHGNetGraphConverter
 
@@ -114,6 +115,34 @@ def test_sot_gradients_follow_current_backend_capture_and_mode(monkeypatch):
     model({"graph": _make_graph()}, return_loss=False)
 
     assert flags == [False, True, False, False]
+
+
+def test_sot_angles_match_eager_through_second_derivatives():
+    encoder = AngleEncoder()
+    encoder.fourier_expansion = paddle.nn.Identity()
+    # Include nearly parallel and antiparallel bonds where acos is sensitive.
+    x = np.array([-0.9999973, -0.5, 0.0, 0.5, 0.9999973], dtype=np.float32)
+    bond_i = paddle.to_tensor([[1.0, 0.0, 0.0]] * len(x))
+    bond_j = paddle.to_tensor(
+        np.stack([x, np.sqrt(1 - x * x), np.zeros_like(x)], axis=1),
+        stop_gradient=False,
+    )
+
+    def evaluate(use_sot_gradients):
+        angle = encoder(bond_i, bond_j, use_sot_gradients=use_sot_gradients)
+        grad = paddle.grad(angle.sum(), bond_j, create_graph=True)[0]
+        grad2 = paddle.grad(grad.sum(), bond_j)[0]
+        return angle, grad, grad2
+
+    reference = evaluate(False)
+    for actual, expected in zip(evaluate(True), reference):
+        np.testing.assert_allclose(
+            actual.numpy(), expected.numpy(), rtol=1e-6, atol=1e-6
+        )
+    # Exercise PIR buffer reuse on CPU without requiring a CINN-enabled build.
+    compiled = paddle.jit.to_static(encoder, full_graph=False)
+    actual = compiled(bond_i, bond_j, use_sot_gradients=True)
+    np.testing.assert_allclose(actual.numpy(), reference[0].numpy(), atol=1e-6)
 
 
 @pytest.mark.parametrize(

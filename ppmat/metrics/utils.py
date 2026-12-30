@@ -140,8 +140,10 @@ class Crystal(object):
 
     def _set_structure(self, structure):
         if min(self.lengths.tolist()) < 0:
+            self.structure = None
             self.constructed = False
             self.invalid_reason = "non_positive_lattice"
+            return
         if (
             np.isnan(self.lengths).any()
             or np.isnan(self.angles).any()

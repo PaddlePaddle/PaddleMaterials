@@ -69,7 +69,7 @@ class SUMMetric:
             Defaults to 0.05.
         max_steps (Optional[int], optional): Maximum number of relaxation steps.
             Defaults to None, which relaxes until convergence like the MatterGen
-            evaluator.
+            evaluator. Unconverged structures count as failed.
         stability_threshold (float, optional): Largest energy above hull, in
             eV/atom, of a stable structure. Defaults to 0.1.
         structure_matcher (str, optional): "disordered", which also matches
@@ -138,16 +138,12 @@ class SUMMetric:
                 logger.warning(f"Cannot build generated structure: {exc}")
                 num_failed += 1
 
-        elements = {
-            str(element)
-            for structure in structures
-            for element in structure.composition.elements
-        }
+        elements = set().union(*(s.composition.chemical_system_set for s in structures))
         supported = supported_elements(self.reference, elements)
         candidates = [
             structure
             for structure in structures
-            if {str(element) for element in structure.composition.elements} <= supported
+            if structure.composition.chemical_system_set <= supported
         ]
         num_unsupported = len(structures) - len(candidates)
         if num_unsupported:
@@ -186,10 +182,9 @@ class SUMMetric:
         atoms.info.update(charge=0, spin=0)
         atoms.calc = self.calculator
         optimizer = FIRE(ExpCellFilter(atoms), logfile=None)
-        if self.max_steps is None:
-            optimizer.run(fmax=self.fmax)
-        else:
-            optimizer.run(fmax=self.fmax, steps=self.max_steps)
+        kwargs = {} if self.max_steps is None else {"steps": self.max_steps}
+        if not optimizer.run(fmax=self.fmax, **kwargs):
+            raise RuntimeError(f"Relaxation did not converge to fmax={self.fmax}")
         energy = atoms.get_potential_energy()
         return AseAtomsAdaptor.get_structure(atoms.copy()), energy
 

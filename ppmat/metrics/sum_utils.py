@@ -24,7 +24,6 @@ from __future__ import annotations
 import gzip
 import os
 import pickle
-import re
 import shutil
 import tempfile
 import weakref
@@ -226,9 +225,7 @@ def build_structure_matcher(name):
 
 
 def reduced_formula(structure):
-    structure = structure.copy()
-    structure.remove_oxidation_states()
-    return structure.composition.reduced_formula
+    return structure.composition.element_composition.reduced_formula
 
 
 def _group_structure_indices_by_reduced_formula(structures):
@@ -289,33 +286,33 @@ def get_computed_entry(structure, energy, energy_correction_scheme):
     potcar_symbols = [f"PBE {symbol}" for symbol in mp_set.potcar_symbols]
     incar = mp_set.incar
     hubbards = _get_hubbards(potcar_symbols, incar)
-    is_hubbard = len(hubbards) > 0 and sum(hubbards.values()) > 1e-8
-    entry = ComputedStructureEntry.from_dict(
-        {
-            "correction": 0.0,
-            "composition": structure.composition,
-            "energy": energy,
-            "parameters": {
-                "is_hubbard": is_hubbard,
-                "hubbards": hubbards,
-                "run_type": "GGA+U" if is_hubbard else "GGA",
-                "potcar_symbols": potcar_symbols,
-            },
-            "data": {
-                "oxide_type": oxide_type(structure),
-                "aspherical": incar.get("LASPH", False),
-            },
-            "structure": structure,
-        }
+    is_hubbard = sum(hubbards.values()) > 1e-8
+    entry = ComputedStructureEntry(
+        structure,
+        energy,
+        # The reference hull uses elements, even for oxidation-decorated inputs.
+        composition=structure.composition.element_composition,
+        parameters={
+            "is_hubbard": is_hubbard,
+            "hubbards": hubbards,
+            "run_type": "GGA+U" if is_hubbard else "GGA",
+            "potcar_symbols": potcar_symbols,
+        },
+        data={
+            "oxide_type": oxide_type(structure),
+            "aspherical": incar.get("LASPH", False),
+        },
     )
-    energy_correction_scheme.process_entry(entry)
-    return entry
+    corrected = energy_correction_scheme.process_entry(entry, on_error="raise")
+    if corrected is None:
+        raise ValueError("MP2020 rejected the computed entry")
+    return corrected
 
 
 def _get_hubbards(potcar_symbols, incar):
     if not incar.get("LDAU", False):
         return {}
-    symbols = [re.split(r"_", symbol.split()[1])[0] for symbol in potcar_symbols]
+    symbols = [symbol.split()[1].split("_", 1)[0] for symbol in potcar_symbols]
     us = incar.get("LDAUU", [])
     js = incar.get("LDAUJ", [])
     if len(js) != len(us):
@@ -340,10 +337,8 @@ def get_energy_above_hull(entries, reference):
             reference_entry
             for size in range(1, len(elements) + 1)
             for subsystem in combinations(elements, size)
-            for reference_entry in reference.entries_by_chemsys(
-                "-".join(sorted(subsystem))
-            )
-            if not np.isnan(reference_entry.energy)
+            for reference_entry in reference.entries_by_chemsys("-".join(subsystem))
+            if np.isfinite(reference_entry.energy)
         ]
         if not reference_entries:
             raise ValueError(f"No reference data for {chemsys}.")
@@ -480,7 +475,6 @@ def supported_elements(reference, elements):
         element
         for element in elements
         if any(
-            not np.isnan(entry.energy)
-            for entry in reference.entries_by_chemsys(element)
+            np.isfinite(entry.energy) for entry in reference.entries_by_chemsys(element)
         )
     }

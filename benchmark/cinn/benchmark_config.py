@@ -687,9 +687,23 @@ def build_benchmark_sampler(model, sample_config, loader=None):
             self.config = {"Sample": sample_config}
             self.execution_backend = getattr(model, "execution_backend", None)
             self._init_sample_config(sample_config)
+            self._sum_metric = None
 
         def _build_dataloader(self):
             return loader
+
+        def compute_metric(self, save_path=None):
+            cfg = self.sample_config["metrics"]
+            if cfg.get("__class_name__") != "SUMMetric":
+                return super().compute_metric(save_path)
+
+            # Keep the reference and auxiliary potential local to this case.
+            if self._sum_metric is None:
+                from ppmat.metrics import build_metric
+
+                self._sum_metric = build_metric(cfg)
+            structures = self._sample_by_dataloader(save_path, return_structures=True)
+            return self._sum_metric(structures)
 
     return BenchmarkSampler()
 

@@ -348,7 +348,7 @@ class Fourier(paddle.nn.Layer):
         result = paddle.ones(shape=[x.shape[0], 1], dtype=x.dtype)
         result = result / paddle.sqrt(x=paddle.to_tensor(data=[2.0]))
 
-        tmp = paddle.outer(x=x, y=self.frequencies)
+        tmp = x.unsqueeze(-1) * self.frequencies
         # The following is the original implementation. As index does not currently
         # support high-order gradients, an alternative implementation was used
         # result[:, 1:self.order + 1] = paddle.sin(x=tmp)
@@ -625,26 +625,16 @@ class AngleEncoder(paddle.nn.Layer):
         """
         cosine_ij = paddle.sum(x=bond_i * bond_j, axis=1) * (1 - 1e-06)
         if use_sot_gradients:
-            # PIR does not provide higher-order gradients for acos. Build the
-            # same angle from differentiable primitives, then restore the exact
-            # forward value without restoring the unsupported backward path.
-            absolute_cosine = paddle.where(cosine_ij >= 0, cosine_ij, -cosine_ij)
-            positive_angle = paddle.sqrt(1 - absolute_cosine) * (
-                1.5707288
-                + absolute_cosine
-                * (
-                    -0.2121144
-                    + absolute_cosine * (0.0742610 - 0.0187293 * absolute_cosine)
-                )
+            # PIR cannot differentiate acos_grad. The Taylor expansion at the
+            # detached input preserves the value and derivatives through order
+            # two, as required for force and stress training.
+            # Clone so PIR cannot overwrite the expansion point when forming dx.
+            x0 = cosine_ij.detach().clone()
+            dx = cosine_ij - x0
+            sin_sq = 1 - x0 * x0
+            angle = paddle.acos(x0) - dx / paddle.sqrt(sin_sq) * (
+                1 + 0.5 * x0 * dx / sin_sq
             )
-            for _ in range(2):
-                positive_angle = positive_angle + (
-                    paddle.cos(positive_angle) - absolute_cosine
-                ) / paddle.sin(positive_angle)
-            angle = paddle.where(
-                cosine_ij >= 0, positive_angle, 3.141592653589793 - positive_angle
-            )
-            angle = angle + (paddle.acos(cosine_ij) - angle).detach()
         else:
             angle = paddle.acos(x=cosine_ij)
         return self.fourier_expansion(angle)

@@ -140,6 +140,41 @@ def test_counts_joint_sun_with_failed_and_unsupported_structures(metric):
     assert result["relaxation_rmsd"] == pytest.approx(0.0, abs=1e-6)
 
 
+def test_oxidation_states_use_elemental_reference(metric):
+    copper = fcc("Cu")
+    copper.add_oxidation_state_by_element({"Cu": 1})
+    metric.relax = lambda structure: (structure, -4.0)
+
+    result = metric([copper])
+
+    assert result["num_evaluated"] == 1
+    assert result["num_unsupported"] == 0
+    assert result["stable_rate"] == 1.0
+    assert copper[0].specie.oxi_state == 1
+
+
+def test_rejected_correction_counts_as_failed(metric, monkeypatch):
+    def correct(entry, *, on_error):
+        assert on_error == "raise"
+        if entry.composition.reduced_formula == "Cu":
+            return None
+        return ComputedStructureEntry(entry.structure, -7.6)
+
+    metric.relax = lambda structure: (structure, 0.0)
+    monkeypatch.setattr(metric.energy_correction_scheme, "process_entry", correct)
+    result = metric([fcc("Cu"), cu_au()])
+
+    assert result["num_evaluated"] == result["num_failed"] == 1
+    assert result["stable_rate"] == pytest.approx(1 / 2)
+
+
+def test_unconverged_relaxation_fails_at_step_limit(metric):
+    metric.max_steps = 1
+    metric.fmax = 1e-8
+    with pytest.raises(RuntimeError, match="did not converge"):
+        metric.relax(cu_au())
+
+
 def test_missing_reference_fails_before_sampling(tmp_path):
     with pytest.raises(FileNotFoundError):
         build_metric(

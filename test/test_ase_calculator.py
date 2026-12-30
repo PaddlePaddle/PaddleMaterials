@@ -115,18 +115,23 @@ def test_calculator_refreshes_model_graph(model_name):
 class PotentialPredictor:
     """Small potential with the actual model energy and stress conventions."""
 
-    def __init__(self, model_name, is_intensive=True):
+    def __init__(self, model_name, is_intensive=True, stress_key="stress"):
         self.energy_key = "energy" if model_name == "M3GNet" else "energy_per_atom"
         self.is_intensive = is_intensive
         self.config = {
-            "Global": {"label_names": [self.energy_key, "force", "stress"]},
+            "Global": {"label_names": [self.energy_key, "force"]},
             "Model": {
                 "__class_name__": model_name,
                 "__init_params__": {"is_intensive": is_intensive},
             },
         }
+        if stress_key is not None:
+            self.config["Global"]["label_names"].append(stress_key)
+        if model_name == "M3GNet":
+            self.config["Model"]["__init_params__"]["stress_key"] = stress_key
         self.model = self
         self.energy = -2.5 if is_intensive else -10.0
+        self.stress_key = stress_key
         self.force = np.arange(12, dtype=float).reshape(4, 3) * 0.01
         self.stress = np.array([[1.0, 0.6, 0.5], [0.6, 2.0, 0.4], [0.5, 0.4, 3.0]])
 
@@ -137,7 +142,7 @@ class PotentialPredictor:
         return {
             self.energy_key: np.array([[self.energy]]),
             "force": self.force,
-            "stress": self.stress,
+            self.stress_key: self.stress,
         }
 
     def post_process(self, prediction):
@@ -188,25 +193,40 @@ def test_calculator_rejects_non_finite_predictions(property_name):
         atoms.get_potential_energy()
 
 
-def test_registered_calculator_enables_mattersim_stress(monkeypatch):
+def test_mattersim_custom_stress_key():
+    predictor = PotentialPredictor("M3GNet", stress_key="stress_gpa")
+    atoms = potential_atoms()
+    atoms.calc = ASECalculator(predictor)
+
+    assert atoms.get_potential_energy() == pytest.approx(-10.0)
+    assert "stress_gpa" not in atoms.calc.implemented_properties
+    np.testing.assert_allclose(
+        atoms.get_stress(voigt=False), predictor.stress * units.GPa
+    )
+
+
+@pytest.mark.parametrize(
+    "name,model_cls,stress_key",
+    [
+        ("chgnet_mptrj", "CHGNet", "stress"),
+        ("mattersim_1M", "M3GNet", None),
+        ("mattersim_1M", "M3GNet", "stress_gpa"),
+    ],
+)
+def test_registered_calculator_energy_and_stress(
+    monkeypatch, name, model_cls, stress_key
+):
     from ppmat.predictor import base as predictor_base
 
-    predictor = PotentialPredictor("M3GNet")
-    predictor.config["Global"]["label_names"] = ["energy", "force"]
-    predictor.config["Model"]["__init_params__"]["stress_key"] = None
-    predictor.config["Predict"] = {
-        "graph_converter": {
-            "__class_name__": "M3GNetGraphConvertor",
-            "__init_params__": {},
-        }
-    }
+    predictor = PotentialPredictor(model_cls, stress_key=stress_key)
+    predictor.config["Predict"] = {"graph_converter": {}}
 
-    def load_model(model_name, weights_name, model_config_modifier):
-        assert model_name == "mattersim_1M"
+    def load_model(model_name, weights_name, model_config_modifier=None):
+        assert model_name == name
         assert weights_name is None
-        config = model_config_modifier(predictor.config["Model"])
-        predictor.config["Model"] = config
-        predictor.stress_key = config["__init_params__"]["stress_key"]
+        if model_config_modifier:
+            config = model_config_modifier(predictor.config["Model"])
+            predictor.is_intensive = config["__init_params__"]["is_intensive"]
         return predictor.model, predictor.config
 
     predictor.eval = lambda: None
@@ -217,11 +237,14 @@ def test_registered_calculator_enables_mattersim_stress(monkeypatch):
         lambda cfg, **kwargs: predictor.graph_converter,
     )
     atoms = potential_atoms()
-    atoms.calc = ASECalculator.from_name("mattersim_1M")
+    atoms.calc = ASECalculator.from_name(name)
 
-    assert atoms.get_potential_energy() == pytest.approx(-10.0)
-    assert predictor.config["Model"]["__init_params__"]["stress_key"] == "stress"
-    assert predictor.model.stress_key == "stress"
+    assert atoms.get_potential_energy() == pytest.approx(len(atoms) * predictor.energy)
+    if model_cls == "M3GNet":
+        assert predictor.config["Model"]["__init_params__"]["stress_key"] == (
+            stress_key or "stress"
+        )
+        assert predictor.model.stress_key == (stress_key or "stress")
     np.testing.assert_allclose(
         atoms.get_stress(), np.array([1.0, 2.0, 3.0, 0.4, 0.5, 0.6]) * units.GPa
     )

@@ -18,6 +18,7 @@ from pymatgen.core import Lattice
 from pymatgen.core import Structure
 
 from benchmark.cinn.benchmark_config import build_benchmark_sampler
+from ppmat import metrics
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.metrics.csp_metric import CSPMetric
 from ppmat.metrics.utils import Crystal
@@ -203,6 +204,16 @@ def test_crystal_uses_prebuilt_structure_without_reconstructing():
     np.testing.assert_allclose(crystal.frac_coords, [[0, 0, 0]])
 
 
+def test_crystal_rejects_negative_lattice_length():
+    raw = conventional_fcc(29, 3.6)
+    raw["lengths"][0] = -3.6
+    crystal = Crystal(raw)
+
+    assert not crystal.constructed
+    assert not crystal.valid
+    assert crystal.invalid_reason == "non_positive_lattice"
+
+
 def test_csp_prebuilt_structures_count_invalid_pairs_in_match_denominator():
     copper = primitive_fcc("Cu")
     gold = primitive_fcc("Au")
@@ -278,6 +289,31 @@ def test_provided_loader_preserves_metrics_and_failed_slots(sampling_case, monke
     assert actual["num_generated"] == 3
     assert actual["num_failed"] == 1
     assert len(conversions) == 3
+
+
+def test_benchmark_reuses_sum_evaluator_but_resamples(sampling_case, monkeypatch):
+    sampler, predictions, conversions = sampling_case
+    sampler.sample_config["metrics"]["__class_name__"] = "SUMMetric"
+    evaluators = []
+
+    def build_metric(cfg):
+        evaluator = GeometrySummary()
+        evaluators.append(evaluator)
+        return evaluator
+
+    monkeypatch.setattr(metrics, "build_metric", build_metric)
+    monkeypatch.setattr(structure_sampler, "build_metric", build_metric)
+    loader = [{"index": 0}]
+    first = build_benchmark_sampler(sampler.model, sampler.sample_config, loader)
+    assert first.compute_metric()["formulas"] == ["Cu", None]
+    predictions[0][0] = conventional_fcc(79, 4.0)
+    assert first.compute_metric()["formulas"] == ["Au", None]
+    assert len(conversions) == 4
+    assert len(evaluators) == 1
+
+    second = build_benchmark_sampler(sampler.model, sampler.sample_config, loader)
+    second.compute_metric()
+    assert len(evaluators) == 2
 
 
 def test_provided_empty_loader_does_not_fall_back(sampling_case, monkeypatch):

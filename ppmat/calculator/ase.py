@@ -144,6 +144,7 @@ class ASECalculator(Calculator):
         model_config = predictor.config["Model"]
         model_cls = model_config.get("__class_name__")
         model_params = model_config.get("__init_params__", {})
+        self.stress_key = "stress" if "stress" in label_names else None
         if model_cls == "CHGNet":
             self.energy_is_per_atom = getattr(
                 predictor.model,
@@ -154,6 +155,11 @@ class ASECalculator(Calculator):
             # MatterSim returns energy per atom; its forces and stress already
             # derive from the total energy and must not be scaled.
             self.energy_is_per_atom = True
+            self.stress_key = getattr(
+                predictor.model,
+                "stress_key",
+                model_params.get("stress_key", self.stress_key),
+            )
         else:
             raise NotImplementedError(
                 f"Model {model_cls} not supported. "
@@ -161,12 +167,15 @@ class ASECalculator(Calculator):
                 f"match ASE requirements. Add handling if needed."
             )
 
-        label_names = ["forces" if x == "force" else x for x in label_names]
+        label_names = [
+            "forces" if x == "force" else x
+            for x in label_names
+            if x not in ("stress", self.stress_key)
+        ]
         if "energy_per_atom" in label_names and "energy" not in label_names:
             label_names.append("energy")
-        if model_cls == "M3GNet" and model_params.get("stress_key") is not None:
-            if "stress" not in label_names:
-                label_names.append("stress")
+        if self.stress_key is not None:
+            label_names.append("stress")
         if "energy" in label_names and "free_energy" not in label_names:
             label_names.append("free_energy")
         self.implemented_properties = label_names
@@ -179,9 +188,13 @@ class ASECalculator(Calculator):
         from ppmat.predictor.base import BasePredictor
 
         predictor = BasePredictor(model_name=model_name, weights_name=weights_name)
-        predictor.load_inference_model(interface_type="ase")
+        # Keep CHGNet's per-atom reference energy until we scale the full prediction.
+        predictor.load_inference_model()
         model_config = predictor.config["Model"]
-        if model_config["__class_name__"] == "M3GNet":
+        if (
+            model_config["__class_name__"] == "M3GNet"
+            and predictor.model.stress_key is None
+        ):
             # Registered MatterSim models can disable stress, which cell filters need.
             predictor.model.stress_key = "stress"
             model_config["__init_params__"]["stress_key"] = "stress"
@@ -284,19 +297,13 @@ class ASECalculator(Calculator):
             results = {"energy": energy, "free_energy": energy}
 
             # forces, stress
-            name_map = {
-                "forces": "force",
-            }
-            for calc_key in self.implemented_properties:
-                pred_key = name_map.get(calc_key, calc_key)
-                if calc_key in ("force", "forces"):
-                    results["forces"] = np.asarray(pred[pred_key], dtype=float).reshape(
-                        len(atoms), 3
-                    )
-                elif calc_key == "stress":
-                    stress = np.asarray(pred[pred_key], dtype=float).reshape(3, 3)
-                    stress_voigt = full_3x3_to_voigt_6_stress(stress)
-                    results["stress"] = stress_voigt * units.GPa
+            if "forces" in self.implemented_properties:
+                results["forces"] = np.asarray(pred["force"], dtype=float).reshape(
+                    len(atoms), 3
+                )
+            if self.stress_key is not None:
+                stress = np.asarray(pred[self.stress_key], dtype=float).reshape(3, 3)
+                results["stress"] = full_3x3_to_voigt_6_stress(stress) * units.GPa
             if not all(np.isfinite(value).all() for value in results.values()):
                 raise FloatingPointError(
                     "Potential returned non-finite energy, forces or stress."
