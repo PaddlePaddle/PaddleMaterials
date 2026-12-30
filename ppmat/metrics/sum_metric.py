@@ -21,7 +21,6 @@ from typing import Optional
 import numpy as np
 from ase.filters import ExpCellFilter
 from ase.optimize import FIRE
-from pymatgen.core import Structure
 from pymatgen.io.ase import AseAtomsAdaptor
 from tqdm import tqdm
 
@@ -114,7 +113,7 @@ class SUMMetric:
         self.calculator = None
 
     def __call__(self, pred_data, gt_data=None) -> Any:
-        """Evaluate structure arrays or prebuilt structures with failed slots."""
+        """Evaluate raw predictions and count failed constructions."""
         self._load_reference()
         if self.calculator is None:
             self.calculator = ASECalculator.from_name(
@@ -124,12 +123,6 @@ class SUMMetric:
         structures = []
         num_failed = 0
         for data in pred_data:
-            if data is None:
-                num_failed += 1
-                continue
-            if isinstance(data, Structure):
-                structures.append(data)
-                continue
             try:
                 structures.append(
                     BuildStructure.build_one(data, format="array", niggli=False)

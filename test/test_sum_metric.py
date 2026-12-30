@@ -141,16 +141,18 @@ def test_counts_joint_sun_with_failed_and_unsupported_structures(metric):
 
 
 def test_oxidation_states_use_elemental_reference(metric):
-    copper = fcc("Cu")
-    copper.add_oxidation_state_by_element({"Cu": 1})
-    metric.relax = lambda structure: (structure, -4.0)
+    copper = as_pred(fcc("Cu"))
+    copper["atom_types"] = ["Cu+"]
 
+    def relax(structure):
+        assert structure[0].specie.oxi_state == 1
+        return structure, -4.0
+
+    metric.relax = relax
     result = metric([copper])
-
     assert result["num_evaluated"] == 1
     assert result["num_unsupported"] == 0
     assert result["stable_rate"] == 1.0
-    assert copper[0].specie.oxi_state == 1
 
 
 def test_rejected_correction_counts_as_failed(metric, monkeypatch):
@@ -162,7 +164,7 @@ def test_rejected_correction_counts_as_failed(metric, monkeypatch):
 
     metric.relax = lambda structure: (structure, 0.0)
     monkeypatch.setattr(metric.energy_correction_scheme, "process_entry", correct)
-    result = metric([fcc("Cu"), cu_au()])
+    result = metric([as_pred(fcc("Cu")), as_pred(cu_au())])
 
     assert result["num_evaluated"] == result["num_failed"] == 1
     assert result["stable_rate"] == pytest.approx(1 / 2)
@@ -204,10 +206,10 @@ def test_rejected_reference_is_rejected_again(metric, tmp_path):
             metric.compute_metrics([cu_au()], [entry])
 
 
-def test_prebuilt_structures_keep_failed_placeholders_in_denominator(metric):
+def test_raw_predictions_count_none_in_denominator(metric):
     metric.relax = lambda structure: (structure, -7.6)
 
-    result = metric([cu_au(), None, cu_au()])
+    result = metric([as_pred(cu_au()), None, as_pred(cu_au())])
 
     assert result["num_generated"] == 3
     assert result["num_evaluated"] == 2
