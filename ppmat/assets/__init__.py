@@ -46,6 +46,13 @@ def build_assets(
     """
     if name is None:
         return None
+    return build_assets_from_name(name, cache_dir=cache_dir)
+
+
+def build_assets_from_name(
+    name: str, cache_dir: str | os.PathLike | None = None
+) -> str:
+    """Resolve a registered asset by name and refresh its cache if needed."""
     if not isinstance(name, str) or not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9_.-]*", name
     ):
@@ -81,15 +88,21 @@ def build_assets(
 
         # The public wrapper would wait for ranks blocked on this lock.
         archive = download._download(url, str(directory), md5)
-        temporary = target.with_suffix(".lmdb.tmp")
-        try:
-            digest = hashlib.md5()
-            with gzip.open(archive, "rb") as source, temporary.open("wb") as output:
-                while block := source.read(16 * 1024 * 1024):
-                    output.write(block)
-                    digest.update(block)
-            temporary.replace(target)
-            checksum.write_text(f"{md5}:{digest.hexdigest()}")
-        finally:
-            temporary.unlink(missing_ok=True)
+        unpacked_md5 = _unpack_asset(archive, target)
+        checksum.write_text(f"{md5}:{unpacked_md5}")
     return str(target)
+
+
+def _unpack_asset(archive: str, target: Path) -> str:
+    """Unpack atomically and compute the LMDB checksum in the same pass."""
+    temporary = target.with_suffix(".lmdb.tmp")
+    digest = hashlib.md5()
+    try:
+        with gzip.open(archive, "rb") as source, temporary.open("wb") as output:
+            while block := source.read(16 * 1024 * 1024):
+                output.write(block)
+                digest.update(block)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return digest.hexdigest()
