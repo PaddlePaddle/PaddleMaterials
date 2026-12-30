@@ -120,19 +120,19 @@ Optional fields include `num_atoms`, `spacegroup`, and `property` / `condition`.
 
 | Model Name | Dataset | Val (loss) | Config | Checkpoint / Log |
 | --- | --- | --- | --- | --- |
-| mattergen_mp20 | mp20 | 0.3721 | [mattergen_mp20.yaml](mattergen_mp20.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_mp20.zip) |
-| mattergen_mp20_chemical_system | mp20 | 0.3121 | [mattergen_mp20_chemical_system.yaml](mattergen_mp20_chemical_system.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_mp20_chemical_system.zip) |
-| mattergen_mp20_dft_band_gap | mp20 | 0.3575 | [mattergen_mp20_dft_band_gap.yaml](mattergen_mp20_dft_band_gap.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_mp20_dft_band_gap.zip) |
-| mattergen_mp20_dft_bulk_modulus | mp20 | 0.2942 | [mattergen_mp20_dft_bulk_modulus.yaml](mattergen_mp20_dft_bulk_modulus.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_mp20_dft_bulk_modulus.zip) |
-| mattergen_mp20_dft_mag_density | mp20 | 0.3620 | [mattergen_mp20_dft_mag_density.yaml](mattergen_mp20_dft_mag_density.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_mp20_dft_mag_density.zip) |
-| mattergen_alex_mp20 | alex_mp20 | 0.2960 | [mattergen_alex_mp20.yaml](mattergen_alex_mp20.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20.zip) |
-| mattergen_alex_mp20_dft_band_gap | alex_mp20 | 0.3101 | [mattergen_alex_mp20_dft_band_gap.yaml](mattergen_alex_mp20_dft_band_gap.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_dft_band_gap.zip) |
-| mattergen_alex_mp20_chemical_system | alex_mp20 | 0.2289 | [mattergen_alex_mp20_chemical_system.yaml](mattergen_alex_mp20_chemical_system.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_chemical_system.zip) |
-| mattergen_alex_mp20_dft_mag_density | alex_mp20 | 0.2881 | [mattergen_alex_mp20_dft_mag_density.yaml](mattergen_alex_mp20_dft_mag_density.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_dft_mag_density.zip) |
-| mattergen_alex_mp20_ml_bulk_modulus | alex_mp20 | 0.2811 | [mattergen_alex_mp20_ml_bulk_modulus.yaml](mattergen_alex_mp20_ml_bulk_modulus.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_ml_bulk_modulus.zip) |
-| mattergen_alex_mp20_space_group | alex_mp20 | 0.2795 | [mattergen_alex_mp20_space_group.yaml](mattergen_alex_mp20_space_group.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_space_group.zip) |
-| mattergen_alex_mp20_chemical_system_energy_above_hull | alex_mp20 | 0.2272 | [mattergen_alex_mp20_chemical_system_energy_above_hull.yaml](mattergen_alex_mp20_chemical_system_energy_above_hull.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_chemical_system_energy_above_hull.zip) |
-| mattergen_alex_mp20_dft_mag_density_hhi_score | alex_mp20 | 0.2803 | [mattergen_alex_mp20_dft_mag_density_hhi_score.yaml](mattergen_alex_mp20_dft_mag_density_hhi_score.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_dft_mag_density_hhi_score.zip) |
+| mattergen_mp20 | mp20 | 0.3721 | [mattergen_mp20.yaml](mattergen_mp20.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_mp20.zip) |
+| mattergen_mp20_chemical_system | mp20 | 0.3121 | [mattergen_mp20_chemical_system.yaml](mattergen_mp20_chemical_system.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_mp20_chemical_system.zip) |
+| mattergen_mp20_dft_band_gap | mp20 | 0.3575 | [mattergen_mp20_dft_band_gap.yaml](mattergen_mp20_dft_band_gap.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_mp20_dft_band_gap.zip) |
+| mattergen_mp20_dft_bulk_modulus | mp20 | 0.2942 | [mattergen_mp20_dft_bulk_modulus.yaml](mattergen_mp20_dft_bulk_modulus.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_mp20_dft_bulk_modulus.zip) |
+| mattergen_mp20_dft_mag_density | mp20 | 0.3620 | [mattergen_mp20_dft_mag_density.yaml](mattergen_mp20_dft_mag_density.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_mp20_dft_mag_density.zip) |
+| mattergen_alex_mp20 | alex_mp20 | 0.2960 | [mattergen_alex_mp20.yaml](mattergen_alex_mp20.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20.zip) |
+| mattergen_alex_mp20_dft_band_gap | alex_mp20 | 0.3101 | [mattergen_alex_mp20_dft_band_gap.yaml](mattergen_alex_mp20_dft_band_gap.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_dft_band_gap.zip) |
+| mattergen_alex_mp20_chemical_system | alex_mp20 | 0.2289 | [mattergen_alex_mp20_chemical_system.yaml](mattergen_alex_mp20_chemical_system.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_chemical_system.zip) |
+| mattergen_alex_mp20_dft_mag_density | alex_mp20 | 0.2881 | [mattergen_alex_mp20_dft_mag_density.yaml](mattergen_alex_mp20_dft_mag_density.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_dft_mag_density.zip) |
+| mattergen_alex_mp20_ml_bulk_modulus | alex_mp20 | 0.2811 | [mattergen_alex_mp20_ml_bulk_modulus.yaml](mattergen_alex_mp20_ml_bulk_modulus.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_ml_bulk_modulus.zip) |
+| mattergen_alex_mp20_space_group | alex_mp20 | 0.2795 | [mattergen_alex_mp20_space_group.yaml](mattergen_alex_mp20_space_group.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_space_group.zip) |
+| mattergen_alex_mp20_chemical_system_energy_above_hull | alex_mp20 | 0.2272 | [mattergen_alex_mp20_chemical_system_energy_above_hull.yaml](mattergen_alex_mp20_chemical_system_energy_above_hull.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_chemical_system_energy_above_hull.zip) |
+| mattergen_alex_mp20_dft_mag_density_hhi_score | alex_mp20 | 0.2803 | [mattergen_alex_mp20_dft_mag_density_hhi_score.yaml](mattergen_alex_mp20_dft_mag_density_hhi_score.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_alex_mp20_dft_mag_density_hhi_score.zip) |
 
 Crystal structure prediction (atom types given):
 
@@ -305,7 +305,6 @@ python structure_generation/train.py -c structure_generation/configs/mattergen/m
 ### Sample
 
 `SUMMetric` measures stability, uniqueness and novelty against MP2020. `mattergen_mp20_csp` uses `CSPMetric` for structure matching.
-The pretrained `mattergen_mp20` package omits `Sample.metrics`, so its evaluation command sets the metric explicitly.
 
 ```bash
 # This command is used to predict the crystal structure using a trained model.
@@ -321,8 +320,7 @@ python structure_generation/sample.py --config_path='structure_generation/config
 
 # S.U.N. evaluation (1,000 samples)
 python structure_generation/sample.py --model_name mattergen_mp20 --mode compute_metric \
-  Sample.data.dataset.__init_params__.total_num=1000 \
-  'Sample.metrics={__class_name__: SUMMetric, __init_params__: {}}'
+  Sample.data.dataset.__init_params__.total_num=1000
 python structure_generation/sample.py --mode compute_metric \
   --config_path structure_generation/configs/mattergen/mattergen_mp20.yaml \
   --checkpoint_path output/mattergen_mp20/checkpoints/latest.pdparams \

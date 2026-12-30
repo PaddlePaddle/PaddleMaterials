@@ -56,7 +56,7 @@ class MP20Dataset(Dataset):
     │ Sample Count      │ 27,136  │ 9,047   │ 9,046   │
     └───────────────────┴─────────┴─────────┴─────────┘
     ```
-    The dataset can also be downloaded from the following source: https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp_20/mp_20.zip
+    The dataset can also be downloaded from the following source: https://paddle-org.bj.bcebos.com/paddlematerials/datasets/mp_20/mp_20.zip
 
     **Data Format**
     The dataset is structured as a comma-separated values (CSV) file with the following
@@ -103,7 +103,7 @@ class MP20Dataset(Dataset):
     """
 
     name = "mp_20"
-    url = "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp_20/mp_20.zip"
+    url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/mp_20/mp_20.zip"
     md5 = "73371948155aa9da609436e291142d7e"
 
     def __init__(
@@ -431,7 +431,7 @@ class MP20MatterGenDataset(MP20Dataset):
     """
 
     name = "mp_20_mattergen"
-    url = "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp_20/mp_20_chemical_system.zip"
+    url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/mp_20/mp_20_chemical_system.zip"
     md5 = "9ce0c42c5696d07b73a0bf4d4ceadb71"
 
 
@@ -441,5 +441,5 @@ class AlexMP20MatterGenDataset(MP20Dataset):
     """
 
     name = "alex_mp_20"
-    url = "https://paddle-org.bj.bcebos.com/paddlematerial/datasets/alex_mp_20/alex_mp_20.zip"
+    url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/alex_mp_20/alex_mp_20.zip"
     md5 = "624361c17259cc3af63a00b29fffe9cd"
