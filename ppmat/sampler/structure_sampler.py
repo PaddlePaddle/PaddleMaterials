@@ -18,7 +18,6 @@ from typing import Optional
 import numpy as np
 import paddle
 from omegaconf import OmegaConf
-from p_tqdm import p_map
 from pymatgen.core import Composition
 from pymatgen.io.cif import CifWriter
 
@@ -257,22 +256,19 @@ class StructureSampler:
             return
         os.makedirs(save_path, exist_ok=True)
         logger.info(f"Save results to {save_path}")
-        converter = BuildStructure(**self.sample_config["build_structure_cfg"])
-
-        def build_one(data):
+        structure_converter = BuildStructure(
+            **self.sample_config["build_structure_cfg"]
+        )
+        for i, data in enumerate(result["result"]):
             try:
-                return converter(data)
+                structure = structure_converter(data)
             except Exception as exc:
                 logger.warning(f"Failed to build sampled structure: {exc}")
-                return None
-
-        if converter.num_cpus == 1:
-            structures = map(build_one, result["result"])
-        else:
-            structures = p_map(build_one, result["result"], num_cpus=converter.num_cpus)
-        for i, structure in enumerate(structures, start=1):
-            if structure is None:
                 continue
+
             formula = structure.formula.replace(" ", "-")
-            tar_file = os.path.join(save_path, f"{formula}_{prefix}{i}.cif")
-            CifWriter(structure).write_file(tar_file, mode="wt")
+            writer = CifWriter(structure)
+            writer.write_file(
+                os.path.join(save_path, f"{formula}_{prefix}{i + 1}.cif"),
+                mode="wt",
+            )

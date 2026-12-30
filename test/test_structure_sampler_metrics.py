@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-from unittest.mock import patch
-
 import pytest
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
@@ -71,7 +69,6 @@ def sampling_case(monkeypatch):
             "primitive": True,
             "niggli": False,
             "canocial": False,
-            "num_cpus": 1,
         },
         "metrics": {"__class_name__": "RawPredictions", "__init_params__": {}},
     }
@@ -129,27 +126,15 @@ def test_sampler_preserves_raw_predictions_and_builds_only_for_cif(
     assert len(result[0]["atom_types"]) == 4
 
 
-@pytest.mark.parametrize("num_cpus", [1, 2])
-def test_failed_sample_keeps_its_batch_position(
-    sampling_case, monkeypatch, tmp_path, num_cpus
-):
+def test_failed_sample_keeps_its_batch_position(sampling_case, monkeypatch, tmp_path):
     sampler, predictions, _ = sampling_case
     predictions[0].extend(predictions.pop())
     monkeypatch.setattr(
         structure_sampler, "build_dataloader", lambda cfg: [{"index": 0}]
     )
-    sampler.sample_config["build_structure_cfg"]["num_cpus"] = num_cpus
 
-    with patch.object(
-        structure_sampler, "p_map", wraps=structure_sampler.p_map
-    ) as parallel:
-        result = sampler.compute_metric(save_path=tmp_path)
+    result = sampler.compute_metric(save_path=tmp_path)
 
-    if num_cpus > 1:
-        parallel.assert_called_once()
-        assert parallel.call_args.kwargs["num_cpus"] == num_cpus
-    else:
-        parallel.assert_not_called()
     assert result == predictions[0]
     assert {path.name for path in tmp_path.glob("*.cif")} == {
         "Cu1_1_1.cif",
