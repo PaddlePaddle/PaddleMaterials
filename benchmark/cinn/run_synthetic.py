@@ -427,6 +427,17 @@ def fmt_stage(summary, stage):
 
 
 def write_summary(summaries, out_dir, args):
+    # Match the registered workflows without renaming input caches or worker logs.
+    report_names = {
+        "spherenet": "spherenet_qm9",
+        "spherenet_force": "spherenet_md17",
+        "sphernet_force": "spherenet_md17",
+    }
+    summaries = [
+        {**s, "case": report_names.get(s["case"], s["case"])}
+        for s in summaries
+        if s["case"] != "dimenetpp_molecule"
+    ]
     header = ["case", "status"]
     for stage in args.stages:
         if stage == "infer":
@@ -450,7 +461,8 @@ def write_summary(summaries, out_dir, args):
     counts = {}
     for s in summaries:
         counts[s["status"]] = counts.get(s["status"], 0) + 1
-    lines += ["", "Totals: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))]
+    totals = ", ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+    lines += ["", f"Totals: {totals or '0'}"]
     text = "\n".join(lines)
     (out_dir / "summary.md").write_text(text + "\n", encoding="utf-8")
     with (out_dir / "summary.json").open("w", encoding="utf-8") as f:

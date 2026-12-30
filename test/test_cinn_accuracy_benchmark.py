@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from argparse import Namespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -67,6 +68,30 @@ def record(backend, mode="infer"):
 
 
 class SyntheticInferenceTests(unittest.TestCase):
+    def test_summary_uses_workflow_names_and_counts_only_reported_cases(self):
+        runner = load_script("run_synthetic")
+        cases = [
+            {"case": "dimenetpp", "status": "PASS"},
+            {"case": "dimenetpp_molecule", "status": "CASE_ERROR", "error": "skip"},
+            {"case": "spherenet", "status": "PASS"},
+            {"case": "spherenet_force", "status": "CINN_ERROR", "error": "failed"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner.write_summary(cases, root, Namespace(stages=["infer"]))
+            text = (root / "summary.md").read_text(encoding="utf-8")
+            data = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(
+            [item["case"] for item in data["cases"]],
+            ["dimenetpp", "spherenet_qm9", "spherenet_md17"],
+        )
+        self.assertNotIn("dimenetpp_molecule", text)
+        self.assertIn("| spherenet_qm9 | PASS |", text)
+        self.assertIn("spherenet_md17 (CINN_ERROR): failed", text)
+        self.assertIn("Totals: CINN_ERROR=1, PASS=2", text)
+        self.assertEqual(cases[-1]["case"], "spherenet_force")
+
     def test_nonfinite_output_on_either_backend_fails(self):
         runner = load_script("run_synthetic")
         with tempfile.TemporaryDirectory() as directory:

@@ -171,6 +171,10 @@ MatterGen 和 DiffNMR 使用缩小的网络配置。完整采样流程见[全量
 
 ### 结果与状态
 
+`summary.md` 和 `summary.json` 的汇总结果不包含 `dimenetpp_molecule`。
+按任务对应关系，`spherenet` 显示为 `spherenet_qm9`，`spherenet_force` 显示为
+`spherenet_md17`。两项仍使用合成数据，`--cases` 和用例目录沿用原名。
+
 `summary.md` 列出每个用例的推理误差、训练窗口最大误差及超标步数、动态图和
 CINN 耗时（毫秒）、加速比及状态。`summary.json` 中的 `cases[].train.loss_diffs`
 按步保存误差，`window_max_diff` 和 `window_mean_diff` 记录窗口最大和平均误差，
