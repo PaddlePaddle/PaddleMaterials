@@ -27,8 +27,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+
 SCRIPTS = Path(__file__).resolve().parents[1] / "benchmark" / "cinn"
-sys.path.insert(0, str(SCRIPTS))
+sys.path[:0] = [str(SCRIPTS), str(SCRIPTS.parents[1])]
 
 
 def load_script(name):
@@ -62,6 +64,18 @@ def record(backend, mode="infer"):
         "metric": {"energy": [0.2, 0.2]} if mode == "infer" else {},
         "runtime_keys": [f"cinn:{'eval' if mode == 'infer' else 'train'}:forward"],
     }
+
+
+class SyntheticInferenceTests(unittest.TestCase):
+    def test_nonfinite_output_on_either_backend_fails(self):
+        runner = load_script("run_synthetic")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for dynamic, cinn in ((np.nan, 5.0), (5.0, np.inf), (-np.inf, -np.inf)):
+                with self.subTest(dynamic=dynamic, cinn=cinn):
+                    np.savez(root / "infer_dynamic.npz", pred=[dynamic, 1.0])
+                    np.savez(root / "infer_cinn.npz", pred=[cinn, 1.0])
+                    self.assertIn("error", runner.compare_infer(root))
 
 
 class AccuracyReportTests(unittest.TestCase):

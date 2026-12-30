@@ -41,12 +41,16 @@ class RegistryCatalogueTests(unittest.TestCase):
         registry = self.common.load_model_registry()
         cases = self.common.enumerate_registered_cases(registry)
         expected = self.common.supported_models(registry)
-        self.assertEqual(len(registry), 88)
+        self.assertEqual(len(registry), 96)
         self.assertEqual(len(expected), 79)
         self.assertEqual([case["name"] for case in cases], expected)
         self.assertEqual(
             set(registry) - set(expected),
-            {name for name in registry if name.startswith("infgcn_")},
+            {
+                name
+                for name in registry
+                if name.startswith(("infgcn_", "gpwno_", "gegnn_", "uma_"))
+            },
         )
         for case in cases:
             self.assertEqual(case["registered_model"], case["name"])

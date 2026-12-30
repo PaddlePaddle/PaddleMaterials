@@ -344,10 +344,12 @@ def compare_infer(work_dir):
             a, b = ref[key].astype("float64"), out[key].astype("float64")
             if a.shape != b.shape:
                 return {"error": f"{key} shape {a.shape} vs {b.shape}"}
-            if not np.isfinite(b).all() and np.isfinite(a).all():
+            if not np.isfinite(a).all():
+                return {"error": f"{key} has non-finite values under dynamic execution"}
+            if not np.isfinite(b).all():
                 return {"error": f"{key} has non-finite values under CINN"}
-            diff = float(np.nanmax(np.abs(a - b))) if a.size else 0.0
-            scale = float(np.nanmax(np.abs(a))) if a.size else 0.0
+            diff = float(np.max(np.abs(a - b))) if a.size else 0.0
+            scale = float(np.max(np.abs(a))) if a.size else 0.0
             worst_abs = max(worst_abs, diff)
             worst_rel = max(worst_rel, diff / max(scale, 1e-12))
     return {"max_abs_diff": worst_abs, "max_rel_diff": worst_rel}
