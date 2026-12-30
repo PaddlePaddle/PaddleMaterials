@@ -141,39 +141,21 @@ class ASECalculator(Calculator):
         super().__init__(**kwargs)
 
         model = predictor.model
-        label_names = getattr(model, "property_names", None)
-        if label_names is None:
-            label_names = predictor.config["Global"]["label_names"]
-        model_config = predictor.config["Model"]
-        model_cls = model_config.get("__class_name__")
-        model_params = model_config.get("__init_params__", {})
-        self.stress_key = "stress" if "stress" in label_names else None
+        model_cls = predictor.config["Model"]["__class_name__"]
         if model_cls == "CHGNet":
-            self.energy_is_per_atom = getattr(
-                model, "is_intensive", model_params.get("is_intensive", True)
-            )
+            names = model.property_names
+            self.energy_is_per_atom = model.is_intensive
+            self.energy_key = "energy_per_atom" if "energy_per_atom" in names else None
+            self.force_key = "force" if "force" in names else None
+            self.stress_key = "stress" if "stress" in names else None
         elif model_cls == "M3GNet":
-            # MatterSim returns energy per atom; its forces and stress already
-            # derive from the total energy and must not be scaled.
             self.energy_is_per_atom = True
-            self.stress_key = getattr(
-                model, "stress_key", model_params.get("stress_key", self.stress_key)
-            )
+            self.energy_key = model.energy_key
+            self.force_key = model.force_key
+            self.stress_key = model.stress_key
         else:
-            raise NotImplementedError(
-                f"Model {model_cls} not supported. "
-                f"Check that predicted properties (forces, energy, stress) "
-                f"match ASE requirements. Add handling if needed."
-            )
+            raise NotImplementedError(f"Model {model_cls} not supported.")
 
-        energy_key = next(
-            (key for key in ("energy", "energy_per_atom") if key in label_names), None
-        )
-        force_key = (
-            "force" if "force" in label_names or "forces" in label_names else None
-        )
-        self.energy_key = getattr(model, "energy_key", energy_key)
-        self.force_key = getattr(model, "force_key", force_key)
         self.implemented_properties = []
         if self.energy_key is not None:
             self.implemented_properties.extend(["energy", "free_energy"])

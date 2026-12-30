@@ -132,7 +132,13 @@ def test_registered_potential_is_loaded_once_for_relaxation(
 
     loads = []
     energy_key = "energy_per_atom" if model_cls == "CHGNet" else "energy"
-    model = SimpleNamespace(is_intensive=True, stress_key=stress_key, eval=lambda: None)
+    model = SimpleNamespace(stress_key=stress_key, eval=lambda: None)
+    if model_cls == "CHGNet":
+        model.property_names = ["energy_per_atom", "force", "stress"]
+        model.is_intensive = True
+    else:
+        model.energy_key = energy_key
+        model.force_key = "force"
     model.predict = lambda structure: {
         energy_key: -3.9,
         "force": np.zeros((len(structure), 3)),

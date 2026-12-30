@@ -33,14 +33,15 @@ class StructureGraph:
 
 class GeometryPredictor:
     def __init__(self, model_name):
-        self.config = {
-            "Global": {"label_names": ["energy", "force"]},
-            "Model": {
-                "__class_name__": model_name,
-                "__init_params__": {"is_intensive": False},
-            },
-        }
+        self.config = {"Model": {"__class_name__": model_name}}
         self.model = self
+        if model_name == "CHGNet":
+            self.property_names = ["energy_per_atom", "force"]
+            self.is_intensive = False
+        else:
+            self.energy_key = "energy"
+            self.force_key = "force"
+            self.stress_key = None
 
     def graph_converter(self, structure):
         return StructureGraph(structure)
@@ -53,9 +54,9 @@ class GeometryPredictor:
             positions = graph.positions
             cell = graph.cell
         energy = np.sum(positions**2) + np.sum(cell**2)
-        if self.config["Model"]["__class_name__"] == "M3GNet":
-            energy /= len(positions)
-        return {"energy": np.array([energy]), "force": -2 * positions}
+        if self.config["Model"]["__class_name__"] == "CHGNet":
+            return {"energy_per_atom": np.array([energy]), "force": -2 * positions}
+        return {"energy": np.array([energy / len(positions)]), "force": -2 * positions}
 
     def post_process(self, prediction):
         return prediction
@@ -116,19 +117,14 @@ class PotentialPredictor:
     """Small potential with the actual model energy and stress conventions."""
 
     def __init__(self, model_name, is_intensive=True, stress_key="stress"):
+        self.config = {"Model": {"__class_name__": model_name}}
         self.energy_key = "energy" if model_name == "M3GNet" else "energy_per_atom"
-        self.is_intensive = is_intensive
-        self.config = {
-            "Global": {"label_names": [self.energy_key, "force"]},
-            "Model": {
-                "__class_name__": model_name,
-                "__init_params__": {"is_intensive": is_intensive},
-            },
-        }
-        if stress_key is not None:
-            self.config["Global"]["label_names"].append(stress_key)
-        if model_name == "M3GNet":
-            self.config["Model"]["__init_params__"]["stress_key"] = stress_key
+        self.force_key = "force"
+        if model_name == "CHGNet":
+            self.is_intensive = is_intensive
+            self.property_names = ["energy_per_atom", "force"]
+            if stress_key is not None:
+                self.property_names.append(stress_key)
         self.model = self
         self.energy = -2.5 if is_intensive else -10.0
         self.stress_key = stress_key
@@ -141,7 +137,7 @@ class PotentialPredictor:
     def predict(self, graph):
         return {
             self.energy_key: np.array([[self.energy]]),
-            "force": self.force,
+            self.force_key: self.force,
             self.stress_key: self.stress,
         }
 
@@ -195,8 +191,7 @@ def test_calculator_rejects_non_finite_predictions(property_name):
 
 def test_chgnet_uses_model_properties_instead_of_training_labels():
     predictor = PotentialPredictor("CHGNet", stress_key=None)
-    predictor.property_names = ["energy_per_atom", "force"]
-    predictor.config["Global"]["label_names"].append("stress")
+    predictor.config["Global"] = {"label_names": ["energy_per_atom", "force", "stress"]}
     atoms = potential_atoms()
     atoms.calc = ASECalculator(predictor)
 
@@ -205,12 +200,15 @@ def test_chgnet_uses_model_properties_instead_of_training_labels():
     np.testing.assert_allclose(atoms.get_forces(), predictor.force)
 
 
-def test_mattersim_custom_stress_key():
+def test_mattersim_custom_output_keys():
     predictor = PotentialPredictor("M3GNet", stress_key="stress_gpa")
+    predictor.energy_key = "energy_eV"
+    predictor.force_key = "atomic_forces"
     atoms = potential_atoms()
     atoms.calc = ASECalculator(predictor)
 
     assert atoms.get_potential_energy() == pytest.approx(-10.0)
+    np.testing.assert_allclose(atoms.get_forces(), predictor.force)
     assert "stress_gpa" not in atoms.calc.implemented_properties
     np.testing.assert_allclose(
         atoms.get_stress(voigt=False), predictor.stress * units.GPa
