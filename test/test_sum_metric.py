@@ -16,9 +16,12 @@ import gzip
 import pickle
 import shutil
 from collections import defaultdict
+from types import SimpleNamespace
 
 import lmdb
+import numpy as np
 import pytest
+from ase import units
 from ase.calculators.emt import EMT
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
@@ -85,7 +88,7 @@ def as_pred(structure):
 
 
 @pytest.fixture
-def metric(tmp_path):
+def reference_path(tmp_path):
     # Hull per atom: Cu -4.0 eV, CuAu -3.8 eV, Au -3.0 eV, so the hull lies at
     # -3.9 eV/atom for Cu3Au and at -3.4 eV/atom for CuAu3.
     reference = tmp_path / "reference.gz"
@@ -97,14 +100,84 @@ def metric(tmp_path):
             ComputedStructureEntry(cu_au(), -7.6),
         ],
     )
+    return str(reference)
+
+
+@pytest.fixture
+def metric(reference_path):
     metric = build_metric(
         {
             "__class_name__": "SUMMetric",
-            "__init_params__": {"reference_path": str(reference)},
+            "__init_params__": {"reference_path": reference_path},
         }
     )
     metric.calculator = EMT()
     return metric
+
+
+@pytest.mark.parametrize(
+    "name,model_cls,stress_key",
+    [
+        ("chgnet_mptrj", "CHGNet", "stress"),
+        ("mattersim_5M", "M3GNet", None),
+        ("mattersim_1M", "M3GNet", "stress_gpa"),
+    ],
+)
+def test_registered_potential_is_loaded_once_for_relaxation(
+    reference_path, monkeypatch, name, model_cls, stress_key
+):
+    from ppmat.metrics.sum_metric import SUMMetric
+    from ppmat.predictor import PotentialPredictor
+    from ppmat.predictor import base as predictor_base
+
+    loads = []
+    energy_key = "energy_per_atom" if model_cls == "CHGNet" else "energy"
+    model = SimpleNamespace(is_intensive=True, stress_key=stress_key, eval=lambda: None)
+    model.predict = lambda structure: {
+        energy_key: -3.9,
+        "force": np.zeros((len(structure), 3)),
+        model.stress_key: np.eye(3),
+    }
+
+    def load_model(model_name, weights_name):
+        loads.append((model_name, weights_name))
+        return model, {
+            "Global": {"label_names": [energy_key, "force", stress_key]},
+            "Model": {
+                "__class_name__": model_cls,
+                "__init_params__": {"stress_key": stress_key},
+            },
+            "Predict": {"graph_converter": {}},
+        }
+
+    monkeypatch.setattr(predictor_base, "build_model_from_name", load_model)
+    monkeypatch.setattr(
+        predictor_base,
+        "build_graph_converter",
+        lambda cfg, **kwargs: lambda structure: SimpleNamespace(
+            tensor=lambda: structure
+        ),
+    )
+    metric = SUMMetric(
+        reference_path,
+        potential_name=name,
+        potential_weights_name="custom.pdparams",
+        fmax=1.0,
+        max_steps=1,
+    )
+    assert not loads
+    data = [as_pred(l12("Cu", "Au"))]
+    assert metric(data)["num_evaluated"] == 1
+    calculator = metric.calculator
+    assert metric(data)["num_evaluated"] == 1
+    assert metric.calculator is calculator
+    assert loads == [(name, "custom.pdparams")]
+    assert isinstance(calculator.predictor, PotentialPredictor)
+    assert calculator.results["energy"] == pytest.approx(-3.9 * 4)
+    np.testing.assert_allclose(calculator.results["stress"][:3], units.GPa)
+    if model_cls == "M3GNet":
+        params = calculator.predictor.config["Model"]["__init_params__"]
+        assert params["stress_key"] == model.stress_key == (stress_key or "stress")
 
 
 def test_counts_joint_sun_with_failed_and_unsupported_structures(metric):

@@ -115,9 +115,21 @@ class SUMMetric:
         """Evaluate raw predictions and count failed constructions."""
         self._load_reference()
         if self.calculator is None:
-            self.calculator = ASECalculator.from_name(
-                self.potential_name, self.potential_weights_name
+            from ppmat.predictor import PotentialPredictor
+
+            predictor = PotentialPredictor(
+                model_name=self.potential_name,
+                weights_name=self.potential_weights_name,
             )
+            # ExpCellFilter requires stress even when MatterSim disables it by default.
+            config = predictor.config["Model"]
+            if (
+                config["__class_name__"] == "M3GNet"
+                and predictor.model.stress_key is None
+            ):
+                predictor.model.stress_key = "stress"
+                config["__init_params__"]["stress_key"] = "stress"
+            self.calculator = ASECalculator(predictor)
 
         structures = []
         num_failed = 0

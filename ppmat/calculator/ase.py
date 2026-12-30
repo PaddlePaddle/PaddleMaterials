@@ -183,24 +183,6 @@ class ASECalculator(Calculator):
             self.implemented_properties.append("stress")
         self.predictor = predictor
 
-    @classmethod
-    def from_name(cls, model_name, weights_name=None, **kwargs):
-        """Build an ASE calculator with the registered potential's predictor."""
-        from ppmat.predictor.base import BasePredictor
-
-        predictor = BasePredictor(model_name=model_name, weights_name=weights_name)
-        # Keep CHGNet's per-atom reference energy until we scale the full prediction.
-        predictor.load_inference_model()
-        model_config = predictor.config["Model"]
-        if (
-            model_config["__class_name__"] == "M3GNet"
-            and predictor.model.stress_key is None
-        ):
-            # Registered MatterSim models can disable stress, which cell filters need.
-            predictor.model.stress_key = "stress"
-            model_config["__init_params__"]["stress_key"] = "stress"
-        return cls(predictor, **kwargs)
-
     def structure_to_ase(self, structures):
         # Read raw file and convert to ASE Atom
         ase_structures = []
