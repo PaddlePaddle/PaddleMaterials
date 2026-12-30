@@ -16,12 +16,9 @@
 
 from __future__ import annotations
 
-import gzip
-import hashlib
 import os
 import re
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from ppmat.utils import download
 
@@ -58,51 +55,9 @@ def build_assets_from_name(
     ):
         raise ValueError(f"Invalid asset name: {name!r}")
 
-    url, md5 = ASSET_REGISTRY[name], ASSET_MD5_REGISTRY[name]
-    parsed = urlsplit(url)
-    filename = parsed.path.rsplit("/", 1)[-1]
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.query
-        or parsed.fragment
-        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.gz", filename)
-        or not re.fullmatch(r"[0-9a-f]{32}", md5)
-    ):
-        raise ValueError(f"Invalid asset URL or MD5 for {name}")
-
-    from filelock import FileLock
-
     if cache_dir is None:
         cache_dir = os.environ.get("PADDLEMATERIALS_ASSET_HOME", "~/.paddlemat/assets")
     directory = Path(cache_dir).expanduser() / name
-    directory.mkdir(parents=True, exist_ok=True)
-    target = (directory / filename).with_suffix(".lmdb")
-    checksum = target.with_suffix(".md5")
-    with FileLock(str(directory / ".asset.lock"), timeout=1800):
-        # Bind the local LMDB checksum to the registered archive version.
-        if target.is_file() and checksum.is_file():
-            archive_md5, _, unpacked_md5 = checksum.read_text().partition(":")
-            if archive_md5 == md5 and download._md5check(target, unpacked_md5):
-                return str(target)
-
-        # The public wrapper would wait for ranks blocked on this lock.
-        archive = download._download(url, str(directory), md5)
-        unpacked_md5 = _unpack_asset(archive, target)
-        checksum.write_text(f"{md5}:{unpacked_md5}")
-    return str(target)
-
-
-def _unpack_asset(archive: str, target: Path) -> str:
-    """Unpack atomically and compute the LMDB checksum in the same pass."""
-    temporary = target.with_suffix(".lmdb.tmp")
-    digest = hashlib.md5()
-    try:
-        with gzip.open(archive, "rb") as source, temporary.open("wb") as output:
-            while block := source.read(16 * 1024 * 1024):
-                output.write(block)
-                digest.update(block)
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return digest.hexdigest()
+    return download.get_path_from_url(
+        ASSET_REGISTRY[name], directory, ASSET_MD5_REGISTRY[name], gzip_suffix=".lmdb"
+    )

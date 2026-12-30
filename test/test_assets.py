@@ -68,6 +68,23 @@ def reference_asset(tmp_path, monkeypatch):
         thread.join()
 
 
+def test_registered_asset_uses_shared_gzip_downloader(
+    reference_asset, monkeypatch, tmp_path
+):
+    assets, spec, state, _ = reference_asset
+    directory = tmp_path / "test_reference"
+
+    def resolve(url, root_dir, md5sum, *, gzip_suffix):
+        assert (url, Path(root_dir), md5sum) == (spec["url"], directory, spec["md5"])
+        assert gzip_suffix == ".lmdb"
+        return str(directory / "reference.lmdb")
+
+    monkeypatch.setattr(assets.download, "get_path_from_url", resolve)
+    path = assets.build_assets("test_reference", cache_dir=tmp_path)
+    assert Path(path) == directory / "reference.lmdb"
+    assert state["requests"] == 0
+
+
 def test_verified_cache_works_offline_without_repeated_decompression(
     reference_asset, monkeypatch
 ):
@@ -82,6 +99,8 @@ def test_verified_cache_works_offline_without_repeated_decompression(
     monkeypatch.setattr(Path, "open", reject_temp_reread)
     first = assets.build_assets("test_reference")
     assert Path(first).read_bytes() == raw
+    # A verified LMDB remains usable even if the downloaded archive was removed.
+    Path(first).with_suffix(".gz").unlink()
 
     def forbidden(*args, **kwargs):
         raise AssertionError("A verified cache needs no download or decompression")

@@ -1,3 +1,4 @@
+import gzip
 import multiprocessing
 import os
 import shutil
@@ -22,6 +23,68 @@ def test_uncompress_single_directory_preserves_archive_root(tmp_path):
 
     assert Path(extracted_path) == tmp_path / "model"
     assert (tmp_path / "model" / "model" / "model.yaml").exists()
+
+
+def test_single_file_zip_returns_file_but_dataset_root_is_a_directory(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "tmQM.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("tmQM.xyz", b"molecule")
+
+    url = f"https://example.com/{path.name}"
+    expected = tmp_path / "tmQM" / "tmQM.xyz"
+    assert Path(download.get_path_from_url(url, tmp_path)) == expected
+    assert expected.read_bytes() == b"molecule"
+    monkeypatch.setattr(download, "DATASETS_HOME", str(tmp_path))
+    assert Path(download.get_datasets_path_from_url(url)) == expected.parent
+
+    # A peer must return the file published by rank zero, not just its parent.
+    monkeypatch.setenv("PADDLE_RANK_IN_NODE", "1")
+    assert Path(download.get_path_from_url(url, tmp_path)) == expected
+
+
+def test_single_nested_zip_entry_keeps_its_parent(tmp_path):
+    path = tmp_path / "example.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("nested/entry.json", b"{}")
+    root = Path(download._decompress(str(path)))
+    assert root == tmp_path / "example" / "nested"
+    assert (root / "entry.json").read_bytes() == b"{}"
+
+
+def test_plain_gzip_extracts_once_and_preserves_the_original_suffix(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "tmQM_X.q.gz"
+    path.write_bytes(gzip.compress(b"charges"))
+    url = f"https://example.com/{path.name}"
+    target = path.with_suffix("")
+    assert Path(download.get_path_from_url(url, tmp_path, decompress=False)) == path
+    assert not target.exists()
+    assert Path(download.get_path_from_url(url, tmp_path)) == target
+    assert target.read_bytes() == b"charges"
+    assert path.exists()
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Repeated gzip extraction")
+
+    monkeypatch.setattr(download, "_uncompress_file_gzip", forbidden)
+    assert Path(download.get_path_from_url(url, tmp_path)) == target
+
+
+def test_plain_gzip_failed_refresh_keeps_previous_file(tmp_path):
+    path = tmp_path / "points.csv.gz"
+    path.write_bytes(gzip.compress(b"first"))
+    target = Path(download._decompress(str(path)))
+    assert target == tmp_path / "points.csv"
+    path.write_bytes(gzip.compress(b"second version"))
+    assert Path(download._decompress(str(path))).read_bytes() == b"second version"
+    path.write_bytes(gzip.compress(b"broken")[:-5])
+    with pytest.raises(EOFError):
+        download._decompress(str(path))
+    assert target.read_bytes() == b"second version"
+    assert not (tmp_path / "points.csv.tmp").exists()
 
 
 @pytest.fixture(params=["zip", "tar.gz"])
