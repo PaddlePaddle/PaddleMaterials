@@ -32,7 +32,6 @@ from ppmat.models.chgnet.prefitted_weights import MPTrj_prefitted_data
 from ppmat.models.common.runtime import RuntimeMixin
 from ppmat.models.common.runtime import runtime_boundary
 from ppmat.utils import logger
-from ppmat.utils.crystal import frac_to_cart_coords
 from ppmat.utils.scatter import scatter
 
 if TYPE_CHECKING:
@@ -1563,14 +1562,7 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         """Run geometry, message passing, readout, force and stress as one graph."""
         if "stress" in self.property_names:
             strain_eye = paddle.eye(3, dtype=lattice.dtype)[None, :, :] + strains
-            if use_sot_gradients:
-                # bmm_grad has no higher-order rule in PIR. The broadcasted
-                # product and reduction keep the same geometry differentiable.
-                lattice = (lattice.unsqueeze(-1) * strain_eye.unsqueeze(-3)).sum(
-                    axis=-2
-                )
-            else:
-                lattice = paddle.matmul(lattice, strain_eye)
+            lattice = paddle.matmul(lattice, strain_eye)
             volumes = paddle.sum(
                 lattice[:, 0] * paddle.cross(x=lattice[:, 1], y=lattice[:, 2], axis=-1),
                 axis=-1,
@@ -1578,22 +1570,15 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         else:
             volumes = paddle.ones([lattice.shape[0]], dtype=lattice.dtype)
 
-        if use_sot_gradients:
-            lattice_nodes = paddle.repeat_interleave(
-                x=lattice, repeats=num_atoms, axis=0
-            )
-            atom_positions = (frac_coords.unsqueeze(-1) * lattice_nodes).sum(axis=-2)
-        else:
-            atom_positions = frac_to_cart_coords(
-                frac_coords, num_atoms=num_atoms, lattices=lattice
-            )
+        lattice_nodes = paddle.repeat_interleave(x=lattice, repeats=num_atoms, axis=0)
+        atom_positions = paddle.matmul(
+            frac_coords.unsqueeze(1),
+            lattice_nodes,
+        ).squeeze(1)
         center = atom_positions[batched_atom_graph[:, 0]]
         neighbor = atom_positions[batched_atom_graph[:, 1]]
         lattice_edges = paddle.repeat_interleave(x=lattice, repeats=num_edges, axis=0)
-        if use_sot_gradients:
-            offset = (image.unsqueeze(-1) * lattice_edges).sum(axis=-2)
-        else:
-            offset = paddle.bmm(image.unsqueeze(1), lattice_edges).squeeze(1)
+        offset = paddle.matmul(image.unsqueeze(1), lattice_edges).squeeze(1)
         bond_vectors = center - neighbor - offset
         bond_lengths = paddle.linalg.norm(x=bond_vectors, axis=1)
         bond_vectors = bond_vectors / bond_lengths[:, None]
