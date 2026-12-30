@@ -14,12 +14,6 @@ respect to positions and strain.
 
 ![Construction of high-body-order ACE features](../../docs/mace.png)
 
-*Construction of the high-body-order ACE features used by MACE. Source: Batatia
-et al., "[The design space of E(3)-equivariant atom-centred interatomic
-potentials](https://doi.org/10.1038/s42256-024-00956-x)", Nature Machine
-Intelligence (2025), Fig. 1,
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).*
-
 ## Datasets:
 
 [MPtrj 2022.9](https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mptrj/MPtrj_2022.9_full.zip),
@@ -99,11 +93,11 @@ python interatomic_potentials/train.py \
 
 ```bash
 python interatomic_potentials/predict.py \
-  --model_name=mace_mp0_medium --device=cpu \
+  --model_name=mace_mp0_medium \
   --input_format=cif --input_path=./interatomic_potentials/example_data/cifs/
 
 python interatomic_potentials/predict.py \
-  --model_name=mace_mp0_medium_converted --device=cpu \
+  --model_name=mace_mp0_medium_converted \
   --input_format=cif --input_path=./interatomic_potentials/example_data/cifs/
 ```
 
