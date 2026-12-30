@@ -40,6 +40,7 @@ from pymatgen.analysis.structure_matcher import StructureMatcher
 from pymatgen.core import Lattice
 from pymatgen.entries.computed_entries import ComputedStructureEntry
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+from scipy.cluster.hierarchy import DisjointSet
 
 # Largest normalized displacement accepted when aligning a structure with its
 # relaxed counterpart.
@@ -108,16 +109,9 @@ class DisorderedStructureMatcher(StructureMatcher):
                 return False
             if self.ordered_structurematcher.fit(structure_1, structure_2):
                 return True
-            structure_1, can_be_disordered = try_make_structure_disordered(
-                structure_1,
-                self.relative_radius_difference_threshold,
-                self.electronegativity_difference_threshold,
-            )
-            if can_be_disordered:
-                return super().fit(structure_1, structure_2)
-            return False
-
-        if not structure_1.composition.fractional_composition.almost_equals(
+            if not self._apply_disorder(structure_1):
+                return False
+        elif not structure_1.composition.fractional_composition.almost_equals(
             structure_2.composition.fractional_composition,
             atol=self.reduced_formula_atol,
             rtol=self.reduced_formula_rtol,
@@ -125,93 +119,33 @@ class DisorderedStructureMatcher(StructureMatcher):
             return False
         return super().fit(structure_1, structure_2)
 
+    def _apply_disorder(self, structure):
+        """Apply partial occupancies to the oxidation-free copy made by fit."""
+        composition = structure.composition
+        groups = DisjointSet(composition)
+        for first, second in combinations(composition, 2):
+            r1, r2 = first.atomic_radius, second.atomic_radius
+            if r1 is None or r2 is None:
+                continue
+            radius_diff = abs(r1 - r2) / np.mean([r1, r2])
+            if (
+                radius_diff <= self.relative_radius_difference_threshold
+                and abs(first.X - second.X)
+                <= self.electronegativity_difference_threshold
+            ):
+                groups.merge(first, second)
 
-def get_cliques_out_of_list_of_pairs(pairs):
-    """Merge pairs of mutually substitutable elements into groups."""
-    cliques = [[]]
-    for pair in pairs:
-        previously_appended_to_group = None
-        for i, group in enumerate(cliques):
-            if pair[0] in group or pair[1] in group:
-                if previously_appended_to_group is not None:
-                    cliques[previously_appended_to_group].extend(group)
-                    cliques[i] = []
-                else:
-                    cliques[i].extend(pair)
-                    previously_appended_to_group = i
-        if previously_appended_to_group is None:
-            cliques.append(pair)
-    return [list(set(group)) for group in cliques if len(group) > 0]
-
-
-def make_structure_disordered(structure, substitution):
-    """Replace each group of substitutable elements by partial occupancies."""
-    disordered_structure = structure.copy()
-    disordered_structure.remove_oxidation_states()
-    atomic_fractions = {
-        str(species): disordered_structure.composition.get_atomic_fraction(str(species))
-        for species in list(disordered_structure.composition)
-    }
-    for substitution_clique in substitution:
-        clique_fractions = {
-            species: atomic_fractions[str(species)] for species in substitution_clique
-        }
-        total_fraction = sum(clique_fractions.values())
-        clique_fractions = {
-            species: fraction / total_fraction
-            for species, fraction in clique_fractions.items()
-        }
-        disordered_structure.replace_species(
-            {
-                str(species): "".join(
-                    str(other) + str(clique_fractions[other])
-                    for other in substitution_clique
-                )
-                for species in substitution_clique
-            }
-        )
-    return disordered_structure
-
-
-def do_elements_substitute(
-    element_1,
-    element_2,
-    relative_radius_difference_threshold=0.3,
-    electronegativity_difference_threshold=1.0,
-):
-    """Modified Hume-Rothery rule used by MatterGen."""
-    relative_atomic_radius_difference = abs(
-        element_1.atomic_radius - element_2.atomic_radius
-    ) / np.mean([element_1.atomic_radius, element_2.atomic_radius])
-    electronegativity_difference = abs(element_1.X - element_2.X)
-    return (
-        relative_atomic_radius_difference <= relative_radius_difference_threshold
-        and electronegativity_difference <= electronegativity_difference_threshold
-    )
-
-
-def try_make_structure_disordered(
-    structure,
-    relative_radius_difference_threshold=0.3,
-    electronegativity_difference_threshold=1.0,
-):
-    """Return the alloy approximation of a structure, if one exists."""
-    structure_copy = structure.copy()
-    structure_copy.remove_oxidation_states()
-    substitutional_pairs = [
-        [element_1, element_2]
-        for element_1, element_2 in combinations(list(structure_copy.composition), 2)
-        if do_elements_substitute(
-            element_1,
-            element_2,
-            relative_radius_difference_threshold,
-            electronegativity_difference_threshold,
-        )
-    ]
-    if not substitutional_pairs:
-        return structure, False
-    substitution = get_cliques_out_of_list_of_pairs(substitutional_pairs)
-    return make_structure_disordered(structure, substitution), True
+        replacements = {}
+        for group in groups.subsets():
+            if len(group) == 1:
+                continue
+            total = sum(composition[el] for el in group)
+            occupancy = {el: composition[el] / total for el in group}
+            replacements.update(dict.fromkeys(group, occupancy))
+        if not replacements:
+            return False
+        structure.replace_species(replacements)
+        return True
 
 
 def build_structure_matcher(name):
@@ -350,21 +284,6 @@ def get_energy_above_hull(entries, reference):
     return energy_above_hull
 
 
-class RMSDStructureMatcher(StructureMatcher):
-    """Looser matcher that aligns a structure with its relaxed counterpart."""
-
-    def __init__(self):
-        super().__init__(
-            ltol=0.5,
-            stol=MAX_RMSD,
-            angle_tol=10,
-            primitive_cell=True,
-            scale=False,
-            attempt_supercell=True,
-            allow_subset=False,
-        )
-
-
 def compute_rmsd_angstrom(relaxed_structure, structure):
     """Root-mean-square atomic displacement (angstrom) during relaxation."""
     structure = (
@@ -373,7 +292,10 @@ def compute_rmsd_angstrom(relaxed_structure, structure):
         .get_primitive_structure()
         .get_reduced_structure(reduction_algo="LLL")
     )
-    match = RMSDStructureMatcher().get_rms_dist(relaxed_structure, structure)
+    matcher = StructureMatcher(
+        ltol=0.5, stol=MAX_RMSD, angle_tol=10, scale=False, attempt_supercell=True
+    )
+    match = matcher.get_rms_dist(relaxed_structure, structure)
     params = (
         np.array(relaxed_structure.lattice.parameters)
         + np.array(structure.lattice.parameters)

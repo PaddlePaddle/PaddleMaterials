@@ -140,25 +140,24 @@ class ASECalculator(Calculator):
 
         super().__init__(**kwargs)
 
-        label_names = predictor.config["Global"]["label_names"]
+        model = predictor.model
+        label_names = getattr(model, "property_names", None)
+        if label_names is None:
+            label_names = predictor.config["Global"]["label_names"]
         model_config = predictor.config["Model"]
         model_cls = model_config.get("__class_name__")
         model_params = model_config.get("__init_params__", {})
         self.stress_key = "stress" if "stress" in label_names else None
         if model_cls == "CHGNet":
             self.energy_is_per_atom = getattr(
-                predictor.model,
-                "is_intensive",
-                model_params.get("is_intensive", True),
+                model, "is_intensive", model_params.get("is_intensive", True)
             )
         elif model_cls == "M3GNet":
             # MatterSim returns energy per atom; its forces and stress already
             # derive from the total energy and must not be scaled.
             self.energy_is_per_atom = True
             self.stress_key = getattr(
-                predictor.model,
-                "stress_key",
-                model_params.get("stress_key", self.stress_key),
+                model, "stress_key", model_params.get("stress_key", self.stress_key)
             )
         else:
             raise NotImplementedError(
@@ -173,8 +172,8 @@ class ASECalculator(Calculator):
         force_key = (
             "force" if "force" in label_names or "forces" in label_names else None
         )
-        self.energy_key = getattr(predictor.model, "energy_key", energy_key)
-        self.force_key = getattr(predictor.model, "force_key", force_key)
+        self.energy_key = getattr(model, "energy_key", energy_key)
+        self.force_key = getattr(model, "force_key", force_key)
         self.implemented_properties = []
         if self.energy_key is not None:
             self.implemented_properties.extend(["energy", "free_energy"])

@@ -75,6 +75,14 @@ def test_verified_cache_works_offline_without_repeated_decompression(
     reference_asset, monkeypatch
 ):
     assets, _, state, raw = reference_asset
+    original_open = Path.open
+
+    def reject_temp_reread(path, mode="r", *args, **kwargs):
+        if path.name == "reference.lmdb.tmp" and "r" in mode:
+            raise AssertionError("The unpacked data should be hashed while writing")
+        return original_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", reject_temp_reread)
     first = assets.get_asset_path("test_reference")
     assert Path(first).read_bytes() == raw
 
@@ -148,6 +156,16 @@ def test_archive_checksum_fails_before_decompression(reference_asset, monkeypatc
     monkeypatch.setattr(gzip, "open", forbidden)
     with pytest.raises(ValueError, match="checksum"):
         assets.get_asset_path("test_reference")
+
+
+def test_unpacked_checksum_failure_does_not_publish_a_cache(reference_asset, tmp_path):
+    assets, spec, _, _ = reference_asset
+    spec["unpacked_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="checksum mismatch for unpacked"):
+        assets.get_asset_path("test_reference")
+    directory = tmp_path / "cache/test_reference"
+    assert not (directory / "reference.lmdb").exists()
+    assert not (directory / "reference.lmdb.tmp").exists()
 
 
 def test_gzip_crc_failure_does_not_publish_a_cache(reference_asset, tmp_path):

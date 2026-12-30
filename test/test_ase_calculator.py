@@ -193,6 +193,18 @@ def test_calculator_rejects_non_finite_predictions(property_name):
         atoms.get_potential_energy()
 
 
+def test_chgnet_uses_model_properties_instead_of_training_labels():
+    predictor = PotentialPredictor("CHGNet", stress_key=None)
+    predictor.property_names = ["energy_per_atom", "force"]
+    predictor.config["Global"]["label_names"].append("stress")
+    atoms = potential_atoms()
+    atoms.calc = ASECalculator(predictor)
+
+    assert atoms.get_potential_energy() == pytest.approx(-10.0)
+    assert "stress" not in atoms.calc.implemented_properties
+    np.testing.assert_allclose(atoms.get_forces(), predictor.force)
+
+
 def test_mattersim_custom_stress_key():
     predictor = PotentialPredictor("M3GNet", stress_key="stress_gpa")
     atoms = potential_atoms()

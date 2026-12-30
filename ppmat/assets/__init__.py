@@ -20,7 +20,6 @@ import gzip
 import hashlib
 import os
 import re
-import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -105,9 +104,12 @@ def get_asset_path(name: str, cache_dir: str | os.PathLike | None = None) -> str
             raise ValueError(f"SHA256 checksum mismatch for asset archive {name}")
         temporary = target.with_name(target.name + ".tmp")
         try:
+            digest = hashlib.sha256()
             with gzip.open(archive, "rb") as source, temporary.open("wb") as output:
-                shutil.copyfileobj(source, output, length=16 * 1024 * 1024)
-            if _sha256(temporary) != asset["unpacked_sha256"]:
+                while block := source.read(16 * 1024 * 1024):
+                    output.write(block)
+                    digest.update(block)
+            if digest.hexdigest() != asset["unpacked_sha256"]:
                 raise ValueError(f"SHA256 checksum mismatch for unpacked asset {name}")
             temporary.replace(target)
         finally:

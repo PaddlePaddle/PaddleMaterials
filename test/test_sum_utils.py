@@ -22,6 +22,7 @@ from pathlib import Path
 import lmdb
 import numpy as np
 import pytest
+from pymatgen.analysis.structure_matcher import StructureMatcher
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
 from pymatgen.entries.computed_entries import ComputedStructureEntry
@@ -102,6 +103,26 @@ def generated():
         _bcc_cu(),
         _fcc("Pd"),
     ]
+
+
+@pytest.mark.parametrize(
+    "species, expected",
+    [
+        (["Cu", "Li", "Au"], True),  # Cu connects Li and Au transitively.
+        (["Xe", "Cu", "Au"], True),  # Missing Xe radius still permits Cu/Au.
+        (["Cu", "Xe", "Au"], False),
+    ],
+)
+def test_disordered_matcher_only_swaps_substitutable_elements(species, expected):
+    lattice = Lattice.cubic(8)
+    coords = [[0, 0, 0], [0.5, 0.5, 0.5], [0.25, 0, 0]]
+    first, second, third = species
+    candidate = Structure(lattice, species, coords)
+    other = Structure(lattice, [first, third, second], coords)
+
+    assert not StructureMatcher().fit(candidate, other)
+    assert DisorderedStructureMatcher().fit(candidate, other) == expected
+    assert candidate.is_ordered and other.is_ordered
 
 
 def test_unique_mask_keeps_first_matches_across_interleaved_formula_groups(generated):
