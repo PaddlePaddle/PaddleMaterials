@@ -82,7 +82,7 @@ def test_verified_cache_works_offline_without_repeated_decompression(
         raise AssertionError("A verified cache needs no download or decompression")
 
     monkeypatch.setattr(assets.download, "_download", forbidden)
-    monkeypatch.setattr(assets.gzip, "open", forbidden)
+    monkeypatch.setattr(gzip, "open", forbidden)
     assert assets.get_asset_path("test_reference") == first
     assert state["requests"] == 1
 
@@ -145,7 +145,7 @@ def test_archive_checksum_fails_before_decompression(reference_asset, monkeypatc
     def forbidden(*args, **kwargs):
         raise AssertionError("Unverified bytes must not be decompressed or loaded")
 
-    monkeypatch.setattr(assets.gzip, "open", forbidden)
+    monkeypatch.setattr(gzip, "open", forbidden)
     with pytest.raises(ValueError, match="checksum"):
         assets.get_asset_path("test_reference")
 

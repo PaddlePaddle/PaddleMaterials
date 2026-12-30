@@ -16,13 +16,8 @@
 
 from __future__ import annotations
 
-import gzip
-import hashlib
 import os
 import re
-import shutil
-from pathlib import Path
-from urllib.parse import urlsplit
 
 from ppmat.utils import download
 
@@ -42,14 +37,6 @@ ASSET_REGISTRY = {
 }
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(8 * 1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def get_asset_path(name: str, cache_dir: str | os.PathLike | None = None) -> str:
     """Return a verified, unpacked asset, downloading it once when necessary.
 
@@ -60,49 +47,6 @@ def get_asset_path(name: str, cache_dir: str | os.PathLike | None = None) -> str
         r"[A-Za-z0-9][A-Za-z0-9_.-]*", name
     ):
         raise ValueError(f"Invalid asset name: {name!r}")
-    asset = ASSET_REGISTRY[name]
-    for field in ("filename", "unpacked_filename"):
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", asset[field]):
-            raise ValueError(f"Invalid asset {field}: {asset[field]!r}")
-    for field in ("sha256", "unpacked_sha256"):
-        if not re.fullmatch(r"[0-9a-f]{64}", asset[field]):
-            raise ValueError(f"Invalid asset checksum: {field}")
-    url = urlsplit(asset["url"])
-    if (
-        url.scheme not in {"http", "https"}
-        or not url.netloc
-        or url.query
-        or url.fragment
-        or url.path.rsplit("/", 1)[-1] != asset["filename"]
-    ):
-        raise ValueError("Asset URL must identify its registered archive filename")
-    from filelock import FileLock
-
-    root = Path(
-        cache_dir
-        if cache_dir is not None
-        else os.environ.get("PADDLEMATERIALS_ASSET_HOME", "~/.paddlemat/assets")
-    ).expanduser()
-    directory = root / name
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / asset["unpacked_filename"]
-    with FileLock(str(directory / ".asset.lock"), timeout=1800):
-        if target.is_file() and _sha256(target) == asset["unpacked_sha256"]:
-            return str(target)
-        archive = Path(
-            # The file lock coordinates ranks; the public wrapper adds a rank
-            # barrier that cannot run while other processes wait for this lock.
-            download._download(asset["url"], str(directory), asset.get("md5"))
-        )
-        if _sha256(archive) != asset["sha256"]:
-            raise ValueError(f"SHA256 checksum mismatch for asset archive {name}")
-        temporary = target.with_name(target.name + ".tmp")
-        try:
-            with gzip.open(archive, "rb") as source, temporary.open("wb") as output:
-                shutil.copyfileobj(source, output, length=16 * 1024 * 1024)
-            if _sha256(temporary) != asset["unpacked_sha256"]:
-                raise ValueError(f"SHA256 checksum mismatch for unpacked asset {name}")
-            temporary.replace(target)
-        finally:
-            temporary.unlink(missing_ok=True)
-    return str(target)
+    return download.get_asset_path_from_url(
+        name=name, cache_dir=cache_dir, **ASSET_REGISTRY[name]
+    )

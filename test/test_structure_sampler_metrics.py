@@ -12,13 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
+from pymatgen.core.structure import StructureError
 
 from benchmark.cinn.benchmark_config import build_benchmark_sampler
 from ppmat import metrics
+from ppmat.datasets import build_structure
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.metrics.csp_metric import CSPMetric
 from ppmat.metrics.utils import Crystal
@@ -165,6 +169,42 @@ def test_compute_metric_preserves_failed_positions_and_builds_each_output_once(
         assert gold.volume == pytest.approx(16.0, rel=1e-7)
     else:
         assert not (tmp_path / "samples").exists()
+
+
+@pytest.mark.parametrize("num_cpus", [1, 2])
+def test_failed_sample_keeps_its_batch_position(
+    sampling_case, monkeypatch, tmp_path, num_cpus
+):
+    sampler, predictions, _ = sampling_case
+    predictions[0].extend(predictions.pop())
+    monkeypatch.setattr(
+        structure_sampler, "build_dataloader", lambda cfg: [{"index": 0}]
+    )
+    sampler.sample_config["build_structure_cfg"]["num_cpus"] = num_cpus
+
+    with patch.object(
+        build_structure, "p_map", wraps=build_structure.p_map
+    ) as parallel:
+        result = sampler.compute_metric(save_path=tmp_path)
+
+    if num_cpus > 1:
+        parallel.assert_called_once()
+        assert parallel.call_args.kwargs["num_cpus"] == num_cpus
+    assert result["formulas"] == ["Cu", None, "Au"]
+    assert {path.name for path in tmp_path.glob("*.cif")} == {
+        "Cu1_1_1.cif",
+        "Au1_1_3.cif",
+    }
+    assert sampler.sample_by_dataloader(save_path=tmp_path) == predictions[0]
+
+
+def test_build_structure_raises_by_default(sampling_case):
+    _, predictions, _ = sampling_case
+    invalid = predictions[0][1]
+    converter = BuildStructure(format="array")
+    for data in (invalid, [invalid]):
+        with pytest.raises(StructureError):
+            converter(data)
 
 
 @pytest.mark.parametrize("save_results", [False, True])

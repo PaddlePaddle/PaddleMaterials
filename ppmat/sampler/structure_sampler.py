@@ -32,6 +32,17 @@ from ppmat.utils import save_load
 from ppmat.utils.execution import configure_execution_backend
 
 
+class _SampleStructureBuilder(BuildStructure):
+    """Keep failed predictions in place for generation metrics."""
+
+    def _build(self, crystal_data):
+        try:
+            return super()._build(crystal_data)
+        except Exception as exc:
+            logger.warning(f"Failed to build sampled structure: {exc}")
+            return None
+
+
 class StructureSampler:
     """Structure Sampler.
 
@@ -171,7 +182,7 @@ class StructureSampler:
         structure_converter = None
         if save_path is not None or return_structures:
             build_structure_cfg = self.sample_config["build_structure_cfg"]
-            structure_converter = BuildStructure(**build_structure_cfg)
+            structure_converter = _SampleStructureBuilder(**build_structure_cfg)
         if save_path is not None:
             os.makedirs(save_path, exist_ok=True)
 
@@ -184,22 +195,10 @@ class StructureSampler:
             if structure_converter is None:
                 total_results.extend(results)
                 continue
-            for i, result in enumerate(results):
-                try:
-                    structure = structure_converter(result)
-                except Exception as exc:
-                    logger.warning(
-                        f"Failed to build structure for iteration {iter_id}, "
-                        f"index {i}: {exc}"
-                    )
-                    structure = None
-                total_results.append(structure if return_structures else result)
-                if save_path is not None and structure is not None:
-                    formula = structure.formula.replace(" ", "-")
-                    tar_file = os.path.join(
-                        save_path, f"{formula}_{iter_id + 1}_{i + 1}.cif"
-                    )
-                    CifWriter(structure).write_file(tar_file, mode="wt")
+            structures = structure_converter(results)
+            total_results.extend(structures if return_structures else results)
+            if save_path is not None:
+                self._save_structures(structures, save_path, prefix=f"{iter_id + 1}_")
         return total_results
 
     def sample_by_num_atoms(self, num_atoms, save_path=None, sample_params=None):
@@ -286,16 +285,17 @@ class StructureSampler:
             return
         os.makedirs(save_path, exist_ok=True)
         logger.info(f"Save results to {save_path}")
-        structure_converter = BuildStructure(
+        structure_converter = _SampleStructureBuilder(
             **self.sample_config["build_structure_cfg"]
         )
         structures = structure_converter(result["result"])
-        for i, structure in enumerate(structures):
+        self._save_structures(structures, save_path)
+
+    @staticmethod
+    def _save_structures(structures, save_path, prefix=""):
+        for i, structure in enumerate(structures, start=1):
             if structure is None:
-                logger.info(f"No structure generated for index {i}")
                 continue
             formula = structure.formula.replace(" ", "-")
-            writer = CifWriter(structure)
-            writer.write_file(
-                os.path.join(save_path, f"{formula}_{i + 1}.cif"), mode="wt"
-            )
+            tar_file = os.path.join(save_path, f"{formula}_{prefix}{i}.cif")
+            CifWriter(structure).write_file(tar_file, mode="wt")
