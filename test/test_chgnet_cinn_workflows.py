@@ -86,6 +86,36 @@ def test_cinn_uses_one_complete_forward_boundary(monkeypatch):
     assert np.asarray(prediction["stress"]).shape == (3, 3)
 
 
+def test_sot_gradients_follow_current_backend_capture_and_mode(monkeypatch):
+    model = _make_model(property_names=("energy_per_atom",))
+    flags = []
+    encode = model.angle_basis_expansion.forward
+
+    def track_angles(bond_i, bond_j, use_sot_gradients=False):
+        flags.append(use_sot_gradients)
+        return encode(bond_i, bond_j, use_sot_gradients)
+
+    # Exercise the real geometry and angle calculation without compiling on CPU.
+    monkeypatch.setattr(
+        CHGNet,
+        "_run_runtime",
+        lambda self, name, function, *args, **kwargs: function(*args, **kwargs),
+    )
+    monkeypatch.setattr(model.angle_basis_expansion, "forward", track_angles)
+    model.set_runtime_options({"cinn": {"full_graph": False}})
+    model.train()
+    model({"graph": _make_graph()}, return_loss=False)
+    model.set_execution_backend("cinn")
+    model({"graph": _make_graph()}, return_loss=False)
+    model.eval()
+    model({"graph": _make_graph()}, return_loss=False)
+    model.train()
+    model.set_runtime_options({"cinn": {"full_graph": True}})
+    model({"graph": _make_graph()}, return_loss=False)
+
+    assert flags == [False, True, False, False]
+
+
 @pytest.mark.parametrize(
     "property_names",
     [

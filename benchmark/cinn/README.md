@@ -72,11 +72,10 @@ done
 两种捕获方式均保留注册权重、真实标签和反向传播。逐后端记录与失败阶段可用于
 区分编译或梯度错误以及执行完成后的 loss 超限。不同模式使用独立结果目录。
 
-CHGNet 的 SOT CINN 训练会启用 `sot_training`，用基本算子表达坐标变换和角度的
-高阶梯度，并使用 CINN 专用的 prim 反向分解白名单。eager 继续走原生实现。
-角度前向值由原生 `acos` 校正，反向经过可微基本算子。`sot_training` 也传入
-`AngleEncoder`，普通 eager 和 AST 不启用该兼容路径。MatterSim 和 SphereNet MD17
-不使用此路径，它们的执行失败需要分别定位。
+CHGNet 在每次前向时读取当前执行后端和捕获方式。仅当模型处于训练模式、后端为
+`cinn` 且 `full_graph=False`（SOT）时，坐标变换和角度计算才使用支持高阶梯度的
+基本算子。角度前向值由原生 `acos` 校正。eager、AST 和评估模式均使用原生计算。
+批测脚本单独为 CHGNet 的 CINN 训练设置 prim 反向分解白名单。
 
 ## 在新机器复现全量批测
 

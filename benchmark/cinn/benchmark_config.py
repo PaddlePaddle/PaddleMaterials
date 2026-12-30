@@ -1225,13 +1225,6 @@ def build_workflow(request, output, provenance=None):
         json.dumps(model_identity, sort_keys=True).encode()
     ).hexdigest()
     model_cfg["__init_params__"]["execution_backend"] = "eager"
-    if (
-        request["backend"] == "cinn"
-        and request["mode"] == "train"
-        and model_cfg["__class_name__"] == "CHGNet"
-        and not config.get("Execution", {}).get("full_graph", False)
-    ):
-        model_cfg["__init_params__"]["sot_training"] = True
     model = build_model(model_cfg, vocab=vocab, dataset_infos=dataset_infos, clip=clip)
     if package_directory is not None:
         weights_name = request.get("weights_name")
