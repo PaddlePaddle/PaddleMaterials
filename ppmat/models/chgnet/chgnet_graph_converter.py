@@ -27,17 +27,6 @@ from p_tqdm import p_map
 from pymatgen.core.structure import Structure
 
 
-def atom_graph_adjacency(edges: np.ndarray, num_edges: int) -> np.ndarray:
-    """Keep two endpoint columns, including in legacy caches of isolated atoms."""
-    if num_edges == 0 and edges.shape == (0,):
-        return edges.reshape(0, 2)
-    if edges.shape != (num_edges, 2):
-        raise ValueError(
-            f"Expected atom_graph shape ({num_edges}, 2), got {edges.shape}"
-        )
-    return edges
-
-
 class Node:
     """A node in a graph."""
 
@@ -413,6 +402,7 @@ class CHGNetGraphConverter:
         ]
         if len(edge_indices) == 0:
             edge_indices = np.zeros((0, 2), dtype="int64")
+            atom_graph = np.empty((0, 2), dtype=np.int32)
         if len(bond_graph) == 0:
             bond_graph = np.zeros((0, 5)).astype(np.int32)
         graph = self.build_pgl_graph(
@@ -420,9 +410,7 @@ class CHGNetGraphConverter:
             edge_indices=edge_indices,
             to_jimages=image,
             edge_features={
-                "atom_graph": atom_graph_adjacency(
-                    np.asarray(atom_graph, dtype=np.int32), len(edge_indices)
-                ),
+                "atom_graph": np.asarray(atom_graph, dtype=np.int32),
                 "bond_graph": np.asarray(bond_graph, dtype=np.int32),
                 "directed2undirected": np.asarray(directed2undirected, dtype=np.int32),
                 "undirected2directed": np.asarray(undirected2directed, dtype=np.int32),

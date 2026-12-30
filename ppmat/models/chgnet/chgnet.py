@@ -1581,12 +1581,15 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         else:
             volumes = paddle.ones([lattice.shape[0]], dtype=lattice.dtype)
 
-        atom_positions = frac_to_cart_coords(
-            frac_coords,
-            num_atoms=num_atoms,
-            lattices=lattice,
-            sot_training=self.sot_training,
-        )
+        if self.sot_training:
+            lattice_nodes = paddle.repeat_interleave(
+                x=lattice, repeats=num_atoms, axis=0
+            )
+            atom_positions = (frac_coords.unsqueeze(-1) * lattice_nodes).sum(axis=-2)
+        else:
+            atom_positions = frac_to_cart_coords(
+                frac_coords, num_atoms=num_atoms, lattices=lattice
+            )
         center = atom_positions[batched_atom_graph[:, 0]]
         neighbor = atom_positions[batched_atom_graph[:, 1]]
         lattice_edges = paddle.repeat_interleave(x=lattice, repeats=num_edges, axis=0)

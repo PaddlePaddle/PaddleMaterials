@@ -30,7 +30,6 @@ from pymatgen.core import Structure
 from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.models.chgnet.chgnet import CHGNet
 from ppmat.models.chgnet.chgnet_graph_converter import CHGNetGraphConverter
-from ppmat.models.chgnet.chgnet_graph_converter import atom_graph_adjacency
 
 ALL_PROPERTIES = ("energy_per_atom", "force", "stress", "magmom")
 
@@ -206,8 +205,3 @@ def test_batch_isolated_atom_graph():
         assert np.isfinite(float(loss))
         loss.backward()
         assert any(p.grad is not None for p in model.parameters())
-
-
-def test_atom_graph_requires_two_endpoints():
-    with pytest.raises(ValueError, match="Expected atom_graph shape"):
-        atom_graph_adjacency(np.zeros((2, 1), dtype=np.int32), 2)
