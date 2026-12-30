@@ -167,19 +167,21 @@ class ASECalculator(Calculator):
                 f"match ASE requirements. Add handling if needed."
             )
 
-        label_names = [
-            "forces" if x == "force" else x
-            for x in label_names
-            if x not in ("stress", self.stress_key)
-        ]
-        if "energy_per_atom" in label_names and "energy" not in label_names:
-            label_names.append("energy")
+        energy_key = next(
+            (key for key in ("energy", "energy_per_atom") if key in label_names), None
+        )
+        force_key = (
+            "force" if "force" in label_names or "forces" in label_names else None
+        )
+        self.energy_key = getattr(predictor.model, "energy_key", energy_key)
+        self.force_key = getattr(predictor.model, "force_key", force_key)
+        self.implemented_properties = []
+        if self.energy_key is not None:
+            self.implemented_properties.extend(["energy", "free_energy"])
+        if self.force_key is not None:
+            self.implemented_properties.append("forces")
         if self.stress_key is not None:
-            label_names.append("stress")
-        if "energy" in label_names and "free_energy" not in label_names:
-            label_names.append("free_energy")
-        self.implemented_properties = label_names
-
+            self.implemented_properties.append("stress")
         self.predictor = predictor
 
     @classmethod
@@ -280,27 +282,18 @@ class ASECalculator(Calculator):
             # Collect the results into self.results
             self.results = {}
 
-            # energy
-            if "energy" in self.implemented_properties and "energy" in pred:
-                energy = float(np.asarray(pred["energy"]).squeeze())
-            elif (
-                "energy_per_atom" in self.implemented_properties
-                and "energy_per_atom" in pred
-            ):
-                energy = float(np.asarray(pred["energy_per_atom"]).squeeze())
-            else:
-                raise KeyError(
-                    "Neither 'energy' nor 'energy_per_atom' found in prediction."
-                )
-            if self.energy_is_per_atom:
-                energy *= len(atoms)
-            results = {"energy": energy, "free_energy": energy}
+            results = {}
+            if self.energy_key is not None:
+                energy = float(np.asarray(pred[self.energy_key]).item())
+                if self.energy_is_per_atom:
+                    energy *= len(atoms)
+                results["energy"] = results["free_energy"] = energy
 
             # forces, stress
-            if "forces" in self.implemented_properties:
-                results["forces"] = np.asarray(pred["force"], dtype=float).reshape(
-                    len(atoms), 3
-                )
+            if self.force_key is not None:
+                results["forces"] = np.asarray(
+                    pred[self.force_key], dtype=float
+                ).reshape(len(atoms), 3)
             if self.stress_key is not None:
                 stress = np.asarray(pred[self.stress_key], dtype=float).reshape(3, 3)
                 results["stress"] = full_3x3_to_voigt_6_stress(stress) * units.GPa

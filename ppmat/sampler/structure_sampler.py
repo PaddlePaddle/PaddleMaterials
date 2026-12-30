@@ -33,22 +33,6 @@ from ppmat.utils import save_load
 from ppmat.utils.execution import configure_execution_backend
 
 
-class _SampleStructureBuilder(BuildStructure):
-    """Keep failed predictions in place for generation metrics."""
-
-    def __call__(self, crystals_data):
-        if isinstance(crystals_data, list):
-            if self.num_cpus == 1:
-                return [self(data) for data in crystals_data]
-            return p_map(self, crystals_data, num_cpus=self.num_cpus)
-
-        try:
-            return super().__call__(crystals_data)
-        except Exception as exc:
-            logger.warning(f"Failed to build sampled structure: {exc}")
-            return None
-
-
 class StructureSampler:
     """Structure Sampler.
 
@@ -185,10 +169,6 @@ class StructureSampler:
     def _sample_by_dataloader(self, save_path, *, return_structures):
         """Build each structure once for evaluation or saving, keeping failed slots."""
         data_loader = self._build_dataloader()
-        structure_converter = None
-        if save_path is not None or return_structures:
-            build_structure_cfg = self.sample_config["build_structure_cfg"]
-            structure_converter = _SampleStructureBuilder(**build_structure_cfg)
         if save_path is not None:
             os.makedirs(save_path, exist_ok=True)
 
@@ -198,10 +178,10 @@ class StructureSampler:
         total_results = []
         for iter_id, batch_data in enumerate(data_loader):
             results = self.sample(batch_data)["result"]
-            if structure_converter is None:
+            if save_path is None and not return_structures:
                 total_results.extend(results)
                 continue
-            structures = structure_converter(results)
+            structures = self._build_structures(results)
             total_results.extend(structures if return_structures else results)
             if save_path is not None:
                 self._save_structures(structures, save_path, prefix=f"{iter_id + 1}_")
@@ -286,15 +266,26 @@ class StructureSampler:
         self._save_result(result, save_path)
         return result
 
+    def _build_structures(self, results):
+        converter = BuildStructure(**self.sample_config["build_structure_cfg"])
+
+        def build_one(result):
+            try:
+                return converter(result)
+            except Exception as exc:
+                logger.warning(f"Failed to build sampled structure: {exc}")
+                return None
+
+        if converter.num_cpus == 1:
+            return [build_one(result) for result in results]
+        return p_map(build_one, results, num_cpus=converter.num_cpus)
+
     def _save_result(self, result, save_path):
         if save_path is None:
             return
         os.makedirs(save_path, exist_ok=True)
         logger.info(f"Save results to {save_path}")
-        structure_converter = _SampleStructureBuilder(
-            **self.sample_config["build_structure_cfg"]
-        )
-        structures = structure_converter(result["result"])
+        structures = self._build_structures(result["result"])
         self._save_structures(structures, save_path)
 
     @staticmethod

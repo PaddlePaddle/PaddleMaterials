@@ -607,11 +607,7 @@ class AngleEncoder(paddle.nn.Layer):
             order=circular_harmonics_order, learnable=learnable
         )
 
-    def forward(
-        self,
-        bond_i: paddle.Tensor,
-        bond_j: paddle.Tensor,
-    ) -> paddle.Tensor:
+    def forward(self, bond_i: paddle.Tensor, bond_j: paddle.Tensor) -> paddle.Tensor:
         """Compute the angles between normalized vectors.
 
         Args:
@@ -1552,8 +1548,9 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
     ):
         """Run geometry, message passing, readout, force and stress as one graph."""
         if "stress" in self.property_names:
-            strain_eye = paddle.eye(3, dtype=lattice.dtype)[None, :, :] + strains
-            lattice = paddle.matmul(lattice, strain_eye)
+            lattice = paddle.matmul(
+                lattice, paddle.eye(3, dtype=lattice.dtype)[None, :, :] + strains
+            )
             volumes = paddle.sum(
                 lattice[:, 0] * paddle.cross(x=lattice[:, 1], y=lattice[:, 2], axis=-1),
                 axis=-1,
@@ -1561,10 +1558,9 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         else:
             volumes = paddle.ones([lattice.shape[0]], dtype=lattice.dtype)
 
-        lattice_nodes = paddle.repeat_interleave(x=lattice, repeats=num_atoms, axis=0)
         atom_positions = paddle.matmul(
             frac_coords.unsqueeze(1),
-            lattice_nodes,
+            paddle.repeat_interleave(x=lattice, repeats=num_atoms, axis=0),
         ).squeeze(1)
         center = atom_positions[batched_atom_graph[:, 0]]
         neighbor = atom_positions[batched_atom_graph[:, 1]]
