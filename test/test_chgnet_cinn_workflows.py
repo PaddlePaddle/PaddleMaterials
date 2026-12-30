@@ -31,6 +31,7 @@ from ppmat.datasets.collate_fn import DefaultCollator
 from ppmat.models.chgnet.chgnet import AngleEncoder
 from ppmat.models.chgnet.chgnet import CHGNet
 from ppmat.models.chgnet.chgnet_graph_converter import CHGNetGraphConverter
+from ppmat.utils.execution import compiled_execution
 
 ALL_PROPERTIES = ("energy_per_atom", "force", "stress", "magmom")
 
@@ -87,37 +88,29 @@ def test_cinn_uses_one_complete_forward_boundary(monkeypatch):
     assert np.asarray(prediction["stress"]).shape == (3, 3)
 
 
-def test_sot_gradients_follow_current_backend_capture_and_mode(monkeypatch):
-    model = _make_model(property_names=("energy_per_atom",))
-    flags = []
-    encode = model.angle_basis_expansion.forward
+def test_only_compiled_training_detaches_acos_input(monkeypatch):
+    encoder = AngleEncoder()
+    bond_i = paddle.to_tensor([[1.0, 0.0, 0.0]], stop_gradient=False)
+    bond_j = paddle.to_tensor([[0.0, 1.0, 0.0]])
+    detached = []
+    acos = paddle.acos
 
-    def track_angles(bond_i, bond_j, use_sot_gradients=False):
-        flags.append(use_sot_gradients)
-        return encode(bond_i, bond_j, use_sot_gradients)
+    def track_acos(x):
+        detached.append(x.stop_gradient)
+        return acos(x)
 
-    # Exercise the real geometry and angle calculation without compiling on CPU.
-    monkeypatch.setattr(
-        CHGNet,
-        "_run_runtime",
-        lambda self, name, function, *args, **kwargs: function(*args, **kwargs),
-    )
-    monkeypatch.setattr(model.angle_basis_expansion, "forward", track_angles)
-    model.set_runtime_options({"cinn": {"full_graph": False}})
-    model.train()
-    model({"graph": _make_graph()}, return_loss=False)
-    model.set_execution_backend("cinn")
-    model({"graph": _make_graph()}, return_loss=False)
-    model.eval()
-    model({"graph": _make_graph()}, return_loss=False)
-    model.train()
-    model.set_runtime_options({"cinn": {"full_graph": True}})
-    model({"graph": _make_graph()}, return_loss=False)
-
-    assert flags == [False, True, False, False]
+    monkeypatch.setattr(paddle, "acos", track_acos)
+    encoder(bond_i, bond_j)
+    with compiled_execution():
+        encoder(bond_i, bond_j)
+        encoder.eval()
+        encoder(bond_i, bond_j)
+    encoder(bond_i, bond_j)
+    assert detached == [False, True, False, False]
 
 
-def test_sot_angles_match_eager_through_second_derivatives():
+@pytest.mark.parametrize("full_graph", [False, True], ids=["sot", "ast"])
+def test_compiled_angles_match_eager_through_second_derivatives(full_graph):
     encoder = AngleEncoder()
     encoder.fourier_expansion = paddle.nn.Identity()
     # Include nearly parallel and antiparallel bonds where acos is sensitive.
@@ -128,21 +121,23 @@ def test_sot_angles_match_eager_through_second_derivatives():
         stop_gradient=False,
     )
 
-    def evaluate(use_sot_gradients):
-        angle = encoder(bond_i, bond_j, use_sot_gradients=use_sot_gradients)
+    def evaluate():
+        angle = encoder(bond_i, bond_j)
         grad = paddle.grad(angle.sum(), bond_j, create_graph=True)[0]
         grad2 = paddle.grad(grad.sum(), bond_j)[0]
         return angle, grad, grad2
 
-    reference = evaluate(False)
-    for actual, expected in zip(evaluate(True), reference):
+    reference = evaluate()
+    with compiled_execution():
+        result = evaluate()
+        # Exercise PIR buffer reuse on CPU without requiring a CINN-enabled build.
+        compiled = paddle.jit.to_static(encoder, full_graph=full_graph)
+        angle = compiled(bond_i, bond_j)
+    for actual, expected in zip(result, reference):
         np.testing.assert_allclose(
             actual.numpy(), expected.numpy(), rtol=1e-6, atol=1e-6
         )
-    # Exercise PIR buffer reuse on CPU without requiring a CINN-enabled build.
-    compiled = paddle.jit.to_static(encoder, full_graph=False)
-    actual = compiled(bond_i, bond_j, use_sot_gradients=True)
-    np.testing.assert_allclose(actual.numpy(), reference[0].numpy(), atol=1e-6)
+    np.testing.assert_allclose(angle.numpy(), reference[0].numpy(), atol=1e-6)
 
 
 @pytest.mark.parametrize(

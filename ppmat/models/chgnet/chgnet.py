@@ -32,6 +32,7 @@ from ppmat.models.chgnet.prefitted_weights import MPTrj_prefitted_data
 from ppmat.models.common.runtime import RuntimeMixin
 from ppmat.models.common.runtime import runtime_boundary
 from ppmat.utils import logger
+from ppmat.utils.execution import in_compiled_execution
 from ppmat.utils.scatter import scatter
 
 if TYPE_CHECKING:
@@ -610,20 +611,18 @@ class AngleEncoder(paddle.nn.Layer):
         self,
         bond_i: paddle.Tensor,
         bond_j: paddle.Tensor,
-        use_sot_gradients: bool = False,
     ) -> paddle.Tensor:
         """Compute the angles between normalized vectors.
 
         Args:
             bond_i (Tensor): normalized left bond vector [n_angle, 3]
             bond_j (Tensor): normalized right bond vector [n_angle, 3]
-            use_sot_gradients (bool): Use differentiable primitives for SOT training.
 
         Returns:
             angle_fea (Tensor):  expanded cos_ij [n_angle, angle_feature_dim]
         """
         cosine_ij = paddle.sum(x=bond_i * bond_j, axis=1) * (1 - 1e-06)
-        if use_sot_gradients:
+        if self.training and in_compiled_execution():
             # PIR cannot differentiate acos_grad. The Taylor expansion at the
             # detached input preserves the value and derivatives through order
             # two, as required for force and stress training.
@@ -1471,12 +1470,6 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         offset_tmp = paddle.repeat_interleave(undirected2directed_len_cumsum, num_edges)
         directed2undirected = directed2undirected + offset_tmp
 
-        # The trainer can change the backend and capture mode after construction.
-        use_sot_gradients = (
-            self.training
-            and self.execution_backend == "cinn"
-            and not self.get_runtime_options("cinn")["full_graph"]
-        )
         (
             energy,
             force,
@@ -1502,7 +1495,6 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
             undirected2directed=undirected2directed,
             atom_owners=atom_owners,
             directed2undirected=directed2undirected,
-            use_sot_gradients=use_sot_gradients,
         )
 
         atoms_per_graph = paddle.bincount(x=atom_owners)
@@ -1557,7 +1549,6 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         undirected2directed,
         atom_owners,
         directed2undirected,
-        use_sot_gradients: bool,
     ):
         """Run geometry, message passing, readout, force and stress as one graph."""
         if "stress" in self.property_names:
@@ -1594,9 +1585,7 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         )
         bond_vecs_i = paddle.gather(x=bond_vectors, axis=0, index=bond_vecs_i_index)
         bond_vecs_j = paddle.gather(x=bond_vectors, axis=0, index=bond_vecs_j_index)
-        angle_bases = self.angle_basis_expansion(
-            bond_vecs_i, bond_vecs_j, use_sot_gradients=use_sot_gradients
-        )
+        angle_bases = self.angle_basis_expansion(bond_vecs_i, bond_vecs_j)
 
         return self._compute(
             atomic_numbers=atomic_numbers,
