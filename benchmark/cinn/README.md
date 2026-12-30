@@ -37,9 +37,10 @@ DiffNMR 沿用原有入口显式选择 `best.pdparams` 的规则。
 其他权重，应设置 `weights_name`。现有依赖 checkpoint 的路径可按清单覆盖重定位。
 匹配的新工作流可整体替换旧包的 `Sample.metrics` 组件，避免不同 metric 的参数混用。
 
-结构生成推理同时检查真实标签上的 loss 与生产 `Sample.metrics`。后者通过同一个
-已加载模型的 StructureSampler 采样、后处理、结构转换和科学指标计算，保留构造
-失败的样本位置。loss 与采样指标分别计时；`sample_metric_seconds` 不计入 Trainer
+结构生成推理同时检查真实标签上的 loss 与生产 `Sample.metrics`。批测复用已加载的
+模型，每轮从缓存中取出相同批次的独立副本。采样、后处理、结构转换和指标计算
+沿用 `StructureSampler` 的实现，构造失败的样本在原位置保留为 `None`。
+loss 与采样指标分别计时，`sample_metric_seconds` 不计入 Trainer
 的 `warm_seconds`，并逐轮检查指标。指标没有可评价结构、返回 NaN 或超时均不能通过。
 报告还保存采样输入、配置、参考文件与辅助势 checkpoint 的指纹、样本数和扩散步数。
 小样本数值对比不代表完整生成质量评估，不能用两步采样代替生产配置的完整扩散过程。

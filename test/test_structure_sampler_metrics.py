@@ -17,6 +17,7 @@ import pytest
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
 
+from benchmark.cinn.benchmark_config import build_benchmark_sampler
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.metrics.csp_metric import CSPMetric
 from ppmat.metrics.utils import Crystal
@@ -229,7 +230,7 @@ def test_csp_raw_arrays_keep_matching_semantics():
     assert result["rms_dist"] == pytest.approx(0.0, abs=1e-8)
 
 
-def test_from_model_preserves_loaded_model_runtime_and_postprocessing(monkeypatch):
+def test_benchmark_sampler_preserves_model_runtime_and_postprocessing(monkeypatch):
     model = BatchModel([])
     model.execution_backend = "cinn"
     model.training = True
@@ -247,7 +248,7 @@ def test_from_model_preserves_loaded_model_runtime_and_postprocessing(monkeypatc
     )
     config = {"post_transforms": [{"__class_name__": "test"}], "data": {}}
 
-    sampler = structure_sampler.StructureSampler.from_model(model, config)
+    sampler = build_benchmark_sampler(model, config)
 
     assert sampler.model is model
     assert sampler.execution_backend == "cinn"
@@ -268,7 +269,10 @@ def test_provided_loader_preserves_metrics_and_failed_slots(sampling_case, monke
     monkeypatch.setattr(structure_sampler, "build_dataloader", unexpected_loader)
     cached_loader = [{"index": 0}, {"index": 1}]
 
-    actual = sampler.compute_metric(dataloader=cached_loader)
+    benchmark_sampler = build_benchmark_sampler(
+        sampler.model, sampler.sample_config, cached_loader
+    )
+    actual = benchmark_sampler.compute_metric()
 
     assert actual == expected
     assert actual["num_generated"] == 3
@@ -284,5 +288,8 @@ def test_provided_empty_loader_does_not_fall_back(sampling_case, monkeypatch):
 
     monkeypatch.setattr(structure_sampler, "build_dataloader", unexpected_loader)
 
-    assert sampler.sample_by_dataloader(dataloader=[]) == []
+    benchmark_sampler = build_benchmark_sampler(
+        sampler.model, sampler.sample_config, []
+    )
+    assert benchmark_sampler.sample_by_dataloader() == []
     assert conversions == []

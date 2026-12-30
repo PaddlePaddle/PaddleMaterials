@@ -677,14 +677,27 @@ def flatten_sample_outputs(structures):
     return result
 
 
-def prepare_sampling(
-    config, model, request, provenance, *, build_loader=None, sampler_class=None
-):
-    """Bind the production sampler to the loaded model and immutable inputs."""
+def build_benchmark_sampler(model, sample_config, loader=None):
+    """Reuse the configured model and replay fixed batches through the sampler."""
+    from ppmat.sampler import StructureSampler
+
+    class BenchmarkSampler(StructureSampler):
+        def __init__(self):
+            self.model = model
+            self.config = {"Sample": sample_config}
+            self.execution_backend = getattr(model, "execution_backend", None)
+            self._init_sample_config(sample_config)
+
+        def _build_dataloader(self):
+            return loader
+
+    return BenchmarkSampler()
+
+
+def prepare_sampling_loader(config, request, provenance, *, build_loader=None):
+    """Cache sampling inputs and record the matching metric references."""
     if build_loader is None:
         from ppmat.datasets import build_dataloader as build_loader
-    if sampler_class is None:
-        from ppmat.sampler import StructureSampler as sampler_class
 
     sample = config.get("Sample") or {}
     data = sample.get("data")
@@ -760,11 +773,10 @@ def prepare_sampling(
             metric_evaluator_device=None,
             metric_evaluator_gpu_name=None,
         )
-    sampler = sampler_class.from_model(model, sample)
-    return sampler, CachedLoader(batches, original)
+    return CachedLoader(batches, original)
 
 
-def sampling_metric_pass(sampler, loader, config, provenance):
+def sampling_metric_pass(sampler, config, provenance):
     """Use production metrics; observe the auxiliary potential's real weights."""
     from ppmat.utils import save_load
 
@@ -796,7 +808,7 @@ def sampling_metric_pass(sampler, loader, config, provenance):
 
     save_load._load_pretrain_from_path = observe
     try:
-        values = sampler.compute_metric(dataloader=loader)
+        values = sampler.compute_metric()
     finally:
         save_load._load_pretrain_from_path = original
     if is_sum and not provenance.get("metric_evaluator_checkpoint_hash"):
@@ -811,7 +823,6 @@ def build_sampling_only(config, directory, request, output, provenance):
     import paddle
 
     from ppmat.models import build_model
-    from ppmat.sampler import StructureSampler
     from ppmat.utils.execution import configure_execution_backend
     from ppmat.utils.misc import set_random_seed
 
@@ -844,7 +855,6 @@ def build_sampling_only(config, directory, request, output, provenance):
             or (config.get("Sample") or {}).get("model_sample_params")
             or {}
         )
-        sampler = StructureSampler.from_model(model, config.get("Sample") or {})
         loader = None
         provenance.update(
             sample_size=1,
@@ -855,7 +865,8 @@ def build_sampling_only(config, directory, request, output, provenance):
             sample_num_inference_steps=params.get("num_inference_steps", 1000),
         )
     else:
-        sampler, loader = prepare_sampling(config, model, request, provenance)
+        loader = prepare_sampling_loader(config, request, provenance)
+    sampler = build_benchmark_sampler(model, config.get("Sample") or {}, loader)
     initial = {key: value.clone() for key, value in model.state_dict().items()}
     provenance.update(
         initial_state_hash=fingerprint(initial),
@@ -879,7 +890,7 @@ def build_sampling_only(config, directory, request, output, provenance):
                 )
             raw = raw["result"]
         else:
-            raw = sampler.sample_by_dataloader(dataloader=loader)
+            raw = sampler.sample_by_dataloader()
         return {}, flatten_sample_outputs(raw)
 
     result = measure_passes(
@@ -1298,10 +1309,11 @@ def build_workflow(request, output, provenance=None):
     sample_metric = None
     if sample_metrics:
         stage_progress(output, provenance, "sampling_data_and_reference")
-        sampler, sample_loader = prepare_sampling(config, model, request, provenance)
+        sample_loader = prepare_sampling_loader(config, request, provenance)
+        sampler = build_benchmark_sampler(model, config["Sample"], sample_loader)
 
         def sample_metric():
-            return sampling_metric_pass(sampler, sample_loader, config, provenance)
+            return sampling_metric_pass(sampler, config, provenance)
 
     def reset():
         model.set_state_dict(initial_state)

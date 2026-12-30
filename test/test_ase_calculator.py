@@ -204,7 +204,9 @@ def test_registered_calculator_enables_mattersim_stress(monkeypatch):
     def load_model(model_name, weights_name, model_config_modifier):
         assert model_name == "mattersim_1M"
         assert weights_name is None
-        predictor.config["Model"] = model_config_modifier(predictor.config["Model"])
+        config = model_config_modifier(predictor.config["Model"])
+        predictor.config["Model"] = config
+        predictor.stress_key = config["__init_params__"]["stress_key"]
         return predictor.model, predictor.config
 
     predictor.eval = lambda: None
@@ -219,6 +221,7 @@ def test_registered_calculator_enables_mattersim_stress(monkeypatch):
 
     assert atoms.get_potential_energy() == pytest.approx(-10.0)
     assert predictor.config["Model"]["__init_params__"]["stress_key"] == "stress"
+    assert predictor.model.stress_key == "stress"
     np.testing.assert_allclose(
         atoms.get_stress(), np.array([1.0, 2.0, 3.0, 0.4, 0.5, 0.6]) * units.GPa
     )

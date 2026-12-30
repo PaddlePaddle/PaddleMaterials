@@ -180,6 +180,11 @@ class ASECalculator(Calculator):
 
         predictor = BasePredictor(model_name=model_name, weights_name=weights_name)
         predictor.load_inference_model(interface_type="ase")
+        model_config = predictor.config["Model"]
+        if model_config["__class_name__"] == "M3GNet":
+            # Registered MatterSim models can disable stress, which cell filters need.
+            predictor.model.stress_key = "stress"
+            model_config["__init_params__"]["stress_key"] = "stress"
         return cls(predictor, **kwargs)
 
     def structure_to_ase(self, structures):

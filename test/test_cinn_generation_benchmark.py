@@ -60,13 +60,11 @@ class GenerationBenchmarkTests(unittest.TestCase):
                 return iter([{"structure_array": {"num_atoms": [8]}}])
 
         provenance = {}
-        self.worker.prepare_sampling(
+        self.worker.prepare_sampling_loader(
             config,
-            object(),
             {"steps": 1},
             provenance,
             build_loader=lambda cfg: Loader(),
-            sampler_class=types.SimpleNamespace(from_model=lambda model, cfg: object()),
         )
         self.assertEqual(config, original)
         return provenance
@@ -206,7 +204,7 @@ class GenerationBenchmarkTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "evaluated"):
             self.worker.validate_sample_metrics({"sun_rate": 0.0, "num_evaluated": 0})
 
-    def test_sampling_uses_cached_inputs_and_preserves_failed_slots(self):
+    def test_sampling_replays_fresh_copies_of_cached_inputs(self):
         reference = self.fixture.root / "reference.lmdb"
         reference.write_bytes(b"actual reference bytes")
         config = {
@@ -224,7 +222,6 @@ class GenerationBenchmarkTests(unittest.TestCase):
                 "model_sample_params": {"num_inference_steps": 1000},
             }
         }
-        model = object()
 
         class Loader:
             dataset = [0, 1]
@@ -233,31 +230,16 @@ class GenerationBenchmarkTests(unittest.TestCase):
             def __iter__(self):
                 return iter([{"structure_array": {"num_atoms": [8]}}])
 
-        class Sampler:
-            @classmethod
-            def from_model(cls, loaded, sample_config):
-                obj = cls()
-                obj.model = loaded
-                return obj
-
-            def compute_metric(self, dataloader=None):
-                batch = next(iter(dataloader))
-                count = batch["structure_array"]["num_atoms"][0]
-                batch["structure_array"]["num_atoms"][0] = 99
-                return {"num_evaluated": 1, "geometry": count}
-
         provenance = {}
-        sampler, loader = self.worker.prepare_sampling(
+        loader = self.worker.prepare_sampling_loader(
             config,
-            model,
             {"steps": 1},
             provenance,
             build_loader=lambda cfg: Loader(),
-            sampler_class=Sampler,
         )
-        self.assertIs(sampler.model, model)
-        self.assertEqual(sampler.compute_metric(dataloader=loader)["geometry"], 8)
-        self.assertEqual(sampler.compute_metric(dataloader=loader)["geometry"], 8)
+        batch = next(iter(loader))
+        batch["structure_array"]["num_atoms"][0] = 99
+        self.assertEqual(next(iter(loader))["structure_array"]["num_atoms"][0], 8)
         self.assertEqual(provenance["sample_size"], 1)
         self.assertEqual(provenance["sample_num_inference_steps"], 1000)
         self.assertEqual(
@@ -304,15 +286,12 @@ class GenerationBenchmarkTests(unittest.TestCase):
             def __iter__(self):
                 return iter([{"structure_array": {"num_atoms": [8]}}])
 
-        sampler_class = types.SimpleNamespace(from_model=lambda model, cfg: object())
         with self.assertRaisesRegex(self.worker.BenchmarkUnconfigured, "reference"):
-            self.worker.prepare_sampling(
+            self.worker.prepare_sampling_loader(
                 {"Sample": sample},
-                object(),
                 {"steps": 1},
                 {},
                 build_loader=lambda cfg: Loader(),
-                sampler_class=sampler_class,
             )
 
     def test_private_package_cache_preserves_original_archives(self):
@@ -530,7 +509,7 @@ class GenerationBenchmarkTests(unittest.TestCase):
         )
 
         class Sampler:
-            def compute_metric(self, dataloader=None):
+            def compute_metric(self):
                 save_load._load_pretrain_from_path(
                     str(checkpoint.with_suffix("")), model
                 )
@@ -540,7 +519,6 @@ class GenerationBenchmarkTests(unittest.TestCase):
         with patch.dict(sys.modules, {"ppmat.utils": utils, "paddle": paddle}):
             self.worker.sampling_metric_pass(
                 Sampler(),
-                object(),
                 {"Sample": {"metrics": {"__class_name__": "SUMMetric"}}},
                 provenance,
             )
