@@ -74,18 +74,7 @@ def structure_validity(crystal, cutoff=0.5):
 
 
 class Crystal(object):
-    """Wrap raw arrays or prebuilt structures; None represents failed construction."""
-
     def __init__(self, crys_array_dict):
-        prebuilt_structure = None
-        if isinstance(crys_array_dict, Structure):
-            prebuilt_structure = crys_array_dict
-            crys_array_dict = {
-                "frac_coords": prebuilt_structure.frac_coords,
-                "atom_types": prebuilt_structure.atomic_numbers,
-                "lengths": prebuilt_structure.lattice.abc,
-                "angles": prebuilt_structure.lattice.angles,
-            }
         fields = set(crys_array_dict or ())
         if not {"atom_types", "frac_coords"} <= fields or not (
             "lattice" in fields or {"lengths", "angles"} <= fields
@@ -130,18 +119,12 @@ class Crystal(object):
         if len(tuple(self.atom_types.shape)) > 1:
             self.dict["atom_types"] = np.argmax(self.atom_types, axis=-1) + 1
             self.atom_types = np.argmax(self.atom_types, axis=-1) + 1
-        if prebuilt_structure is None:
-            self.get_structure()
-        else:
-            self._set_structure(prebuilt_structure)
+        self.get_structure()
         self.get_composition()
         self.get_validity()
         self.get_fingerprints()
 
     def get_structure(self):
-        self._set_structure(None)
-
-    def _set_structure(self, structure):
         if min(self.lengths.tolist()) < 0:
             self.structure = None
             self.constructed = False
@@ -156,16 +139,14 @@ class Crystal(object):
             self.invalid_reason = "nan_value"
         else:
             try:
-                if structure is None:
-                    structure = Structure(
-                        lattice=Lattice.from_parameters(
-                            *(self.lengths.tolist() + self.angles.tolist())
-                        ),
-                        species=self.atom_types,
-                        coords=self.frac_coords,
-                        coords_are_cartesian=False,
-                    )
-                self.structure = structure
+                self.structure = Structure(
+                    lattice=Lattice.from_parameters(
+                        *(self.lengths.tolist() + self.angles.tolist())
+                    ),
+                    species=self.atom_types,
+                    coords=self.frac_coords,
+                    coords_are_cartesian=False,
+                )
                 self.constructed = True
                 if self.structure.volume < 0.1:
                     self.constructed = False

@@ -14,7 +14,6 @@
 
 from unittest.mock import patch
 
-import numpy as np
 import pytest
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
@@ -35,14 +34,6 @@ def conventional_fcc(atom_type, length):
         "lengths": [length] * 3,
         "angles": [90] * 3,
     }
-
-
-def primitive_fcc(element):
-    return Structure(
-        Lattice.from_parameters(2.6, 2.6, 2.6, 60, 60, 60),
-        [element],
-        [[0, 0, 0]],
-    )
 
 
 class BatchModel:
@@ -181,17 +172,16 @@ def test_single_sample_save_skips_invalid_structures(sampling_case, tmp_path):
     assert [path.name for path in tmp_path.glob("*.cif")] == ["Au1_2.cif"]
 
 
-def test_crystal_uses_prebuilt_structure_without_reconstructing():
-    structure = primitive_fcc("Cu")
+@pytest.mark.parametrize("missing", ["atom_types", "frac_coords", "lengths", "angles"])
+def test_crystal_rejects_incomplete_predictions(missing):
+    raw = conventional_fcc(29, 3.6)
+    del raw[missing]
+    crystal = Crystal(raw)
 
-    crystal = Crystal(structure)
-
-    assert crystal.structure is structure
-    assert crystal.constructed
-    assert crystal.valid
-    assert crystal.elems == (29,)
-    assert crystal.comps == (1,)
-    np.testing.assert_allclose(crystal.frac_coords, [[0, 0, 0]])
+    assert crystal.structure is None
+    assert not crystal.constructed
+    assert not crystal.valid
+    assert crystal.invalid_reason == "construction_failed"
 
 
 def test_crystal_rejects_negative_lattice_length():
@@ -204,12 +194,15 @@ def test_crystal_rejects_negative_lattice_length():
     assert crystal.invalid_reason == "non_positive_lattice"
 
 
-def test_csp_prebuilt_structures_count_invalid_pairs_in_match_denominator():
-    copper = primitive_fcc("Cu")
-    gold = primitive_fcc("Au")
+def test_csp_counts_none_in_match_denominator():
+    copper = {
+        "atom_types": [29],
+        "frac_coords": [[0, 0, 0]],
+        "lattice": Lattice.cubic(3.6).matrix.tolist(),
+    }
     metric = CSPMetric("unused.csv")
 
-    result = metric([copper, None, gold], [copper, copper, None])
+    result = metric([copper, None, copper], [copper, copper, None])
 
     assert result["match_rate"] == pytest.approx(1 / 3)
     assert result["rms_dist"] == pytest.approx(0.0, abs=1e-8)
