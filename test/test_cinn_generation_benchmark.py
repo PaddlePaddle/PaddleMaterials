@@ -19,6 +19,7 @@ import csv
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 import types
 import unittest
@@ -60,27 +61,27 @@ class GenerationBenchmarkTests(unittest.TestCase):
                 return iter([{"structure_array": {"num_atoms": [8]}}])
 
         provenance = {}
-        self.worker.prepare_sampling_loader(
+        loader = self.worker.prepare_sampling_loader(
             config,
             {"steps": 1, **request},
             provenance,
             build_loader=lambda cfg: Loader(),
         )
         self.assertEqual(config, original)
-        return provenance
+        return provenance, loader
 
     def test_registered_reference_asset_is_resolved_and_hashed_without_config_mutation(
         self,
     ):
         reference = self.fixture.root / "reference.lmdb"
         reference.write_bytes(b"verified uncompressed asset")
-        assets = types.ModuleType("ppmat.assets")
-        assets.build_assets = lambda name: {"mattergen_mp2020": reference}[name]
         for params in ({"reference_name": "mattergen_mp2020"}, {}):
-            with self.subTest(params=params), patch.dict(
-                sys.modules, {"ppmat.assets": assets}
-            ):
-                provenance = self.prepare_reference(params)
+            with self.subTest(params=params), patch.object(
+                self.worker, "resolve_reference_asset", return_value=str(reference)
+            ) as resolve:
+                provenance, loader = self.prepare_reference(params)
+                resolve.assert_called_once_with("mattergen_mp2020")
+            self.assertEqual(loader.reference_path, str(reference))
             self.assertEqual(
                 provenance["metric_reference_hashes"].get("reference_path"),
                 hashlib.sha256(b"verified uncompressed asset").hexdigest(),
@@ -91,27 +92,69 @@ class GenerationBenchmarkTests(unittest.TestCase):
             ).hexdigest()
             self.assertEqual(provenance["metric_config_hash"], expected)
 
+    def test_reference_lock_only_serializes_independent_workers(self):
+        assets = types.SimpleNamespace(build_assets=lambda name: name)
+        dist = types.SimpleNamespace(get_world_size=lambda: 1)
+        paddle = types.SimpleNamespace(distributed=dist)
+        root = self.fixture.root / "assets"
+        with patch.dict(os.environ, PADDLEMATERIALS_ASSET_HOME=str(root)), patch.dict(
+            sys.modules, {"paddle": paddle, "ppmat.assets": assets}
+        ), patch("filelock.FileLock") as lock:
+            self.assertEqual(self.worker.resolve_reference_asset("test"), "test")
+            lock.return_value.__enter__.assert_called_once()
+            self.assertEqual(lock.call_args.args[0].parent, root)
+            lock.reset_mock()
+            dist.get_world_size = lambda: 2
+            self.assertEqual(self.worker.resolve_reference_asset("test"), "test")
+            lock.assert_not_called()
+
+    def test_sum_metric_reuses_prepared_reference_without_mutating_config(self):
+        reference = self.fixture.root / "reference.lmdb"
+        reference.write_bytes(b"verified reference")
+        params = {"reference_name": "custom", "max_steps": 1}
+        with patch.object(
+            self.worker, "resolve_reference_asset", return_value=str(reference)
+        ) as resolve:
+            _, loader = self.prepare_reference(params)
+            resolve.assert_called_once_with("custom")
+        metric = {"__class_name__": "SUMMetric", "__init_params__": params}
+        original = copy.deepcopy(metric)
+        modules = {
+            "ppmat.datasets.transform": types.SimpleNamespace(
+                build_post_transforms=lambda cfg: None
+            ),
+            "ppmat.sampler": types.SimpleNamespace(StructureSampler=object),
+            "ppmat.metrics": types.SimpleNamespace(
+                build_metric=lambda cfg: lambda data: cfg["__init_params__"]
+            ),
+        }
+        with patch.dict(sys.modules, modules):
+            sampler = self.worker.build_benchmark_sampler(
+                object(), {"metrics": metric}, loader
+            )
+            sampler.sample_by_dataloader = lambda path: []
+            result = sampler.compute_metric()
+        self.assertEqual(metric, original)
+        self.assertEqual(result, {**params, "reference_path": str(reference)})
+
     def test_sampling_only_skips_registered_reference(self):
-        assets = types.ModuleType("ppmat.assets")
-        assets.build_assets = lambda name: self.fail("Unexpected reference download")
-        with patch.dict(sys.modules, {"ppmat.assets": assets}):
-            provenance = self.prepare_reference({}, inference_scope="sampling_only")
+        with patch.object(self.worker, "resolve_reference_asset") as resolve:
+            provenance, _ = self.prepare_reference({}, inference_scope="sampling_only")
+            resolve.assert_not_called()
         self.assertNotIn("metric_reference_hashes", provenance)
 
     def test_invalid_explicit_reference_path_never_falls_back_to_an_asset(self):
-        assets = types.ModuleType("ppmat.assets")
-
-        def forbidden(name):
-            raise AssertionError("Explicit local references must never fall back")
-
-        assets.build_assets = forbidden
         for path in (str(self.fixture.root / "missing.lmdb"), ""):
-            with self.subTest(path=path), patch.dict(
-                sys.modules, {"ppmat.assets": assets}
-            ), self.assertRaisesRegex(self.worker.BenchmarkUnconfigured, "unavailable"):
-                self.prepare_reference(
-                    {"reference_path": path, "reference_name": "mattergen_mp2020"}
-                )
+            with self.subTest(path=path), patch.object(
+                self.worker, "resolve_reference_asset"
+            ) as resolve:
+                with self.assertRaisesRegex(
+                    self.worker.BenchmarkUnconfigured, "unavailable"
+                ):
+                    self.prepare_reference(
+                        {"reference_path": path, "reference_name": "mattergen_mp2020"}
+                    )
+                resolve.assert_not_called()
 
     def test_sample_metric_fallback_keeps_registered_model_and_sampling_steps(self):
         f = self.fixture

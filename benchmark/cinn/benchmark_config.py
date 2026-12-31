@@ -713,10 +713,32 @@ def build_benchmark_sampler(model, sample_config, loader=None):
             if self._sum_metric is None:
                 from ppmat.metrics import build_metric
 
+                path = getattr(loader, "reference_path", None)
+                if path is not None:
+                    params = cfg.get("__init_params__") or {}
+                    cfg = {**cfg, "__init_params__": {**params, "reference_path": path}}
                 self._sum_metric = build_metric(cfg)
             return self._sum_metric(self.sample_by_dataloader(save_path))
 
     return BenchmarkSampler()
+
+
+def resolve_reference_asset(name):
+    """Serialize independent benchmark workers sharing the reference cache."""
+    from filelock import FileLock
+    from paddle import distributed as dist
+
+    from ppmat.assets import build_assets
+
+    # The downloader synchronizes distributed ranks at a barrier.
+    if dist.get_world_size() > 1:
+        return build_assets(name)
+    root = Path(
+        os.environ.get("PADDLEMATERIALS_ASSET_HOME", "~/.paddlemat/assets")
+    ).expanduser()
+    root.mkdir(parents=True, exist_ok=True)
+    with FileLock(root / ".assets.lock", timeout=1800):
+        return build_assets(name)
 
 
 def prepare_sampling_loader(config, request, provenance, *, build_loader=None):
@@ -750,6 +772,7 @@ def prepare_sampling_loader(config, request, provenance, *, build_loader=None):
             "num_inference_steps", 1000
         ),
     )
+    loader = CachedLoader(batches, original)
     if request.get("inference_scope") != "sampling_only":
         metric = sample.get("metrics")
         if not metric:
@@ -763,11 +786,10 @@ def prepare_sampling_loader(config, request, provenance, *, build_loader=None):
             metric["__class_name__"] == "SUMMetric"
             and params.get("reference_path") is None
         ):
-            from ppmat.assets import build_assets
-
-            reference_inputs["reference_path"] = build_assets(
+            loader.reference_path = resolve_reference_asset(
                 params.get("reference_name", "mattergen_mp2020")
             )
+            reference_inputs["reference_path"] = loader.reference_path
         for key in ("reference_path", "gt_file_path"):
             value = reference_inputs[key]
             if value is not None:
@@ -798,7 +820,7 @@ def prepare_sampling_loader(config, request, provenance, *, build_loader=None):
             metric_evaluator_device=None,
             metric_evaluator_gpu_name=None,
         )
-    return CachedLoader(batches, original)
+    return loader
 
 
 def sampling_metric_pass(sampler, config, provenance):

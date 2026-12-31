@@ -38,7 +38,7 @@ def build_assets(
     """Return the cached LMDB path for a registered gzip archive.
 
     ``cache_dir`` overrides ``PADDLEMATERIALS_ASSET_HOME``, which defaults to
-    ``~/.paddlemat/assets``. Each name has its own directory and process lock.
+    ``~/.paddlemat/assets``. Each name has its own directory.
     """
     if name is None:
         return None
@@ -52,13 +52,7 @@ def build_assets_from_name(
     url = ASSET_REGISTRY[name]
     md5 = ASSET_MD5_REGISTRY[name]
 
-    from filelock import FileLock
-
     if cache_dir is None:
         cache_dir = os.environ.get("PADDLEMATERIALS_ASSET_HOME", "~/.paddlemat/assets")
     directory = Path(cache_dir).expanduser() / name
-    directory.mkdir(parents=True, exist_ok=True)
-    # Only some ranks may load an asset. Avoid the collective download barriers.
-    with FileLock(directory / ".lock", timeout=1800):
-        archive = download._download(url, directory, md5)
-        return download._decompress(archive)
+    return download.get_path_from_url(url, directory, md5)

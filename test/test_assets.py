@@ -22,6 +22,7 @@ import threading
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 import lmdb
 import pytest
@@ -99,34 +100,28 @@ def test_missing_or_corrupt_archive_is_downloaded_again(reference_asset, missing
     assert state["requests"] == 2
 
 
-def test_asset_lock_does_not_enter_distributed_rank_barriers(
-    reference_asset, monkeypatch
-):
-    assets, _, state, raw = reference_asset
-
-    def forbidden(*args, **kwargs):
-        raise AssertionError(
-            "A process holding the asset lock cannot wait for other ranks"
+def test_asset_uses_public_downloader(reference_asset, tmp_path):
+    assets, spec, _, _ = reference_asset
+    with patch.object(assets.download, "get_path_from_url") as download:
+        assert assets.build_assets("test_reference") is download.return_value
+        download.assert_called_once_with(
+            spec["url"], tmp_path / "cache" / "test_reference", spec["md5"]
         )
 
-    monkeypatch.setenv("PADDLE_RANK_IN_NODE", "1")
-    monkeypatch.setattr(assets.download.misc, "RankZeroOnly", forbidden)
-    assert Path(assets.build_assets("test_reference")).read_bytes() == raw
-    assert state["requests"] == 1
 
-
-def test_concurrent_processes_share_one_cold_download(reference_asset, tmp_path):
+def test_cinn_workers_share_one_cold_download(reference_asset, tmp_path):
     assets, spec, state, raw = reference_asset
-    cache = tmp_path / "concurrent"
+    cache = tmp_path / "cache"
     code = (
         "import sys; from ppmat import assets; "
+        "from benchmark.cinn.benchmark_config import resolve_reference_asset; "
         "assets.ASSET_REGISTRY['test_reference']=sys.argv[1]; "
         "assets.ASSET_MD5_REGISTRY['test_reference']=sys.argv[2]; "
-        "print('ASSET_PATH='+assets.build_assets('test_reference',sys.argv[3]))"
+        "print('ASSET_PATH='+resolve_reference_asset('test_reference'))"
     )
     processes = [
         subprocess.Popen(
-            [sys.executable, "-c", code, spec["url"], spec["md5"], str(cache)],
+            [sys.executable, "-c", code, spec["url"], spec["md5"]],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -188,7 +183,7 @@ def test_gzip_crc_failure_does_not_publish_a_cache(reference_asset, tmp_path):
     with pytest.raises(gzip.BadGzipFile):
         assets.build_assets("test_reference")
     assert not (tmp_path / "cache/test_reference/reference").exists()
-    assert not (tmp_path / "cache/test_reference/reference.tmp").exists()
+    assert not list((tmp_path / "cache/test_reference").glob("*.tmp"))
     assert not (tmp_path / "cache/test_reference/reference.gz.extract.json").exists()
 
 
