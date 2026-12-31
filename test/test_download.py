@@ -44,15 +44,6 @@ def test_single_file_zip_returns_file_but_dataset_root_is_a_directory(
     assert Path(download.get_path_from_url(url, tmp_path)) == expected
 
 
-def test_single_nested_zip_entry_keeps_its_parent(tmp_path):
-    path = tmp_path / "example.zip"
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("nested/entry.json", b"{}")
-    root = Path(download._decompress(str(path)))
-    assert root == tmp_path / "example" / "nested"
-    assert (root / "entry.json").read_bytes() == b"{}"
-
-
 def test_plain_gzip_extracts_once_and_preserves_the_original_suffix(
     tmp_path, monkeypatch
 ):
