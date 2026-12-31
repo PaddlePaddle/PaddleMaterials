@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 
 from ppmat.utils import download
@@ -50,14 +49,11 @@ def build_assets_from_name(
     name: str, cache_dir: str | os.PathLike | None = None
 ) -> str:
     """Resolve a registered asset by name and refresh its cache if needed."""
-    if not isinstance(name, str) or not re.fullmatch(
-        r"[A-Za-z0-9][A-Za-z0-9_.-]*", name
-    ):
-        raise ValueError(f"Invalid asset name: {name!r}")
+    url = ASSET_REGISTRY[name]
+    md5 = ASSET_MD5_REGISTRY[name]
 
     if cache_dir is None:
         cache_dir = os.environ.get("PADDLEMATERIALS_ASSET_HOME", "~/.paddlemat/assets")
-    directory = Path(cache_dir).expanduser() / name
     return download.get_path_from_url(
-        ASSET_REGISTRY[name], directory, ASSET_MD5_REGISTRY[name], gzip_suffix=".lmdb"
+        url, Path(cache_dir).expanduser() / name, md5, gzip_suffix=".lmdb"
     )

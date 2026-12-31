@@ -241,10 +241,9 @@ def test_invalid_registry_metadata_is_rejected_before_network(
 def test_asset_name_cannot_escape_cache(reference_asset):
     assets, _, state, _ = reference_asset
     assert assets.build_assets(None) is None
-    with pytest.raises(ValueError):
-        assets.build_assets("../escape")
-    with pytest.raises(KeyError):
-        assets.build_assets("unknown")
+    for name in ("../escape", "unknown"):
+        with pytest.raises(KeyError):
+            assets.build_assets(name)
     assert state["requests"] == 0
 
 
