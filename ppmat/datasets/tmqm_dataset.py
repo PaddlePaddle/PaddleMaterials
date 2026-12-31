@@ -59,10 +59,8 @@ class TmqmDataset(Dataset):
 
     Args:
     path (str): File path to the dataset file.
-    path_charge (str, optional): Local charge file. Defaults to tmQM_X.q
-        alongside the XYZ file.
-    path_bond (str, optional): Local bond order file. Defaults to tmQM_X.BO
-        alongside the XYZ file.
+    path_charge (str, optional): Charge file to use with a local XYZ file.
+    path_bond (str, optional): Bond order file to use with a local XYZ file.
 
     Electronic_E_key (Optional[str], optional):
         Electronic energy of the system in atomic units.
@@ -164,18 +162,10 @@ class TmqmDataset(Dataset):
         if not osp.exists(path):
             logger.message("The dataset is not found. Will download it now.")
             root_path = download.get_datasets_path_from_url(self.url, self.md5)
-            path = osp.join(root_path, self.name, osp.basename(path))
-
-        def resolve_optional_file(configured_path, filename):
-            if configured_path and osp.isfile(configured_path):
-                return configured_path
-            sibling = osp.join(osp.dirname(path), filename)
-            return sibling if osp.isfile(sibling) else None
-
-        if use_atomic_charge:
-            path_charge = resolve_optional_file(path_charge, "tmQM_X.q")
-        if use_chemical_bonding:
-            path_bond = resolve_optional_file(path_bond, "tmQM_X.BO")
+            data_dir = osp.join(root_path, self.name)
+            path = osp.join(data_dir, "tmQM.xyz")
+            path_charge = osp.join(data_dir, "tmQM_X.q")
+            path_bond = osp.join(data_dir, "tmQM_X.BO")
 
         self.path = path
         self.path_charge = path_charge
