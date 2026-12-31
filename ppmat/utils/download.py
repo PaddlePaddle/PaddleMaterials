@@ -94,11 +94,20 @@ def _map_path(url, root_dir):
 def get_path_from_url(
     url, root_dir, md5sum=None, check_exist=True, decompress=True, *, gzip_suffix=None
 ):
-    """Download and optionally unpack ZIP, TAR or single-file gzip archives.
+    """Download from given url to root_dir.
+    if file or directory specified by url is exists under
+    root_dir, return the path directly, otherwise download
+    from url and decompress it, return the path.
 
-    Plain gzip files lose just the .gz suffix by default. For a single-file
-    gzip with a known MD5, ``gzip_suffix`` selects the output extension and
-    enables a verified cache that can be populated independently on any rank.
+    Args:
+        url (str): Download url
+        root_dir (str): Root dir for downloading, it should be
+                        WEIGHTS_HOME or DATASET_HOME
+        md5sum (str): md5 sum of download package
+        gzip_suffix (str): Optional output suffix for a verified gzip cache.
+
+    Returns:
+        str: a local path to save downloaded models & weights & datasets.
     """
     if not is_url(url):
         raise ValueError(f"Given url({url}) is not valid")
@@ -246,7 +255,9 @@ def _md5check(fullname, md5sum=None):
 
 
 def _decompress(fname):
-    """Extract a ZIP, TAR or single-file gzip archive."""
+    """
+    Decompress a ZIP, TAR or single-file gzip archive.
+    """
     # Cache extraction by archive size and modification time to avoid re-extracting.
     archive_stat = os.stat(fname)
     signature = [archive_stat.st_size, archive_stat.st_mtime_ns]
@@ -307,13 +318,18 @@ def _uncompress_file_zip(filepath):
 
         file_list = files.namelist()
         if _is_a_single_file(file_list):
-            return files.extract(file_list[0], file_dir)
+            rootpath = file_list[0]
+            uncompressed_path = os.path.join(file_dir, rootpath)
 
-        if _is_a_single_dir(file_list):
-            # An explicit directory entry keeps the archive root as the result.
-            uncompressed_path = file_dir
-            if not files.getinfo(file_list[0]).is_dir():
-                uncompressed_path = osp.join(file_dir, file_list[0].split("/", 1)[0])
+            for item in file_list:
+                files.extract(item, file_dir)
+
+        elif _is_a_single_dir(file_list):
+            rootpath = (
+                "" if file_list[0].endswith("/") else file_list[0].split("/", 1)[0]
+            )
+            uncompressed_path = os.path.join(file_dir, rootpath)
+
             for item in file_list:
                 files.extract(item, file_dir)
 
