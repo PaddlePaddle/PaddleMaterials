@@ -17,7 +17,9 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from ppmat.utils import download
 
@@ -51,9 +53,25 @@ def build_assets_from_name(
     """Resolve a registered asset by name and refresh its cache if needed."""
     url = ASSET_REGISTRY[name]
     md5 = ASSET_MD5_REGISTRY[name]
+    parsed = urlsplit(url)
+    filename = parsed.path.rsplit("/", 1)[-1]
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or parsed.query
+        or parsed.fragment
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.gz", filename)
+        or not re.fullmatch(r"[0-9a-f]{32}", md5 or "")
+    ):
+        raise ValueError(f"Invalid asset URL or MD5 for {name}")
+
+    from filelock import FileLock
 
     if cache_dir is None:
         cache_dir = os.environ.get("PADDLEMATERIALS_ASSET_HOME", "~/.paddlemat/assets")
-    return download.get_path_from_url(
-        url, Path(cache_dir).expanduser() / name, md5, gzip_suffix=".lmdb"
-    )
+    directory = Path(cache_dir).expanduser() / name
+    directory.mkdir(parents=True, exist_ok=True)
+    # Only some ranks may load an asset. Avoid the collective download barriers.
+    with FileLock(directory / f"{filename}.lock", timeout=1800):
+        archive = download._download(url, directory, md5)
+        return download._decompress(archive)

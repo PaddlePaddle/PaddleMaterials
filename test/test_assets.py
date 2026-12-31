@@ -68,47 +68,35 @@ def reference_asset(tmp_path, monkeypatch):
         thread.join()
 
 
-def test_registered_asset_uses_shared_gzip_downloader(
-    reference_asset, monkeypatch, tmp_path
-):
-    assets, spec, state, _ = reference_asset
+def test_asset_reuses_the_shared_download_cache(reference_asset, monkeypatch, tmp_path):
+    assets, spec, state, raw = reference_asset
     directory = tmp_path / "test_reference"
-
-    def resolve(url, root_dir, md5sum, *, gzip_suffix):
-        assert (url, Path(root_dir), md5sum) == (spec["url"], directory, spec["md5"])
-        assert gzip_suffix == ".lmdb"
-        return str(directory / "reference.lmdb")
-
-    monkeypatch.setattr(assets.download, "get_path_from_url", resolve)
-    path = assets.build_assets("test_reference", cache_dir=tmp_path)
-    assert Path(path) == directory / "reference.lmdb"
-    assert state["requests"] == 0
-
-
-def test_verified_cache_works_offline_without_repeated_decompression(
-    reference_asset, monkeypatch
-):
-    assets, _, state, raw = reference_asset
-    original_open = Path.open
-
-    def reject_temp_reread(path, mode="r", *args, **kwargs):
-        if path.name == "reference.lmdb.tmp" and "r" in mode:
-            raise AssertionError("The unpacked data should be hashed while writing")
-        return original_open(path, mode, *args, **kwargs)
-
-    monkeypatch.setattr(Path, "open", reject_temp_reread)
-    first = assets.build_assets("test_reference")
+    first = assets.download.get_path_from_url(spec["url"], directory, spec["md5"])
+    assert Path(first) == directory / "reference"
     assert Path(first).read_bytes() == raw
-    # A verified LMDB remains usable even if the downloaded archive was removed.
-    Path(first).with_suffix(".gz").unlink()
 
     def forbidden(*args, **kwargs):
-        raise AssertionError("A verified cache needs no download or decompression")
+        raise AssertionError("A cache hit needs no request or extraction")
 
-    monkeypatch.setattr(assets.download, "_download", forbidden)
-    monkeypatch.setattr(gzip, "open", forbidden)
-    assert assets.build_assets("test_reference") == first
+    monkeypatch.setattr(assets.download.requests, "get", forbidden)
+    monkeypatch.setattr(assets.download, "_uncompress_file_gzip", forbidden)
+    assert assets.build_assets("test_reference", cache_dir=tmp_path) == first
     assert state["requests"] == 1
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_missing_or_corrupt_archive_is_downloaded_again(reference_asset, missing):
+    assets, _, state, raw = reference_asset
+    path = Path(assets.build_assets("test_reference"))
+    archive = path.with_suffix(".gz")
+    if missing:
+        archive.unlink()
+    else:
+        archive.write_bytes(b"x" * archive.stat().st_size)
+
+    assert Path(assets.build_assets("test_reference")).read_bytes() == raw
+    assert archive.read_bytes() == state["payload"]
+    assert state["requests"] == 2
 
 
 def test_asset_lock_does_not_enter_distributed_rank_barriers(
@@ -121,6 +109,7 @@ def test_asset_lock_does_not_enter_distributed_rank_barriers(
             "A process holding the asset lock cannot wait for other ranks"
         )
 
+    monkeypatch.setenv("PADDLE_RANK_IN_NODE", "1")
     monkeypatch.setattr(assets.download.misc, "RankZeroOnly", forbidden)
     assert Path(assets.build_assets("test_reference")).read_bytes() == raw
     assert state["requests"] == 1
@@ -148,9 +137,7 @@ def test_concurrent_processes_share_one_cold_download(reference_asset, tmp_path)
         for process in processes:
             stdout, stderr = process.communicate(timeout=45)
             assert process.returncode == 0, (stdout, stderr)
-            assert (
-                "ASSET_PATH=" + str(cache / "test_reference/reference.lmdb") in stdout
-            )
+            assert "ASSET_PATH=" + str(cache / "test_reference/reference") in stdout
     finally:
         for process in processes:
             if process.poll() is None:
@@ -158,9 +145,9 @@ def test_concurrent_processes_share_one_cold_download(reference_asset, tmp_path)
                 process.wait()
     assert state["requests"] == 1
     assert assets.build_assets("test_reference", cache_dir=cache) == str(
-        cache / "test_reference/reference.lmdb"
+        cache / "test_reference/reference"
     )
-    assert (cache / "test_reference/reference.lmdb").read_bytes() == raw
+    assert (cache / "test_reference/reference").read_bytes() == raw
 
 
 def test_archive_checksum_fails_before_decompression(reference_asset, monkeypatch):
@@ -200,14 +187,15 @@ def test_gzip_crc_failure_does_not_publish_a_cache(reference_asset, tmp_path):
     ).hexdigest()
     with pytest.raises(gzip.BadGzipFile):
         assets.build_assets("test_reference")
-    assert not (tmp_path / "cache/test_reference/reference.lmdb").exists()
-    assert not (tmp_path / "cache/test_reference/reference.lmdb.tmp").exists()
+    assert not (tmp_path / "cache/test_reference/reference").exists()
+    assert not (tmp_path / "cache/test_reference/reference.tmp").exists()
+    assert not (tmp_path / "cache/test_reference/reference.gz.extract.json").exists()
 
 
-def test_corrupt_unpacked_cache_is_repaired_before_use(reference_asset):
+def test_missing_unpacked_file_is_rebuilt_without_download(reference_asset):
     assets, _, state, raw = reference_asset
     path = Path(assets.build_assets("test_reference"))
-    path.write_bytes(b"x" * len(raw))
+    path.unlink()
     assert Path(assets.build_assets("test_reference")).read_bytes() == raw
     assert state["requests"] == 1
 
@@ -215,7 +203,7 @@ def test_corrupt_unpacked_cache_is_repaired_before_use(reference_asset):
 def test_explicit_cache_directory_overrides_environment(reference_asset, tmp_path):
     assets, _, _, _ = reference_asset
     path = assets.build_assets("test_reference", cache_dir=tmp_path / "explicit")
-    assert Path(path) == tmp_path / "explicit/test_reference/reference.lmdb"
+    assert Path(path) == tmp_path / "explicit/test_reference/reference"
     assert not (tmp_path / "cache").exists()
 
 
@@ -260,7 +248,7 @@ def test_sum_metric_loads_registered_reference_once_on_demand(
     assert state["requests"] == 0
 
     metric._load_reference()
-    assert metric.reference_path.endswith("mattergen_mp2020/reference.lmdb")
+    assert metric.reference_path.endswith("mattergen_mp2020/reference")
     reference = metric.reference
     assert reference.name == "asset_fixture"
     metric._load_reference()

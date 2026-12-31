@@ -19,13 +19,11 @@ import hashlib
 import json
 import os
 import os.path as osp
-import re
 import shutil
 import tarfile
 import time
 import zipfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import requests
 import tqdm
@@ -91,9 +89,7 @@ def _map_path(url, root_dir):
     return osp.join(root_dir, fpath)
 
 
-def get_path_from_url(
-    url, root_dir, md5sum=None, check_exist=True, decompress=True, *, gzip_suffix=None
-):
+def get_path_from_url(url, root_dir, md5sum=None, check_exist=True, decompress=True):
     """Download from given url to root_dir.
     if file or directory specified by url is exists under
     root_dir, return the path directly, otherwise download
@@ -104,16 +100,13 @@ def get_path_from_url(
         root_dir (str): Root dir for downloading, it should be
                         WEIGHTS_HOME or DATASET_HOME
         md5sum (str): md5 sum of download package
-        gzip_suffix (str): Optional output suffix for a verified gzip cache.
 
     Returns:
         str: a local path to save downloaded models & weights & datasets.
     """
     if not is_url(url):
         raise ValueError(f"Given url({url}) is not valid")
-    if decompress and gzip_suffix is not None:
-        return _get_gzip_path(url, root_dir, md5sum, check_exist, gzip_suffix)
-
+    # parse path after download to decompress under root_dir
     fullpath = _map_path(url, root_dir)
     # Mainly used to solve the problem of downloading data from different
     # machines in the case of multiple machines. Different nodes will download
@@ -141,39 +134,6 @@ def get_path_from_url(
                 _, fullpath = json.load(cache_file)
 
     return fullpath
-
-
-def _get_gzip_path(url, root_dir, md5sum, check_exist, suffix):
-    """Reuse a checked, unpacked file without requiring the original archive."""
-    parsed = urlsplit(url)
-    filename = parsed.path.rsplit("/", 1)[-1]
-    if (
-        not parsed.netloc
-        or parsed.query
-        or parsed.fragment
-        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.gz", filename)
-        or not re.fullmatch(r"[0-9a-f]{32}", md5sum or "")
-    ):
-        raise ValueError("Expected a single gzip URL and its MD5 checksum")
-    archive = Path(root_dir) / filename
-    target = archive.with_suffix(suffix)
-    checksum = archive.with_suffix(".md5")
-    if target in (archive, checksum):
-        raise ValueError(f"Invalid gzip output suffix: {suffix!r}")
-
-    from filelock import FileLock
-
-    archive.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(f"{archive}.lock", timeout=1800):
-        if check_exist and target.is_file() and checksum.is_file():
-            archive_md5, _, unpacked_md5 = checksum.read_text().partition(":")
-            if archive_md5 == md5sum and _md5check(target, unpacked_md5):
-                return str(target)
-
-        source = _download(url, str(root_dir), md5sum)
-        unpacked_md5 = _uncompress_file_gzip(source, target)
-        checksum.write_text(f"{md5sum}:{unpacked_md5}")
-    return str(target)
 
 
 def _download(url, path, md5sum=None):
@@ -277,8 +237,7 @@ def _decompress(fname):
     elif zipfile.is_zipfile(fname):
         uncompressed_path = _uncompress_file_zip(fname)
     elif str(fname).lower().endswith(".gz"):
-        uncompressed_path = _get_extract_dir(fname)
-        _uncompress_file_gzip(fname, Path(uncompressed_path))
+        uncompressed_path = _uncompress_file_gzip(fname)
     else:
         raise TypeError(f"Unsupported compress file type {fname}")
 
@@ -291,19 +250,17 @@ def _get_extract_dir(filepath):
     return os.path.splitext(filepath)[0]
 
 
-def _uncompress_file_gzip(archive: str, target: Path) -> str:
-    """Publish only after gzip validates the stream and return the output MD5."""
-    temporary = target.with_name(target.name + ".tmp")
-    digest = hashlib.md5()
+def _uncompress_file_gzip(filepath):
+    """Publish the output only after gzip has validated the full stream."""
+    target = _get_extract_dir(filepath)
+    temporary = Path(target + ".tmp")
     try:
-        with gzip.open(archive, "rb") as source, temporary.open("wb") as output:
-            while block := source.read(16 * 1024 * 1024):
-                output.write(block)
-                digest.update(block)
+        with gzip.open(filepath, "rb") as source, temporary.open("wb") as output:
+            shutil.copyfileobj(source, output, length=16 * 1024 * 1024)
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
-    return digest.hexdigest()
+    return target
 
 
 def _uncompress_file_zip(filepath):
