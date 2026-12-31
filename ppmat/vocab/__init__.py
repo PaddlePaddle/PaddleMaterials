@@ -16,8 +16,94 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 
 from ppmat.utils import download
+
+# Element ids used by the released LiFlow universal weights. Row ``i`` of the
+# ``atom_embedding`` table belongs to ``LIFLOW_UNIVERSAL_ATOMIC_NUMBERS[i]``.
+# This atomic-number table ordered by embedding row is the inverse of the
+# published ``element_index`` mapping (atomic number -> embedding row), so the
+# order must not be changed without re-checking the checkpoint.
+LIFLOW_UNIVERSAL_ATOMIC_NUMBERS = (
+    1,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    44,
+    45,
+    47,
+    48,
+    49,
+    50,
+    51,
+    52,
+    53,
+    55,
+    56,
+    57,
+    58,
+    59,
+    60,
+    62,
+    63,
+    64,
+    65,
+    66,
+    67,
+    68,
+    69,
+    71,
+    72,
+    73,
+    74,
+    75,
+    76,
+    77,
+    78,
+    79,
+    80,
+    81,
+    82,
+    83,
+    90,
+    91,
+    92,
+)
 
 VOCAB_REGISTRY = {
     "gegnn_binary_activity": "https://paddle-org.bj.bcebos.com/paddlematerials/assets/vocabs/gegnn_binary_activity_vocab.json",
@@ -38,24 +124,8 @@ VOCAB_MD5_REGISTRY = {
 }
 
 
-def build_vocab(
-    name: str | None,
-) -> dict | None:
-    """Build a registered vocabulary package."""
-
-    if name is None:
-        return None
-    return _build_vocab_from_name(name)
-
-
-@functools.lru_cache(maxsize=None)
-def _build_vocab_from_name(name: str) -> dict:
-    path = download.get_datasets_path_from_url(
-        VOCAB_REGISTRY[name],
-        VOCAB_MD5_REGISTRY[name],
-    )
-    with open(path, encoding="utf-8") as file_obj:
-        vocabularies = json.load(file_obj)
+def _finalize_vocab(vocabularies: dict) -> dict:
+    """Normalise one vocabulary package into the in-memory representation."""
 
     result = {}
     for role, vocab_cfg in vocabularies.items():
@@ -81,3 +151,68 @@ def _build_vocab_from_name(name: str) -> dict:
             vocab_cfg["id_to_token"] = dict(enumerate(tokens))
         result[role] = vocab_cfg
     return result
+
+
+def _build_liflow_universal_vocab() -> dict:
+    """Build the element vocabulary used by the released LiFlow weights."""
+
+    from ase.data import chemical_symbols
+
+    symbols = [chemical_symbols[z] for z in LIFLOW_UNIVERSAL_ATOMIC_NUMBERS]
+    return _finalize_vocab(
+        {
+            "atom": {
+                "type": "element",
+                "num_embeddings": len(symbols),
+                "tokens": [
+                    {"value": symbol, "atomic_number": atomic_number}
+                    for symbol, atomic_number in zip(
+                        symbols, LIFLOW_UNIVERSAL_ATOMIC_NUMBERS
+                    )
+                ],
+            }
+        }
+    )
+
+
+VOCAB_BUILDERS = {
+    "liflow_universal": _build_liflow_universal_vocab,
+}
+
+
+def build_vocab(
+    name,
+) -> dict | None:
+    """Build a vocabulary package.
+
+    ``name`` may be:
+
+    - ``None`` for models without an explicit vocabulary;
+    - a key of :data:`VOCAB_BUILDERS`, for vocabularies shipped with the code;
+    - a registered dataset vocabulary name, downloaded from
+      :data:`VOCAB_REGISTRY`;
+    - a ``dict`` in the same JSON layout, for inline experiment configs;
+    - a path to such a JSON file.
+    """
+
+    if name is None:
+        return None
+    if isinstance(name, dict):
+        return _finalize_vocab(name)
+    if isinstance(name, str) and os.path.isfile(name):
+        with open(name, encoding="utf-8") as file_obj:
+            return _finalize_vocab(json.load(file_obj))
+    if name in VOCAB_BUILDERS:
+        return VOCAB_BUILDERS[name]()
+    return _build_vocab_from_name(name)
+
+
+@functools.lru_cache(maxsize=None)
+def _build_vocab_from_name(name: str) -> dict:
+    path = download.get_datasets_path_from_url(
+        VOCAB_REGISTRY[name],
+        VOCAB_MD5_REGISTRY[name],
+    )
+    with open(path, encoding="utf-8") as file_obj:
+        vocabularies = json.load(file_obj)
+    return _finalize_vocab(vocabularies)

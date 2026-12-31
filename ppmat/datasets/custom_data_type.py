@@ -20,16 +20,24 @@ class ConcatData(object):
 
     Args:
         data (np.ndarray): Data to be concatenated with other data.
+        as_tensor (bool): Convert the concatenated batch to a Paddle tensor.
+            Suite metrics such as ``paddle.nn.MSELoss`` require tensors, while
+            structural fields keep their numpy layout by default.
     """
 
-    def __init__(self, data: np.ndarray) -> None:
+    def __init__(self, data: np.ndarray, as_tensor: bool = False) -> None:
 
         self.data = data
+        self.as_tensor = bool(as_tensor)
 
     @staticmethod
     def batch(data_list):
-        data_list = [data.data for data in data_list]
-        data = np.concatenate(data_list, axis=0)
+        as_tensor = getattr(data_list[0], "as_tensor", False)
+        data = np.concatenate([item.data for item in data_list], axis=0)
+        if as_tensor:
+            import paddle
+
+            return paddle.to_tensor(data)
         return data
 
     def __str__(self):
