@@ -21,6 +21,7 @@ import os
 import os.path as osp
 import shutil
 import tarfile
+import tempfile
 import time
 import zipfile
 
@@ -254,17 +255,16 @@ def _is_gzip_file(filepath):
 
 def _uncompress_file_gzip(filepath):
     """Publish the output only after gzip has validated the full stream."""
-    uncompressed_path = _get_extract_dir(filepath)
-    if uncompressed_path == os.fspath(filepath):
+    uncompressed_path, ext = os.path.splitext(filepath)
+    if not ext:
         uncompressed_path += ".uncompressed"
-    tmp_path = f"{filepath}.tmp"
-    try:
+
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(filepath)) as tmp_dir:
+        tmp_path = os.path.join(tmp_dir, "data")
         with gzip.open(filepath, "rb") as source, open(tmp_path, "wb") as output:
-            shutil.copyfileobj(source, output, length=16 * 1024 * 1024)
+            shutil.copyfileobj(source, output)
         os.replace(tmp_path, uncompressed_path)
-    finally:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
+
     return uncompressed_path
 
 
