@@ -76,6 +76,15 @@ and in triplet count for `DimeNetPlusPlus`. Training and evaluation cache
 separate programs. A different number of structures per batch, such as a
 smaller final batch, can trigger a new trace.
 
+For `iComformer`, set `reuse_projections: true` under `Model.__init_params__`
+to reuse node and lattice projections across edges. This experimental option
+defaults to `false` and also works in eager mode. It requires the standard
+`ComformerGraphConverter` graph with a shared lattice basis for all edges of
+each crystal and both `node_layer_head` and `edge_layer_head` set to `1`.
+Projection reuse changes the order of FP32 operations. To compile this path
+with dynamic axes, set `Execution.backend=cinn` and
+`Execution.__init_params__.full_graph=true` and keep `dynamic_shape: true`.
+
 Inside a boundary with dynamic axes, a size such as `x.shape[0]` is a tensor
 while tracing. Do not branch on it (`if x.shape[0] == 0:`): AST conversion turns
 the branch into a `pd_op.if`, whose backward gave wrong `M3GNet` forces and
@@ -99,7 +108,7 @@ was tested separately in short runs with crystal formation energy configs.
 | Model | Boundary | Capture | Qualified workflow |
 | --- | --- | --- | --- |
 | `MEGNetPlus` | `forward` | SOT (default), AST | prediction and training |
-| `iComformer` | `forward` | SOT | prediction |
+| `iComformer` | `forward` | SOT, AST with projection reuse (experimental) | prediction (SOT) |
 | `DimeNetPlusPlus` | `forward` | SOT (default), AST | prediction and training |
 | `SphereNet` | `forward` | SOT for properties; AST for potentials | property and energy/force inference |
 | `SFIN` | `forward` | AST | image inference |

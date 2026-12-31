@@ -67,6 +67,13 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 `DimeNetPlusPlus` 的三元组数也可以变化。训练和评估分别缓存程序。每批结构数变化
 时，例如最后一批结构较少，可能需要重新跟踪。
 
+`iComformer` 可在 `Model.__init_params__` 下设置 `reuse_projections: true`，
+让不同边复用节点和晶格的投影结果。该实验选项默认关闭，eager 模式也可使用。
+仅适用于标准 `ComformerGraphConverter` 生成的图，同一晶体的所有边须共用一组
+晶格基矢，且 `node_layer_head` 和 `edge_layer_head` 均须为 `1`。复用投影会改变
+FP32 运算顺序。要启用动态维编译，请设置 `Execution.backend=cinn` 和
+`Execution.__init_params__.full_graph=true`，并保持 `dynamic_shape: true`。
+
 在带动态维的边界内，`x.shape[0]` 这类尺寸在跟踪时是张量。不要在它上面分支
 （`if x.shape[0] == 0:`）：AST 转换会把它变成 `pd_op.if`，其反向曾使 `M3GNet`
 的力算错，CINN 也无法编译 `SphereNet` 的这个分支。这类捷径只对 Python int 尺寸
@@ -87,7 +94,7 @@ def _runtime_forward(self, pos, edge_index, idx_kj):
 | 模型 | 边界 | 捕获方式 | 已验证流程 |
 | --- | --- | --- | --- |
 | `MEGNetPlus` | `forward` | SOT（默认）、AST | 预测和训练 |
-| `iComformer` | `forward` | SOT | 预测 |
+| `iComformer` | `forward` | SOT、启用投影复用时可选 AST（实验性） | 预测（SOT） |
 | `DimeNetPlusPlus` | `forward` | SOT（默认）、AST | 预测和训练 |
 | `SphereNet` | `forward` | 属性 SOT；势模型 AST | 属性和能量/力推理 |
 | `SFIN` | `forward` | AST | 图像推理 |

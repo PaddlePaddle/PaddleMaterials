@@ -145,6 +145,39 @@ class ComformerConv(MessagePassing):
         out = self.lin_concate(out)
         return self.softplus(x[1] + self.bn(out))
 
+    def forward_tensors(self, x, src, dst, edge_attr):
+        """Compute the single-head messages without edge-wise node projections."""
+        shape = [-1, self.heads, self.out_channels]
+        query = self.lin_query(x).reshape(shape)
+        key = self.lin_key(x).reshape(shape)
+        value = self.lin_value(x).reshape(shape)
+        # The last C rows act on the shared edge input in both branches.
+        # Compose the weights inside forward to preserve both gradient paths.
+        k0, v0 = self.key_update[0], self.lin_msg_update[0]
+        c = self.out_channels
+        we = paddle.concat([k0.weight[2 * c :], v0.weight[2 * c :]], axis=1)
+        fused_w = self.lin_edge.weight @ we
+        fused_b = self.lin_edge.bias @ we + paddle.concat([k0.bias, v0.bias])
+        projected = paddle.nn.functional.linear(edge_attr, fused_w, fused_b)
+        edge_k, edge_v = paddle.split(projected.reshape([-1, 1, c * 2]), 2, axis=-1)
+        key_msg = self._node_project(key, edge_k, src, dst, self.key_update)
+        value_msg = self._node_project(value, edge_v, src, dst, self.lin_msg_update)
+        alpha = query.index_select(dst, axis=0) * key_msg / math.sqrt(self.out_channels)
+        msg = value_msg * self.sigmoid(
+            self.bn_att(alpha.reshape([-1, self.out_channels])).reshape(shape)
+        )
+        out = paddle.index_add(paddle.zeros_like(query), dst, 0, msg)
+        out = self.lin_concate(out.reshape([-1, self.heads * self.out_channels]))
+        return self.softplus(x + self.bn(out))
+
+    def _node_project(self, x, edge_hidden, src, dst, layers):
+        # Project once per node, then gather by endpoint. Linear uses [in, out].
+        wi, wj = paddle.split(layers[0].weight[: 2 * self.out_channels], 2, axis=0)
+        i = paddle.matmul(x, wi).index_select(dst, axis=0)
+        j = paddle.matmul(x, wj).index_select(src, axis=0)
+        z = edge_hidden + i + j
+        return layers[2](layers[1](z))
+
     def message(
         self,
         query_i: paddle.Tensor,
@@ -276,6 +309,18 @@ class ComformerConv_edge(paddle.nn.Layer):
             .tile(repeat_times=[1, 3, 1, 1])
         )
 
+        key_y, value_y = self._lattice_projections(edge_nei_len)
+        edge_xy = self.lin_edge(edge_nei_angle).reshape([-1, 3, H, C])
+        key = self.key_update(paddle.concat(x=(key_x, key_y, edge_xy), axis=-1))
+        alpha = query_x * key / math.sqrt(self.out_channels)
+        out = self.lin_msg_update(paddle.concat(x=(value_x, value_y, edge_xy), axis=-1))
+        out = self._gate(alpha, out)
+        out = self.lin_concate(out)
+        out = out.sum(axis=1)
+        return self.softplus(edge[1] + self.bn(out))
+
+    def _lattice_projections(self, edge_nei_len):
+        H, C = self.heads, self.out_channels
         key_y = paddle.concat(
             x=(
                 self.lin_key_e1(edge_nei_len[:, 0, :]).reshape([-1, 1, H, C]),
@@ -292,19 +337,51 @@ class ComformerConv_edge(paddle.nn.Layer):
             ),
             axis=1,
         )
-        edge_xy = self.lin_edge(edge_nei_angle).reshape([-1, 3, H, C])
-        key = self.key_update(paddle.concat(x=(key_x, key_y, edge_xy), axis=-1))
-        alpha = query_x * key / math.sqrt(self.out_channels)
-        out = self.lin_msg_update(paddle.concat(x=(value_x, value_y, edge_xy), axis=-1))
+        return key_y, value_y
+
+    def _gate(self, alpha, out):
         out = out * self.sigmoid(
             self.bn_att(alpha.reshape([-1, self.out_channels])).reshape(
                 [-1, 3, self.heads, self.out_channels]
             )
         )
-        out = out.reshape([-1, 3, self.heads * self.out_channels])
-        out = self.lin_concate(out)
-        out = out.sum(axis=1)
+        return out.reshape([-1, 3, self.heads * self.out_channels])
+
+    def forward_lattice(
+        self,
+        edge,
+        edge_graph_id,
+        edge_nei_len,
+        edge_nei_angle,
+    ):
+        H, C = self.heads, self.out_channels
+        query_x = self.lin_query(edge[1]).reshape([-1, H, C]).unsqueeze(axis=1)
+        key_x = self.lin_key(edge[0]).reshape([-1, H, C]).unsqueeze(axis=1)
+        value_x = self.lin_value(edge[0]).reshape([-1, H, C]).unsqueeze(axis=1)
+
+        key_y, value_y = self._lattice_projections(edge_nei_len)
+        k0, v0 = self.key_update[0], self.lin_msg_update[0]
+        wa = paddle.concat([k0.weight[2 * C :], v0.weight[2 * C :]], axis=1)
+        fused_w = self.lin_edge.weight @ wa
+        fused_b = paddle.concat([k0.bias, v0.bias])
+        projected = paddle.nn.functional.linear(edge_nei_angle, fused_w, fused_b)
+        edge_k, edge_v = paddle.split(projected.reshape([-1, 3, 1, 2 * C]), 2, axis=-1)
+        key = self._edge_project(key_x, key_y, edge_k, edge_graph_id, self.key_update)
+        alpha = query_x * key / math.sqrt(self.out_channels)
+        out = self._edge_project(
+            value_x, value_y, edge_v, edge_graph_id, self.lin_msg_update
+        )
+        out = self._gate(alpha, out)
+        # Summing three affine projections also sums three copies of the bias.
+        out = self.lin_concate(out.sum(axis=1)) + 2.0 * self.lin_concate.bias
         return self.softplus(edge[1] + self.bn(out))
+
+    def _edge_project(self, x, y, angle, edge_graph_id, layers):
+        wx, wy = paddle.split(layers[0].weight[: 2 * self.out_channels], 2, axis=0)
+        xp = paddle.matmul(x, wx)
+        yp = paddle.matmul(y, wy).index_select(edge_graph_id, axis=0)
+        z = angle + xp + yp
+        return layers[2](layers[1](z))
 
 
 def bond_cosine(r1, r2):
@@ -345,6 +422,10 @@ class iComformer(RuntimeMixin, nn.Layer):
         execution_backend (str, optional): Numerical execution backend. Use
             ``"eager"`` or ``"cinn"``. Defaults to ``"eager"``.
         runtime_options (dict, optional): Per-backend runtime options.
+        reuse_projections (bool, optional): Experimental single-head path for
+            ComformerGraphConverter graphs. Each crystal must use the same
+            lattice basis on every edge. Changes FP32 accumulation order.
+            Defaults to False.
     """
 
     def __init__(
@@ -365,6 +446,7 @@ class iComformer(RuntimeMixin, nn.Layer):
         loss_type: str = "mse_loss",
         execution_backend: str = "eager",
         runtime_options: dict | None = None,
+        reuse_projections: bool = False,
     ):
         super().__init__()
         self._init_runtime(execution_backend, runtime_options)
@@ -378,6 +460,13 @@ class iComformer(RuntimeMixin, nn.Layer):
         self.output_features = output_features
         self.node_layer_head = node_layer_head
         self.edge_layer_head = edge_layer_head
+        if not isinstance(reuse_projections, bool):
+            raise TypeError("reuse_projections must be a boolean.")
+        if reuse_projections and (node_layer_head != 1 or edge_layer_head != 1):
+            raise ValueError(
+                "Projection reuse requires single-head node and edge layers."
+            )
+        self._reuse_projections = reuse_projections
         if isinstance(property_name, list):
             self.property_name = property_name[0]
         else:
@@ -438,8 +527,88 @@ class iComformer(RuntimeMixin, nn.Layer):
     def unnormalize(self, tensor):
         return tensor * self.data_std + self.data_mean
 
-    @runtime_boundary("forward")
+    @property
+    def reuse_projections(self):
+        # The two forward signatures share a runtime name. Fix it at construction.
+        return self._reuse_projections
+
+    def _forward_graph(self, graph):
+        # Prepare PGL data and geometry outside the tensor program.
+        edges = graph.edges.T.contiguous()
+        vectors = graph.edge_feat["r"]
+        neighbors = graph.edge_feat["nei"]
+        distance = -0.75 / paddle.linalg.norm(vectors, axis=1)
+        # The standard converter repeats a crystal's basis at every atom and edge.
+        # Angles still depend on each directed edge.
+        if "atom_lat" not in graph.node_feat:
+            raise ValueError(
+                "Projection reuse requires ComformerGraphConverter atom_lat."
+            )
+        lattice = graph.node_feat["atom_lat"].index_select(
+            graph._graph_node_index[:-1], axis=0
+        )
+        lengths = -0.75 / paddle.linalg.norm(lattice, axis=-1)
+        angles = bond_cosine(neighbors, vectors.unsqueeze(1).tile([1, 3, 1]))
+        return self._forward_tensors(
+            graph.node_feat["node_feat"].cast("float32"),
+            edges[0],
+            edges[1],
+            distance,
+            lengths,
+            graph.graph_edge_id,
+            angles,
+            graph.graph_node_id,
+            graph_count(graph),
+        )
+
+    @runtime_boundary(
+        "forward",
+        dynamic_train=True,
+        dynamic_dims={
+            "atoms": 0,
+            "src": 0,
+            "dst": 0,
+            "distance": 0,
+            "lengths": 0,
+            "edge_graph_id": 0,
+            "angles": 0,
+            "batch_idx": 0,
+        },
+    )
+    def _forward_tensors(
+        self,
+        atoms,
+        src,
+        dst,
+        distance,
+        lengths,
+        edge_graph_id,
+        angles,
+        batch_idx,
+        batch_size,
+    ):
+        nodes = self.atom_embedding(atoms)
+        edges = self.rbf(distance)
+        lengths = self.rbf(lengths.reshape([-1])).reshape([-1, 3, self.node_features])
+        angles = self.rbf_angle(angles.reshape([-1])).reshape(
+            [-1, 3, self.node_features]
+        )
+        nodes = self.att_layers[0].forward_tensors(nodes, src, dst, edges)
+        edges = self.edge_update_layer.forward_lattice(
+            (edges, edges), edge_graph_id, lengths, angles
+        )
+        for i in range(1, len(self.att_layers)):
+            nodes = self.att_layers[i].forward_tensors(nodes, src, dst, edges)
+        features = scatter(nodes, batch_idx, dim=0, dim_size=batch_size, reduce="mean")
+        return self.fc_out(self.fc(features))
+
     def _forward(self, data) -> paddle.Tensor:
+        if self.reuse_projections:
+            return self._forward_graph(data["graph"].tensor())
+        return self._reference_graph(data)
+
+    @runtime_boundary("forward")
+    def _reference_graph(self, data) -> paddle.Tensor:
         #  The data in data['graph'] is numpy.ndarray, convert it to paddle.Tensor
         graph = data["graph"].tensor()
 
