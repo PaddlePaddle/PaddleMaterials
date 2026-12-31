@@ -54,7 +54,38 @@ def _merge(a, labels_a, b, labels_b, out, later):
         label for label in labels_b if label not in batch and label not in contract
     ]
 
-    shapes = dict(zip(labels_a + labels_b, tuple(a.shape) + tuple(b.shape)))
+    sizes_a = dict(zip(labels_a, a.shape))
+    sizes_b = dict(zip(labels_b, b.shape))
+    shapes = dict(sizes_a)
+    shapes.update(sizes_b)
+    shared = set(labels_a) & set(labels_b)
+    for label in shared:
+        dim_a, dim_b = sizes_a[label], sizes_b[label]
+        if dim_a == dim_b:
+            shapes[label] = dim_a
+        elif dim_a == 1:
+            shapes[label] = dim_b
+        elif dim_b == 1:
+            shapes[label] = dim_a
+        else:
+            raise ValueError(
+                f"einsum label '{label}' has incompatible dimensions {dim_a} and {dim_b}"
+            )
+
+    result_labels = batch + a_keep + b_keep
+    result_shape = [shapes[label] for label in result_labels]
+    if any(dim == 0 for dim in result_shape) or any(
+        shapes[label] == 0 for label in contract
+    ):
+        zero = paddle.zeros(result_shape, dtype=a.dtype).to(a.place)
+        zero = zero + paddle.sum(paddle.reshape(a, [-1])[:0])
+        return zero + paddle.sum(paddle.reshape(b, [-1])[:0]), result_labels
+
+    if any(sizes_a[label] != shapes[label] for label in shared):
+        a = paddle.expand(a, [shapes[label] for label in labels_a])
+    if any(sizes_b[label] != shapes[label] for label in shared):
+        b = paddle.expand(b, [shapes[label] for label in labels_b])
+
     batch_dims = [shapes[label] for label in batch]
     batch_size = prod(batch_dims) if batch_dims else 1
 
@@ -88,13 +119,14 @@ def _merge(a, labels_a, b, labels_b, out, later):
 def einsum(equation, *operands):
     if len(operands) == 0 or "..." in equation:
         return paddle.einsum(equation, *operands)
+    equation = equation.replace(" ", "")
     if "->" in equation:
         lhs, rhs = equation.split("->")
         out = list(rhs)
     else:
         lhs = equation
         flat = lhs.replace(",", "")
-        out = [label for label in flat if flat.count(label) == 1]
+        out = sorted(label for label in set(flat) if flat.count(label) == 1)
     terms = lhs.split(",")
     if len(terms) != len(operands):
         return paddle.einsum(equation, *operands)
