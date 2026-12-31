@@ -29,6 +29,7 @@ from ase.data import atomic_numbers
 from ase.io import write
 from pymatgen.io.ase import AseAtomsAdaptor
 
+from ppmat.calculator.hamiltonian import save_band_structure
 from ppmat.models.deeph.lcmp import build_local_coordinates
 from ppmat.utils import logger
 
@@ -192,6 +193,40 @@ class HamiltonianInferenceTask:
         logger.info("All Hamiltonian inference tasks finished successfully.")
 
 
+class BandStructureTask:
+    """Predict Hamiltonians and calculate bands through the same interface."""
+
+    def __init__(
+        self,
+        k_data,
+        output_dir="band_results",
+        fermi_level=0.0,
+        overlap_threshold=5e-4,
+        run_dft=True,
+        processed_dirs=None,
+    ):
+        self.k_data = list(k_data)
+        self.output_dir = output_dir
+        self.fermi_level = fermi_level
+        self.overlap_threshold = overlap_threshold
+        self.run_dft = run_dft
+        self.processed_dirs = processed_dirs
+
+    def __call__(self, interface_obj, structures):
+        logger.info("Run Hamiltonian band structure calculation.")
+        outputs = interface_obj.run_band_structure(
+            structures=structures,
+            output_dir=self.output_dir,
+            run_dft=self.run_dft,
+            processed_dirs=self.processed_dirs,
+            k_data=self.k_data,
+            fermi_level=self.fermi_level,
+            overlap_threshold=self.overlap_threshold,
+        )
+        logger.info("All band structure tasks finished successfully.")
+        return outputs
+
+
 class OpenMXCalculator:
     """Run overlap-only DFT through ASE and infer Hamiltonians with DeepH."""
 
@@ -258,6 +293,7 @@ class OpenMXCalculator:
             raise ValueError("processed_dirs and structures must have the same length.")
 
         os.makedirs(output_dir, exist_ok=True)
+        results = []
         for index, structure in enumerate(structures):
             sample_dir = os.path.join(output_dir, f"{index:06d}")
             processed_dir = os.path.join(sample_dir, "processed")
@@ -295,3 +331,30 @@ class OpenMXCalculator:
                 processed_dir=processed_dir,
                 output_path=os.path.join(sample_dir, "rh_pred.npz"),
             )
+            results.append((processed_dir, sample_dir))
+        return results
+
+    def run_band_structure(
+        self,
+        structures,
+        output_dir,
+        run_dft,
+        processed_dirs,
+        k_data,
+        fermi_level=0.0,
+        overlap_threshold=5e-4,
+    ):
+        results = self.run_deeph_inference(
+            structures, output_dir, run_dft, processed_dirs
+        )
+        return [
+            save_band_structure(
+                processed_dir=processed_dir,
+                hamiltonian_path=os.path.join(sample_dir, "rh_pred.npz"),
+                output_dir=sample_dir,
+                k_data=k_data,
+                fermi_level=fermi_level,
+                overlap_threshold=overlap_threshold,
+            )
+            for processed_dir, sample_dir in results
+        ]

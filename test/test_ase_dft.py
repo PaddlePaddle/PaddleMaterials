@@ -24,6 +24,7 @@ import numpy as np
 from ase import Atoms
 from ase.calculators.emt import EMT
 
+from ppmat.calculator.openmx import BandStructureTask
 from ppmat.calculator.openmx import OpenMXCalculator
 from ppmat.calculator.openmx import preprocess_openmx_overlap
 from ppmat.datasets.collate_fn import DeepHCollator
@@ -146,6 +147,48 @@ index element x y z
             with np.load(output_path) as prediction:
                 self.assertEqual(len(prediction.files), 9)
                 self.assertEqual(prediction[prediction.files[0]].shape, (4, 4))
+
+            # The synthetic overlap fixture has rank 4, not a 12D identity.
+            # Exercise prediction -> projection -> bands through the task API.
+            task = BandStructureTask(
+                k_data=["3 0 0 0 0.5 0 0 G X"],
+                output_dir=os.path.join(tmpdir, "bands"),
+                run_dft=False,
+                processed_dirs=[processed_dir],
+                fermi_level=-1.5,
+            )
+            bands_path = task(calculator, [Atoms("C3")])[0]
+            with np.load(bands_path) as bands:
+                self.assertEqual(bands["eigenvalues"].shape, (3, 4))
+                self.assertTrue(np.isfinite(bands["eigenvalues"]).all())
+                np.testing.assert_array_equal(bands["retained_ranks"], [4, 4, 4])
+                self.assertEqual(float(bands["fermi_level"]), -1.5)
+                self.assertEqual(str(bands["energy_unit"]), "eV")
+            self.assertTrue(
+                os.path.isfile(os.path.join(os.path.dirname(bands_path), "openmx.Band"))
+            )
+            # Check the run_dft=True orchestration using fixture external output;
+            # the real predictor and OpenMX preprocessing still run normally.
+            task.run_dft = True
+            task.output_dir = os.path.join(tmpdir, "scheduled_bands")
+
+            def write_dft_fixture(structure, dft_dir):
+                self._write_openmx_overlap_fixture(dft_dir)
+
+            with mock.patch.object(
+                calculator,
+                "_run_dft",
+                side_effect=write_dft_fixture,
+            ) as run_dft:
+                scheduled_path = task(calculator, [Atoms("C3")])[0]
+                run_dft.assert_called_once()
+            with np.load(scheduled_path) as bands:
+                self.assertEqual(bands["eigenvalues"].shape, (3, 4))
+                self.assertTrue(np.isfinite(bands["eigenvalues"]).all())
+            task.run_dft = False
+            os.remove(os.path.join(processed_dir, "overlaps.npz"))
+            with self.assertRaisesRegex(FileNotFoundError, "matching real overlaps"):
+                task(calculator, [Atoms("C3")])
 
 
 if __name__ == "__main__":

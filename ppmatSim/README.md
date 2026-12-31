@@ -173,3 +173,50 @@ Each structure produces OpenMX output, processed geometry, and `rh_pred.npz`
 under `hamiltonian_results/<sample_id>/` in the Hydra run directory.
 The result contains periodic atom-pair keys `[Rx, Ry, Rz, atom_i, atom_j]`
 and 13-by-13 Hamiltonian blocks for the graphene checkpoint.
+
+### Band structure from predicted Hamiltonians
+
+The band task continues the same OpenMX/DeepH workflow through to the
+nonorthogonal eigenproblem `H(k)c = E(k) S(k)c`, following the Fourier convention
+of [DeepH dense_calc.py](https://github.com/mzjb/DeepH-pack/blob/main/deeph/inference/dense_calc.py).
+It reuses the Hamiltonian predictor and matrix reader, and SciPy's dense
+Hermitian eigensolver. It supports the non-spin-polarized local-orbital basis.
+
+```bash
+python ppmatSim/main.py --config-name deeph_band \
+  Model.model_name=deeph_graphene \
+  Calculator.command='mpirun -np 4 /absolute/path/to/openmx_overlap' \
+  System.file_path=/absolute/path/to/inference_cifs
+```
+
+The overlap-output OpenMX build and basis files described above are required.
+Each sample runs overlap generation, DeepH prediction, Fourier transformation,
+and the generalized eigenvalue solve. It produces `rh_pred.npz`, `bands.npz`
+and `openmx.Band` in `band_results/<sample_id>/`.
+
+Set k-path segments, the Fermi reference in eV, and the near-null overlap
+threshold in [the band task configuration](configs/Task/deeph_band.yaml).
+`bands.npz` stores fractional `kpoints`, absolute `eigenvalues` in eV,
+`fermi_level`, and the retained overlap ranks. `openmx.Band` uses Hartree
+energies and reciprocal Bohr, for existing OpenMX band plotting tools.
+The Fermi reference is supplied by the user and is not inferred from the model.
+
+Existing overlap-output data may be reused without running OpenMX again:
+
+```bash
+python ppmatSim/main.py --config-name deeph_band \
+  Model.model_name=deeph_graphene \
+  System.file_path=/absolute/path/to/one_matching_structure.cif \
+  Task.run_dft=false \
+  'Task.processed_dirs=[/absolute/path/to/processed]'
+```
+
+Provide one processed directory per input structure, in the same order. In
+addition to the inference geometry and `rc.npz`, each directory needs a matching
+`overlaps.npz` from OpenMX. The Graphene training dataset contains Hamiltonian
+labels but no overlap matrices, so it cannot supply a band calculation by
+itself. Missing overlaps are reported rather than replaced with an identity.
+Overlap modes below the configured threshold are removed; `retained_ranks`
+records the remaining dimension at every k-point. If ranks vary, both output
+formats contain the lowest common number of bands. Indefinite overlaps fail
+with an error instead of producing artificial energies.

@@ -1,0 +1,9 @@
+# @package _global_
+defaults:
+  - deeph_openmx
+  - override /Task: deeph_band
+  - _self_
+
+hydra:
+  job:
+    name: deeph_band

@@ -61,7 +61,7 @@ class HamiltonianDataset(Dataset):
     """
 
     name = "graphene"
-    url = "https://github.com/Belugaaaa/PaddleMaterials/releases/download/deeph-graphene-v1.0.0/deeph_graphene_dataset.zip"
+    url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/Hamiltonian/graphene.zip"
     md5 = "0f8a77098cb9334214c6111f967e9afb"
 
     def __init__(

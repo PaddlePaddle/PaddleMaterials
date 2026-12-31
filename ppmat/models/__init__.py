@@ -121,7 +121,7 @@ MODEL_REGISTRY = {
     "megnet_jarvis_dft_2d_e_form": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/megnet/megnet_jarvis_dft_2d_e_form.zip",
     "megnet_jarvis_dft_3d_e_form": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/megnet/megnet_jarvis_dft_3d_e_form.zip",
     "megnet_jarvis_alex_pbe_2d_all_e_form": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/property_prediction/megnet/megnet_jarvis_alex_pbe_2d_all_e_form.zip",
-    "deeph_graphene": "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/Hamiltonian/graphene.zip",
+    "deeph_graphene": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/electronic_structure/deeph/deeph_graphene.zip",
     "diffcsp_mp20": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/diffcsp/diffcsp_mp20.zip",
     "diffcsp_mp20_ab_initio": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/diffcsp/diffcsp_mp20_ab_initio.zip",
     "mattergen_mp20": "https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/mattergen/mattergen_mp20.zip",
