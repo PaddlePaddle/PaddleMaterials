@@ -75,6 +75,16 @@ def structure_validity(crystal, cutoff=0.5):
 
 class Crystal(object):
     def __init__(self, crys_array_dict):
+        fields = set(crys_array_dict or ())
+        if not {"atom_types", "frac_coords"} <= fields or not (
+            "lattice" in fields or {"lengths", "angles"} <= fields
+        ):
+            self.structure = None
+            self.constructed = False
+            self.invalid_reason = "construction_failed"
+            self.comp_valid = self.struct_valid = self.valid = False
+            self.comp_fp = self.struct_fp = None
+            return
         if isinstance(crys_array_dict["frac_coords"], paddle.Tensor):
             self.frac_coords = crys_array_dict["frac_coords"].cpu().numpy()
         else:
@@ -116,8 +126,10 @@ class Crystal(object):
 
     def get_structure(self):
         if min(self.lengths.tolist()) < 0:
+            self.structure = None
             self.constructed = False
             self.invalid_reason = "non_positive_lattice"
+            return
         if (
             np.isnan(self.lengths).any()
             or np.isnan(self.angles).any()

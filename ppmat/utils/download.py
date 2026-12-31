@@ -14,12 +14,14 @@
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
 import os.path as osp
 import shutil
 import tarfile
+import tempfile
 import time
 import zipfile
 
@@ -115,12 +117,15 @@ def get_path_from_url(url, root_dir, md5sum=None, check_exist=True, decompress=T
             else:
                 fullpath = _download(url, root_dir, md5sum)
 
-    if decompress and (tarfile.is_tarfile(fullpath) or zipfile.is_zipfile(fullpath)):
+    if decompress and (
+        _is_gzip_file(fullpath)
+        or tarfile.is_tarfile(fullpath)
+        or zipfile.is_zipfile(fullpath)
+    ):
         with misc.RankZeroOnly(rank_id_curr_node) as is_master:
             if is_master:
-                fullpath = _decompress(fullpath)
-            else:
-                fullpath = _get_extract_dir(fullpath)
+                return _decompress(fullpath)
+        return _decompress(fullpath, cache_only=True)
 
     return fullpath
 
@@ -203,9 +208,10 @@ def _md5check(fullname, md5sum=None):
     return True
 
 
-def _decompress(fname):
-    """
-    Decompress for zip and tar file
+def _decompress(fname, *, cache_only=False):
+    """Decompress a ZIP, TAR or single-file gzip archive.
+
+    With cache_only=True, require a valid extraction from the local master.
     """
     # Cache extraction by archive size and modification time to avoid re-extracting.
     archive_stat = os.stat(fname)
@@ -219,12 +225,17 @@ def _decompress(fname):
     except (OSError, ValueError, TypeError):
         pass
 
+    if cache_only:
+        raise RuntimeError(f"Missing or invalid extraction cache: {cache_path}")
+
     logger.message(f"Decompressing {fname}...")
 
     if tarfile.is_tarfile(fname):
         uncompressed_path = _uncompress_file_tar(fname)
     elif zipfile.is_zipfile(fname):
         uncompressed_path = _uncompress_file_zip(fname)
+    elif _is_gzip_file(fname):
+        uncompressed_path = _uncompress_file_gzip(fname)
     else:
         raise TypeError(f"Unsupported compress file type {fname}")
 
@@ -235,6 +246,26 @@ def _decompress(fname):
 
 def _get_extract_dir(filepath):
     return os.path.splitext(filepath)[0]
+
+
+def _is_gzip_file(filepath):
+    with open(filepath, "rb") as f:
+        return f.read(2) == b"\x1f\x8b"
+
+
+def _uncompress_file_gzip(filepath):
+    """Publish the output only after gzip has validated the full stream."""
+    uncompressed_path, ext = os.path.splitext(filepath)
+    if not ext:
+        uncompressed_path += ".uncompressed"
+
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(filepath)) as tmp_dir:
+        tmp_path = os.path.join(tmp_dir, "data")
+        with gzip.open(filepath, "rb") as source, open(tmp_path, "wb") as output:
+            shutil.copyfileobj(source, output)
+        os.replace(tmp_path, uncompressed_path)
+
+    return uncompressed_path
 
 
 def _uncompress_file_zip(filepath):
@@ -302,9 +333,7 @@ def _uncompress_file_tar(filepath, mode="r:*"):
 
 
 def _is_a_single_file(file_list):
-    if len(file_list) == 1 and file_list[0].find(os.sep) < -1:
-        return True
-    return False
+    return len(file_list) == 1 and "/" not in file_list[0] and "\\" not in file_list[0]
 
 
 def _is_a_single_dir(file_list):

@@ -122,6 +122,11 @@ class ASECalculator(Calculator):
         Args:
             predictor (PPMatPredictor): A pretrained PPMatPredictor.
         Notes:
+            - ASE energy and free_energy are total energies in eV. MatterSim
+                energy is converted from eV/atom; CHGNet energy is converted
+                when its model is intensive.
+            - Forces are in eV/Angstrom and stress is converted from GPa to
+                ASE's eV/Angstrom^3 Voigt convention.
             - For models that require total charge and spin multiplicity
                 `charge` and `spin` (corresponding to `spin_multiplicity`) are
                     pulled from `atoms.info` during calculations.
@@ -135,28 +140,29 @@ class ASECalculator(Calculator):
 
         super().__init__(**kwargs)
 
-        label_names = predictor.config["Global"]["label_names"]
-        model_cls = predictor.config["Model"].get("__class_name__")
+        model = predictor.model
+        model_cls = predictor.config["Model"]["__class_name__"]
         if model_cls == "CHGNet":
-            if "energy_per_atom" in label_names:
-                logger.warning(
-                    "'energy_per_atom' found in prediction. "
-                    "Please ensure this corresponds to total energy as expected."
-                )
-            label_names = ["forces" if x == "force" else x for x in label_names]
-            if "energy_per_atom" in label_names and "energy" not in label_names:
-                label_names.append("energy")
+            names = model.property_names
+            self.energy_is_per_atom = model.is_intensive
+            self.energy_key = "energy_per_atom" if "energy_per_atom" in names else None
+            self.force_key = "force" if "force" in names else None
+            self.stress_key = "stress" if "stress" in names else None
         elif model_cls == "M3GNet":
-            label_names = ["forces" if x == "force" else x for x in label_names]
+            self.energy_is_per_atom = True
+            self.energy_key = model.energy_key
+            self.force_key = model.force_key
+            self.stress_key = model.stress_key
         else:
-            raise NotImplementedError(
-                f"Model {model_cls} not supported. "
-                f"Check that predicted properties (forces, energy, stress) "
-                f"match ASE requirements. Add handling if needed."
-            )
+            raise NotImplementedError(f"Model {model_cls} not supported.")
 
-        self.implemented_properties = label_names
-
+        self.implemented_properties = []
+        if self.energy_key is not None:
+            self.implemented_properties.extend(["energy", "free_energy"])
+        if self.force_key is not None:
+            self.implemented_properties.append("forces")
+        if self.stress_key is not None:
+            self.implemented_properties.append("stress")
         self.predictor = predictor
 
     def structure_to_ase(self, structures):
@@ -239,34 +245,26 @@ class ASECalculator(Calculator):
             # Collect the results into self.results
             self.results = {}
 
-            # energy
-            if "energy" in self.implemented_properties and "energy" in pred:
-                energy = float(pred["energy"].squeeze())
-            elif (
-                "energy_per_atom" in self.implemented_properties
-                and "energy_per_atom" in pred
-            ):
-                energy = float(pred["energy_per_atom"].squeeze())
-            else:
-                raise KeyError(
-                    "Neither 'energy' nor 'energy_per_atom' found in prediction."
-                )
-            self.results["energy"] = self.results[
-                "free_energy"
-            ] = energy  # Free energy is a copy of energy
+            results = {}
+            if self.energy_key is not None:
+                energy = float(np.asarray(pred[self.energy_key]).item())
+                if self.energy_is_per_atom:
+                    energy *= len(atoms)
+                results["energy"] = results["free_energy"] = energy
 
             # forces, stress
-            name_map = {
-                "forces": "force",
-            }
-            for calc_key in self.implemented_properties:
-                pred_key = name_map.get(calc_key, calc_key)
-                if calc_key in ("force", "forces"):
-                    self.results["forces"] = pred[pred_key]
-                elif calc_key == "stress":
-                    stress = pred[pred_key]
-                    stress_voigt = full_3x3_to_voigt_6_stress(stress)
-                    self.results["stress"] = stress_voigt * units.GPa
+            if self.force_key is not None:
+                results["forces"] = np.asarray(
+                    pred[self.force_key], dtype=float
+                ).reshape(len(atoms), 3)
+            if self.stress_key is not None:
+                stress = np.asarray(pred[self.stress_key], dtype=float).reshape(3, 3)
+                results["stress"] = full_3x3_to_voigt_6_stress(stress) * units.GPa
+            if not all(np.isfinite(value).all() for value in results.values()):
+                raise FloatingPointError(
+                    "Potential returned non-finite energy, forces or stress."
+                )
+            self.results = results
 
     def _check_atoms_pbc(self, atoms) -> None:
         """
