@@ -64,6 +64,23 @@ def test_plain_gzip_extracts_once_and_preserves_the_original_suffix(
     assert Path(download.get_path_from_url(url, tmp_path)) == target
 
 
+@pytest.mark.parametrize("name", ["reference", "reference.tmp"])
+def test_gzip_detection_preserves_input_without_gz_suffix(tmp_path, name):
+    path = tmp_path / name
+    compressed = gzip.compress(b"data")
+    path.write_bytes(compressed)
+    target = download.get_path_from_url(f"https://example.com/{name}", tmp_path)
+    assert Path(target).read_bytes() == b"data"
+    assert path.read_bytes() == compressed
+
+
+def test_plain_file_with_gz_suffix_is_not_extracted(tmp_path):
+    plain = tmp_path / "plain.gz"
+    plain.write_bytes(b"plain text")
+    url = "https://example.com/plain.gz"
+    assert download.get_path_from_url(url, tmp_path) == str(plain)
+
+
 def test_plain_gzip_failed_refresh_keeps_previous_file(tmp_path):
     path = tmp_path / "points.csv.gz"
     path.write_bytes(gzip.compress(b"first"))
@@ -75,7 +92,7 @@ def test_plain_gzip_failed_refresh_keeps_previous_file(tmp_path):
     with pytest.raises(EOFError):
         download._decompress(str(path))
     assert target.read_bytes() == b"second version"
-    assert not (tmp_path / "points.csv.tmp").exists()
+    assert not (tmp_path / "points.csv.gz.tmp").exists()
 
 
 @pytest.fixture(params=["zip", "tar.gz"])

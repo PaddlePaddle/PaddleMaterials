@@ -23,7 +23,6 @@ import shutil
 import tarfile
 import time
 import zipfile
-from pathlib import Path
 
 import requests
 import tqdm
@@ -121,7 +120,7 @@ def get_path_from_url(url, root_dir, md5sum=None, check_exist=True, decompress=T
                 fullpath = _download(url, root_dir, md5sum)
 
     if decompress and (
-        fullpath.lower().endswith(".gz")
+        _is_gzip_file(fullpath)
         or tarfile.is_tarfile(fullpath)
         or zipfile.is_zipfile(fullpath)
     ):
@@ -234,7 +233,7 @@ def _decompress(fname):
         uncompressed_path = _uncompress_file_tar(fname)
     elif zipfile.is_zipfile(fname):
         uncompressed_path = _uncompress_file_zip(fname)
-    elif str(fname).lower().endswith(".gz"):
+    elif _is_gzip_file(fname):
         uncompressed_path = _uncompress_file_gzip(fname)
     else:
         raise TypeError(f"Unsupported compress file type {fname}")
@@ -248,17 +247,25 @@ def _get_extract_dir(filepath):
     return os.path.splitext(filepath)[0]
 
 
+def _is_gzip_file(filepath):
+    with open(filepath, "rb") as f:
+        return f.read(2) == b"\x1f\x8b"
+
+
 def _uncompress_file_gzip(filepath):
     """Publish the output only after gzip has validated the full stream."""
-    target = _get_extract_dir(filepath)
-    temporary = Path(target + ".tmp")
+    uncompressed_path = _get_extract_dir(filepath)
+    if uncompressed_path == os.fspath(filepath):
+        uncompressed_path += ".uncompressed"
+    tmp_path = f"{filepath}.tmp"
     try:
-        with gzip.open(filepath, "rb") as source, temporary.open("wb") as output:
+        with gzip.open(filepath, "rb") as source, open(tmp_path, "wb") as output:
             shutil.copyfileobj(source, output, length=16 * 1024 * 1024)
-        temporary.replace(target)
+        os.replace(tmp_path, uncompressed_path)
     finally:
-        temporary.unlink(missing_ok=True)
-    return target
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+    return uncompressed_path
 
 
 def _uncompress_file_zip(filepath):
