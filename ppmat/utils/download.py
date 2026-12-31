@@ -128,8 +128,7 @@ def get_path_from_url(url, root_dir, md5sum=None, check_exist=True, decompress=T
         with misc.RankZeroOnly(rank_id_curr_node) as is_master:
             if is_master:
                 return _decompress(fullpath)
-        with open(f"{fullpath}.extract.json") as cache_file:
-            return json.load(cache_file)[1]
+        return _decompress(fullpath, cache_only=True)
 
     return fullpath
 
@@ -212,9 +211,10 @@ def _md5check(fullname, md5sum=None):
     return True
 
 
-def _decompress(fname):
-    """
-    Decompress a ZIP, TAR or single-file gzip archive.
+def _decompress(fname, *, cache_only=False):
+    """Decompress a ZIP, TAR or single-file gzip archive.
+
+    With cache_only=True, require a valid extraction from the local master.
     """
     # Cache extraction by archive size and modification time to avoid re-extracting.
     archive_stat = os.stat(fname)
@@ -227,6 +227,9 @@ def _decompress(fname):
             return cached_path
     except (OSError, ValueError, TypeError):
         pass
+
+    if cache_only:
+        raise RuntimeError(f"Missing or invalid extraction cache: {cache_path}")
 
     logger.message(f"Decompressing {fname}...")
 

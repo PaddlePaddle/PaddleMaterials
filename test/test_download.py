@@ -63,6 +63,14 @@ def test_plain_gzip_extracts_once_and_preserves_the_original_suffix(
     monkeypatch.setattr(download, "_uncompress_file_gzip", forbidden)
     assert Path(download.get_path_from_url(url, tmp_path)) == target
 
+    monkeypatch.setenv("PADDLE_RANK_IN_NODE", "1")
+    assert Path(download.get_path_from_url(url, tmp_path)) == target
+    cache_path = Path(f"{path}.extract.json")
+    cache_path.unlink()
+    with pytest.raises(RuntimeError, match="extraction cache"):
+        download.get_path_from_url(url, tmp_path)
+    assert not cache_path.exists()
+
 
 @pytest.mark.parametrize("name", ["reference", "reference.tmp"])
 def test_gzip_detection_preserves_input_without_gz_suffix(tmp_path, name):
@@ -156,7 +164,14 @@ def test_download_rebuilds_stale_extraction(cached_archive, invalidate, monkeypa
 
     monkeypatch.setattr(download, extractor_name, record_extraction)
 
-    assert download._decompress(str(cached_archive)) == extracted_path
+    url = f"https://example.com/{cached_archive.name}"
+    monkeypatch.setenv("PADDLE_RANK_IN_NODE", "1")
+    with pytest.raises(RuntimeError, match="extraction cache"):
+        download.get_path_from_url(url, cached_archive.parent)
+    assert not calls
+
+    monkeypatch.setenv("PADDLE_RANK_IN_NODE", "0")
+    assert download.get_path_from_url(url, cached_archive.parent) == extracted_path
     assert calls == [str(cached_archive)]
     assert next(Path(extracted_path).rglob("source.txt")).read_text() == "dataset"
 
