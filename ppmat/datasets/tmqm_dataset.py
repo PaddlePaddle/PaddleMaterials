@@ -142,8 +142,6 @@ class TmqmDataset(Dataset):
         build_graph_cfg: Dict = None,
         transforms: Optional[Callable] = None,
         cache_path: Optional[str] = None,
-        cache_path_charge: Optional[str] = None,
-        cache_path_bond: Optional[str] = None,
         overwrite: bool = False,
         filter_unvalid: bool = True,
         # Whether to use additional information for training
@@ -221,26 +219,6 @@ class TmqmDataset(Dataset):
             )
         logger.info(f"Cache path: {self.cache_path}")
 
-        if use_atomic_charge:
-            if cache_path_charge is not None:
-                self.cache_path_charge = cache_path_charge
-            else:
-                self.cache_path_charge = osp.join(
-                    osp.split(path)[0] + "_cache",
-                    osp.splitext(osp.basename(self.path_charge))[0],
-                )
-            logger.info(f"Cache path of charge: {self.cache_path_charge}")
-
-        if use_chemical_bonding:
-            if cache_path_bond is not None:
-                self.cache_path_bond = cache_path_bond
-            else:
-                self.cache_path_bond = osp.join(
-                    osp.split(path)[0] + "_cache",
-                    osp.splitext(osp.basename(self.path_bond))[0],
-                )
-            logger.info(f"Cache path of bond: {self.cache_path_bond}")
-
         self.overwrite = overwrite
         self.filter_unvalid = filter_unvalid
 
@@ -257,12 +235,10 @@ class TmqmDataset(Dataset):
         self.bond_data = None
 
         if self.use_atomic_charge:
-            self.cache_exists_charge = osp.exists(self.cache_path_charge)
             self.charge_data = self.read_charge_data(self.path_charge)
             logger.info(f"Load charge data from {self.path_charge}")
 
         if self.use_chemical_bonding:
-            self.cache_exists_bond = osp.exists(self.cache_path_bond)
             self.bond_data = self.read_bond_data(self.path_bond)
             logger.info(f"Load bond data from {self.path_bond}")
 

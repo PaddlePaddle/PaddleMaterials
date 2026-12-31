@@ -124,8 +124,6 @@ Dataset:
         num_cpus: 1
       build_graph_cfg: ${Global.graph_converter}
       cache_path: "./data/tmqm_train_108k_cache_find_points_in_spheres_cutoff_4/tmQM"
-      cache_path_charge: "./data/tmqm_train_108k_cache_find_points_in_spheres_cutoff_4_charge/tmQM_charge"
-      cache_path_bond: "./data/tmqm_train_108k_cache_find_points_in_spheres_cutoff_4_bond/tmQM_bond"
     num_workers: 4
     use_shared_memory: False
   split_dataset_ratio:
