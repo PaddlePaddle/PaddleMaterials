@@ -15,6 +15,7 @@
 import numpy as np
 import pytest
 from ase import Atoms
+from ase import units
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
 
@@ -32,11 +33,15 @@ class StructureGraph:
 
 class GeometryPredictor:
     def __init__(self, model_name):
-        self.config = {
-            "Global": {"label_names": ["energy", "force"]},
-            "Model": {"__class_name__": model_name},
-        }
+        self.config = {"Model": {"__class_name__": model_name}}
         self.model = self
+        if model_name == "CHGNet":
+            self.property_names = ["energy_per_atom", "force"]
+            self.is_intensive = False
+        else:
+            self.energy_key = "energy"
+            self.force_key = "force"
+            self.stress_key = None
 
     def graph_converter(self, structure):
         return StructureGraph(structure)
@@ -49,7 +54,9 @@ class GeometryPredictor:
             positions = graph.positions
             cell = graph.cell
         energy = np.sum(positions**2) + np.sum(cell**2)
-        return {"energy": np.array([energy]), "force": -2 * positions}
+        if self.config["Model"]["__class_name__"] == "CHGNet":
+            return {"energy_per_atom": np.array([energy]), "force": -2 * positions}
+        return {"energy": np.array([energy / len(positions)]), "force": -2 * positions}
 
     def post_process(self, prediction):
         return prediction
@@ -104,3 +111,105 @@ def test_calculator_refreshes_model_graph(model_name):
     atoms.positions[1, 0] += 1.0
     assert atoms.get_potential_energy() == pytest.approx(79.0)
     np.testing.assert_allclose(atoms.get_forces()[1], [-4.0, 0.0, 0.0])
+
+
+class PotentialPredictor:
+    """Small potential with the actual model energy and stress conventions."""
+
+    def __init__(self, model_name, is_intensive=True, stress_key="stress"):
+        self.config = {"Model": {"__class_name__": model_name}}
+        self.energy_key = "energy" if model_name == "M3GNet" else "energy_per_atom"
+        self.force_key = "force"
+        if model_name == "CHGNet":
+            self.is_intensive = is_intensive
+            self.property_names = ["energy_per_atom", "force"]
+            if stress_key is not None:
+                self.property_names.append(stress_key)
+        self.model = self
+        self.energy = -2.5 if is_intensive else -10.0
+        self.stress_key = stress_key
+        self.force = np.arange(12, dtype=float).reshape(4, 3) * 0.01
+        self.stress = np.array([[1.0, 0.6, 0.5], [0.6, 2.0, 0.4], [0.5, 0.4, 3.0]])
+
+    def graph_converter(self, structure):
+        return StructureGraph(structure)
+
+    def predict(self, graph):
+        return {
+            self.energy_key: np.array([[self.energy]]),
+            self.force_key: self.force,
+            self.stress_key: self.stress,
+        }
+
+    def post_process(self, prediction):
+        return prediction
+
+
+def potential_atoms():
+    atoms = Atoms(
+        "Cu3Au",
+        scaled_positions=[[0, 0, 0], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5]],
+        cell=[3.8, 3.8, 3.8],
+        pbc=True,
+    )
+    atoms.info.update(charge=0, spin=0)
+    return atoms
+
+
+@pytest.mark.parametrize(
+    "model_name,is_intensive",
+    [("M3GNet", True), ("CHGNet", True), ("CHGNet", False)],
+)
+def test_calculator_uses_total_energy_without_scaling_derivatives(
+    model_name, is_intensive
+):
+    atoms = potential_atoms()
+    atoms.calc = ASECalculator(PotentialPredictor(model_name, is_intensive))
+
+    assert atoms.get_potential_energy() == pytest.approx(-10.0)
+    assert atoms.get_potential_energy(force_consistent=True) == pytest.approx(-10.0)
+    np.testing.assert_allclose(atoms.get_forces()[3], [0.09, 0.10, 0.11])
+    np.testing.assert_allclose(
+        atoms.get_stress(), np.array([1.0, 2.0, 3.0, 0.4, 0.5, 0.6]) * units.GPa
+    )
+
+
+@pytest.mark.parametrize("property_name", ["energy", "force", "stress"])
+def test_calculator_rejects_non_finite_predictions(property_name):
+    predictor = PotentialPredictor("M3GNet")
+    setattr(
+        predictor,
+        property_name,
+        np.full_like(getattr(predictor, property_name), np.nan),
+    )
+    atoms = potential_atoms()
+    atoms.calc = ASECalculator(predictor)
+
+    with pytest.raises(FloatingPointError):
+        atoms.get_potential_energy()
+
+
+def test_chgnet_uses_model_properties_instead_of_training_labels():
+    predictor = PotentialPredictor("CHGNet", stress_key=None)
+    predictor.config["Global"] = {"label_names": ["energy_per_atom", "force", "stress"]}
+    atoms = potential_atoms()
+    atoms.calc = ASECalculator(predictor)
+
+    assert atoms.get_potential_energy() == pytest.approx(-10.0)
+    assert "stress" not in atoms.calc.implemented_properties
+    np.testing.assert_allclose(atoms.get_forces(), predictor.force)
+
+
+def test_mattersim_custom_output_keys():
+    predictor = PotentialPredictor("M3GNet", stress_key="stress_gpa")
+    predictor.energy_key = "energy_eV"
+    predictor.force_key = "atomic_forces"
+    atoms = potential_atoms()
+    atoms.calc = ASECalculator(predictor)
+
+    assert atoms.get_potential_energy() == pytest.approx(-10.0)
+    np.testing.assert_allclose(atoms.get_forces(), predictor.force)
+    assert "stress_gpa" not in atoms.calc.implemented_properties
+    np.testing.assert_allclose(
+        atoms.get_stress(voigt=False), predictor.stress * units.GPa
+    )

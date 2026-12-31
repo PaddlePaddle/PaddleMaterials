@@ -162,30 +162,13 @@ class StructureSampler:
         dataset_cfg = self.sample_config["data"]
         data_loader = build_dataloader(dataset_cfg)
 
-        build_structure_cfg = self.sample_config["build_structure_cfg"]
-        structure_converter = BuildStructure(**build_structure_cfg)
-
         logger.info(f"Total iterations: {len(data_loader)}")
         logger.info("Start sampling process...\n")
 
         total_results = []
         for iter_id, batch_data in enumerate(data_loader):
             pred_data = self.sample(batch_data)
-            structures = structure_converter(pred_data["result"])
-            if save_path is not None:
-                os.makedirs(save_path, exist_ok=True)
-                for i, structure in enumerate(structures):
-                    formula = structure.formula.replace(" ", "-")
-                    tar_file = os.path.join(
-                        save_path, f"{formula}_{iter_id + 1}_{i + 1}.cif"
-                    )
-                    if structure is not None:
-                        writer = CifWriter(structure)
-                        writer.write_file(tar_file)
-                    else:
-                        logger.info(
-                            f"No structure generated for iteration {iter_id}, index {i}"
-                        )
+            self._save_result(pred_data, save_path, prefix=f"{iter_id + 1}_")
             total_results.extend(pred_data["result"])
         return total_results
 
@@ -268,7 +251,7 @@ class StructureSampler:
         self._save_result(result, save_path)
         return result
 
-    def _save_result(self, result, save_path):
+    def _save_result(self, result, save_path, prefix=""):
         if save_path is None:
             return
         os.makedirs(save_path, exist_ok=True)
@@ -276,11 +259,16 @@ class StructureSampler:
         structure_converter = BuildStructure(
             **self.sample_config["build_structure_cfg"]
         )
-        structures = structure_converter(result["result"])
-        for i, structure in enumerate(structures):
-            if structure is None:
-                logger.info(f"No structure generated for index {i}")
+        for i, data in enumerate(result["result"]):
+            try:
+                structure = structure_converter(data)
+            except Exception as exc:
+                logger.warning(f"Failed to build sampled structure: {exc}")
                 continue
+
             formula = structure.formula.replace(" ", "-")
             writer = CifWriter(structure)
-            writer.write_file(os.path.join(save_path, f"{formula}_{i + 1}.cif"))
+            writer.write_file(
+                os.path.join(save_path, f"{formula}_{prefix}{i + 1}.cif"),
+                mode="wt",
+            )

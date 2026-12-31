@@ -32,7 +32,7 @@ from ppmat.models.chgnet.prefitted_weights import MPTrj_prefitted_data
 from ppmat.models.common.runtime import RuntimeMixin
 from ppmat.models.common.runtime import runtime_boundary
 from ppmat.utils import logger
-from ppmat.utils.crystal import frac_to_cart_coords
+from ppmat.utils.execution import in_compiled_execution
 from ppmat.utils.scatter import scatter
 
 if TYPE_CHECKING:
@@ -348,7 +348,7 @@ class Fourier(paddle.nn.Layer):
         result = paddle.ones(shape=[x.shape[0], 1], dtype=x.dtype)
         result = result / paddle.sqrt(x=paddle.to_tensor(data=[2.0]))
 
-        tmp = paddle.outer(x=x, y=self.frequencies)
+        tmp = x.unsqueeze(-1) * self.frequencies
         # The following is the original implementation. As index does not currently
         # support high-order gradients, an alternative implementation was used
         # result[:, 1:self.order + 1] = paddle.sin(x=tmp)
@@ -618,7 +618,19 @@ class AngleEncoder(paddle.nn.Layer):
             angle_fea (Tensor):  expanded cos_ij [n_angle, angle_feature_dim]
         """
         cosine_ij = paddle.sum(x=bond_i * bond_j, axis=1) * (1 - 1e-06)
-        angle = paddle.acos(x=cosine_ij)
+        if self.training and in_compiled_execution():
+            # PIR cannot differentiate acos_grad. The Taylor expansion at the
+            # detached input preserves the value and derivatives through order
+            # two, as required for force and stress training.
+            # Clone so PIR cannot overwrite the expansion point when forming dx.
+            x0 = cosine_ij.detach().clone()
+            dx = cosine_ij - x0
+            sin_sq = 1 - x0 * x0
+            angle = paddle.acos(x0) - dx / paddle.sqrt(sin_sq) * (
+                1 + 0.5 * x0 * dx / sin_sq
+            )
+        else:
+            angle = paddle.acos(x=cosine_ij)
         return self.fourier_expansion(angle)
 
 
@@ -1546,15 +1558,14 @@ class CHGNet(RuntimeMixin, paddle.nn.Layer):
         else:
             volumes = paddle.ones([lattice.shape[0]], dtype=lattice.dtype)
 
-        atom_positions = frac_to_cart_coords(
-            frac_coords,
-            num_atoms=num_atoms,
-            lattices=lattice,
-        )
+        atom_positions = paddle.matmul(
+            frac_coords.unsqueeze(1),
+            paddle.repeat_interleave(x=lattice, repeats=num_atoms, axis=0),
+        ).squeeze(1)
         center = atom_positions[batched_atom_graph[:, 0]]
         neighbor = atom_positions[batched_atom_graph[:, 1]]
         lattice_edges = paddle.repeat_interleave(x=lattice, repeats=num_edges, axis=0)
-        offset = paddle.bmm(image.unsqueeze(1), lattice_edges).squeeze(1)
+        offset = paddle.matmul(image.unsqueeze(1), lattice_edges).squeeze(1)
         bond_vectors = center - neighbor - offset
         bond_lengths = paddle.linalg.norm(x=bond_vectors, axis=1)
         bond_vectors = bond_vectors / bond_lengths[:, None]
