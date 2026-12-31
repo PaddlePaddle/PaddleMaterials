@@ -127,11 +127,9 @@ def get_path_from_url(url, root_dir, md5sum=None, check_exist=True, decompress=T
     ):
         with misc.RankZeroOnly(rank_id_curr_node) as is_master:
             if is_master:
-                fullpath = _decompress(fullpath)
-        if not is_master:
-            # Rank zero publishes the exact output path before the barrier.
-            with open(f"{fullpath}.extract.json") as cache_file:
-                _, fullpath = json.load(cache_file)
+                return _decompress(fullpath)
+        with open(f"{fullpath}.extract.json") as cache_file:
+            return json.load(cache_file)[1]
 
     return fullpath
 
