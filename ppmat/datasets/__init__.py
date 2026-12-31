@@ -40,6 +40,7 @@ from ppmat.datasets.density_dataset import MPCubicDensityDataset
 from ppmat.datasets.density_dataset import OMol25MC5kDensityDataset
 from ppmat.datasets.density_dataset import OMol25MC5kTrimmedDensityDataset
 from ppmat.datasets.density_dataset import QM9DensityDataset
+from ppmat.datasets.hamiltonian_dataset import HamiltonianDataset
 from ppmat.datasets.high_level_water_dataset import HighLevelWaterDataset
 from ppmat.datasets.jarvis_dataset import JarvisDataset
 from ppmat.datasets.matbench_dataset import MatbenchDataset
@@ -81,6 +82,7 @@ __all__ = [
     "OMol25MC5kDensityDataset",
     "OMol25MC5kTrimmedDensityDataset",
     "MD17DensityDataset",
+    "HamiltonianDataset",
     "SFINDataset",
     "TmqmDataset",
     "OMol25Dataset",

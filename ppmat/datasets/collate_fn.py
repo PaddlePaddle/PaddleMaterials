@@ -91,6 +91,54 @@ class DefaultCollator(object):
         )
 
 
+class DeepHCollator:
+    """Batch Hamiltonian samples with LCMP-specific index offsets."""
+
+    @staticmethod
+    def _graph_to_data(sample):
+        graph = sample["graph"]
+        nodes, edges = graph.node_feat, graph.edge_feat
+        return Data(
+            num_nodes=graph.num_nodes,
+            x=nodes["atom_types"],
+            edge_index=graph.edges.T,
+            edge_attr=edges["edge_attr"],
+            pbc_offset=edges["pbc_offset"],
+            pos=nodes["cart_coords"],
+            sub_atom_idx=edges["subgraph_atom_idx"],
+            sub_edge_idx=edges["subgraph_edge_idx"],
+            sub_edge_ang=edges["subgraph_edge_ang"],
+            sub_index=edges["subgraph_index"],
+            structure_lattice=np.asarray(nodes["lattice"]).reshape(1, 3, 3),
+            structure_frac_coords=nodes["frac_coords"],
+            structure_atomic_numbers=nodes["atom_types"],
+            **{key: value for key, value in sample.items() if key != "graph"},
+        )
+
+    def __call__(self, batch):
+        batch = [
+            self._graph_to_data(sample) if isinstance(sample, Mapping) else sample
+            for sample in batch
+        ]
+        node_offsets = np.cumsum([0] + [sample.num_nodes for sample in batch[:-1]])
+        edge_offsets = np.cumsum([0] + [sample.num_edges for sample in batch[:-1]])
+        offsets = {
+            "sub_atom_idx": node_offsets,
+            "sub_edge_idx": edge_offsets,
+            "sub_index": 2 * edge_offsets,
+        }
+        data = Batch.from_data_list(batch, exclude_keys=list(offsets)).to_dict()
+        for key, shifts in offsets.items():
+            data[key] = np.concatenate(
+                [
+                    np.asarray(sample[key]) + shift
+                    for sample, shift in zip(batch, shifts)
+                ],
+                axis=0,
+            )
+        return data
+
+
 class RadiusGraphCollator:
     """Collate PGL radius graphs and offset their edge-based triplet indices."""
 
