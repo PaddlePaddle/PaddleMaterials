@@ -76,9 +76,6 @@ def get_datasets_path_from_url(url, md5sum=None):
         str: a local path to save downloaded weights.
     """
     path = get_path_from_url(url, DATASETS_HOME, md5sum)
-    # Dataset loaders such as tmQM append the data filename to the ZIP root.
-    if url.lower().endswith(".zip") and osp.isfile(path):
-        return osp.dirname(path)
     return path
 
 

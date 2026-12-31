@@ -54,13 +54,15 @@ class TmqmDataset(Dataset):
     at the GFN2-xTB level (with the exception of polarizability, which is
     calculated separately at the GFN2-xTB level).
 
-    For model utility, we provide the option: "Whether to use charge and chemical
-    bond data" If you want to use it, the settings are as follows:
-    use use_atomic_charge: True
-    use_chemical_bonding: True
+    The archive contains tmQM.xyz, tmQM_X.q and tmQM_X.BO in one directory.
+    Charge and bond order data are read only when enabled.
 
     Args:
     path (str): File path to the dataset file.
+    path_charge (str, optional): Local charge file. Defaults to tmQM_X.q
+        alongside the XYZ file.
+    path_bond (str, optional): Local bond order file. Defaults to tmQM_X.BO
+        alongside the XYZ file.
 
     Electronic_E_key (Optional[str], optional):
         Electronic energy of the system in atomic units.
@@ -125,13 +127,7 @@ class TmqmDataset(Dataset):
 
     name = "tmqm_train_108k"
     url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/tmQM/tmQM.zip"
-    md5 = "292f42fbabcd19ba08e9a2878d7f5995"
-
-    # Optional attachment information
-    url_charge = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/tmQM/tmQM_X.q.gz"  # noqa
-    md5_charge = "501c42f8479c740ffbe0b0ebe25c2ab8"
-    url_bond = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/tmQM/tmQM_X.BO.gz"  # noqa
-    md5_bond = "b8892367c50942b45332e0550be2ba9f"
+    md5 = "ed3d14d20e6bd87e61c537c5d7b48b37"
 
     def __init__(
         self,
@@ -168,63 +164,18 @@ class TmqmDataset(Dataset):
         if not osp.exists(path):
             logger.message("The dataset is not found. Will download it now.")
             root_path = download.get_datasets_path_from_url(self.url, self.md5)
-            if root_path.endswith("/tmQM/tmQM"):
-                root_path = root_path[:-4]
-            # /home/aistudio/.paddlemat/datasets/tmQM/tmQM.xyz
-            path = osp.join(root_path, osp.basename(path))
+            path = osp.join(root_path, self.name, osp.basename(path))
 
-        if use_atomic_charge and path_charge is not None:
-            logger.message("Use atomic charge dataset. Will download it now.")
-            root_path_charge = download.get_datasets_path_from_url(
-                self.url_charge, self.md5_charge
-            )
-            path_charge = osp.join(root_path_charge, "tmQM_X.q")
+        def resolve_optional_file(configured_path, filename):
+            if configured_path and osp.isfile(configured_path):
+                return configured_path
+            sibling = osp.join(osp.dirname(path), filename)
+            return sibling if osp.isfile(sibling) else None
 
-        if use_chemical_bonding and path_bond is not None:
-            logger.message("Use chemical bonding dataset. Will download it now.")
-            root_path_bond = download.get_datasets_path_from_url(
-                self.url_bond, self.md5_bond
-            )
-            path_bond = osp.join(root_path_bond, "tmQM_X.BO")
-
-        # Add decompression logic for gz
-        if use_atomic_charge and path_charge is not None:
-            logger.message("Use atomic charge dataset. Will download it now.")
-            root_path_charge = download.get_datasets_path_from_url(
-                self.url_charge, self.md5_charge
-            )
-
-            gz_file = root_path_charge
-            decompressed_file = osp.join(osp.dirname(gz_file), "tmQM_X.q")
-
-            if gz_file.endswith(".gz") and not osp.exists(decompressed_file):
-                logger.message(f"Decompressing {gz_file}...")
-                import gzip
-
-                with gzip.open(gz_file, "rb") as f_in:
-                    with open(decompressed_file, "wb") as f_out:
-                        f_out.write(f_in.read())
-
-            path_charge = decompressed_file
-
-        if use_chemical_bonding and path_bond is not None:
-            logger.message("Use chemical bonding dataset. Will download it now.")
-            root_path_bond = download.get_datasets_path_from_url(
-                self.url_bond, self.md5_bond
-            )
-
-            gz_file = root_path_bond
-            decompressed_file = osp.join(osp.dirname(gz_file), "tmQM_X.BO")
-
-            if gz_file.endswith(".gz") and not osp.exists(decompressed_file):
-                logger.message(f"Decompressing {gz_file}...")
-                import gzip
-
-                with gzip.open(gz_file, "rb") as f_in:
-                    with open(decompressed_file, "wb") as f_out:
-                        f_out.write(f_in.read())
-
-            path_bond = decompressed_file
+        if use_atomic_charge:
+            path_charge = resolve_optional_file(path_charge, "tmQM_X.q")
+        if use_chemical_bonding:
+            path_bond = resolve_optional_file(path_bond, "tmQM_X.BO")
 
         self.path = path
         self.path_charge = path_charge

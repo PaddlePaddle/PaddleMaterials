@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import multiprocessing
 import os
 import shutil
@@ -25,23 +26,58 @@ def test_uncompress_single_directory_preserves_archive_root(tmp_path):
     assert (tmp_path / "model" / "model" / "model.yaml").exists()
 
 
-def test_single_file_zip_returns_file_but_dataset_root_is_a_directory(
-    tmp_path, monkeypatch
-):
-    path = tmp_path / "tmQM.zip"
+def test_single_file_zip_returns_the_extracted_file(tmp_path, monkeypatch):
+    path = tmp_path / "sample.zip"
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("tmQM.xyz", b"molecule")
+        archive.writestr("sample.xyz", b"molecule")
 
     url = f"https://example.com/{path.name}"
-    expected = tmp_path / "tmQM" / "tmQM.xyz"
+    expected = tmp_path / "sample" / "sample.xyz"
     assert Path(download.get_path_from_url(url, tmp_path)) == expected
     assert expected.read_bytes() == b"molecule"
     monkeypatch.setattr(download, "DATASETS_HOME", str(tmp_path))
-    assert Path(download.get_datasets_path_from_url(url)) == expected.parent
+    assert Path(download.get_datasets_path_from_url(url)) == expected
 
     # A peer must return the file published by rank zero, not just its parent.
     monkeypatch.setenv("PADDLE_RANK_IN_NODE", "1")
     assert Path(download.get_path_from_url(url, tmp_path)) == expected
+
+
+@pytest.mark.parametrize("charge,bond", [(True, True), (False, True), (True, False)])
+def test_tmqm_loads_enabled_properties_from_one_archive(
+    tmp_path, monkeypatch, charge, bond
+):
+    from ppmat.datasets import TmqmDataset
+
+    path = tmp_path / "tmQM.zip"
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("tmqm_train_108k/", b"")
+        archive.writestr(
+            "tmqm_train_108k/tmQM.xyz", "2\nElectronic_E=-1.5\nH 0 0 0\nH 0 0 0.74\n"
+        )
+        archive.writestr("tmqm_train_108k/tmQM_X.q", "CSD_code = A\nH 0.1\nH -0.1\n")
+        archive.writestr(
+            "tmqm_train_108k/tmQM_X.BO", "CSD_code = A\n1 H 1 H 2 1\n2 H 1 H 1 1\n"
+        )
+    monkeypatch.setattr(download, "DATASETS_HOME", str(tmp_path))
+    monkeypatch.setattr(
+        download, "_download", lambda *args: pytest.fail("Unexpected download")
+    )
+    monkeypatch.setattr(TmqmDataset, "md5", hashlib.md5(path.read_bytes()).hexdigest())
+    dataset = TmqmDataset(
+        path=str(tmp_path / "missing/tmQM.xyz"),
+        path_charge=str(tmp_path / "missing/tmQM_X.q"),
+        electronic_e_key="energy",
+        use_atomic_charge=charge,
+        use_chemical_bonding=bond,
+    )
+    assert Path(dataset.path) == tmp_path / "tmQM/tmqm_train_108k/tmQM.xyz"
+    assert dataset.property_data["energy"] == [-1.5]
+    assert dataset.charge_data == ([[0.1, -0.1]] if charge else None)
+    if bond:
+        assert dataset.bond_data[0][0]["neighbors"][0]["bond_order"] == 1.0
+    else:
+        assert dataset.bond_data is None
 
 
 def test_plain_gzip_extracts_once_and_preserves_the_original_suffix(
