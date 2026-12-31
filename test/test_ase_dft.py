@@ -16,6 +16,7 @@ import json
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -84,6 +85,28 @@ index element x y z
             with mock.patch.object(calculator, "_build_calculator", return_value=EMT()):
                 calculator._run_dft(atoms, tmpdir)
             self.assertTrue(os.path.exists(os.path.join(tmpdir, "structure.xyz")))
+
+    def test_openmx_input_keeps_outputs_in_sample_directory(self):
+        atoms = Atoms("C", cell=np.eye(3) * 4, pbc=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sample_dir = os.path.join(tmpdir, "sample", "dft")
+            calculator = OpenMXCalculator(
+                predictor=SimpleNamespace(),
+                command="openmx",
+                calculator_kwargs={"data_path": os.path.join(tmpdir, "DFT_DATA19")},
+            )
+            backend = calculator._build_calculator(sample_dir)
+            with mock.patch(
+                "ase.calculators.openmx.writer.read_electron_valency", return_value=4
+            ):
+                backend.write_input(atoms, properties=[])
+            lines = Path(sample_dir, "openmx.dat").read_text().splitlines()
+            directory = next(
+                line.split(maxsplit=1)[1]
+                for line in lines
+                if line.startswith("System.CurrentDirectory")
+            )
+            self.assertEqual(directory.strip(), sample_dir + os.sep)
 
     def test_openmx_overlap_to_deeph_inference(self):
         with tempfile.TemporaryDirectory() as tmpdir:

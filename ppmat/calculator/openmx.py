@@ -257,8 +257,10 @@ class OpenMXCalculator:
         return AseAtomsAdaptor.get_atoms(structure)
 
     def _build_calculator(self, dft_dir):
+        dft_dir = os.path.abspath(dft_dir)
         kwargs = dict(self.calculator_kwargs)
         kwargs.setdefault("label", os.path.join(dft_dir, "openmx"))
+        kwargs.setdefault("system_currentdirectory", dft_dir + os.sep)
         if self.command is not None:
             kwargs.setdefault("command", self.command)
         return OpenMX(**kwargs)
