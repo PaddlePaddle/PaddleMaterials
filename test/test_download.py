@@ -43,10 +43,10 @@ def test_single_file_zip_returns_the_extracted_file(tmp_path, monkeypatch):
     assert Path(download.get_path_from_url(url, tmp_path)) == expected
 
 
-@pytest.mark.parametrize("charge,bond", [(True, True), (False, True), (True, False)])
-def test_tmqm_loads_enabled_properties_from_one_archive(
-    tmp_path, monkeypatch, charge, bond
-):
+@pytest.mark.parametrize("local", [True, False])
+@pytest.mark.parametrize("charge", [True, False])
+@pytest.mark.parametrize("bond", [True, False])
+def test_tmqm_loads_enabled_properties(tmp_path, monkeypatch, local, charge, bond):
     from ppmat.datasets import TmqmDataset
 
     path = tmp_path / "tmQM.zip"
@@ -64,14 +64,18 @@ def test_tmqm_loads_enabled_properties_from_one_archive(
         download, "_download", lambda *args: pytest.fail("Unexpected download")
     )
     monkeypatch.setattr(TmqmDataset, "md5", hashlib.md5(path.read_bytes()).hexdigest())
+    xyz = tmp_path / "tmQM/tmqm_train_108k/tmQM.xyz"
+    if local:
+        shutil.unpack_archive(path, tmp_path / "tmQM")
+        path.unlink()
+
     dataset = TmqmDataset(
-        path=str(tmp_path / "missing/tmQM.xyz"),
-        path_charge=str(tmp_path / "missing/tmQM_X.q"),
+        path=str(xyz if local else tmp_path / "missing/tmQM.xyz"),
         electronic_e_key="energy",
         use_atomic_charge=charge,
         use_chemical_bonding=bond,
     )
-    assert Path(dataset.path) == tmp_path / "tmQM/tmqm_train_108k/tmQM.xyz"
+    assert Path(dataset.path) == xyz
     assert dataset.property_data["energy"] == [-1.5]
     assert dataset.charge_data == ([[0.1, -0.1]] if charge else None)
     if bond:

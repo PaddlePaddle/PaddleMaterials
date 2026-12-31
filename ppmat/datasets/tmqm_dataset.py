@@ -58,9 +58,8 @@ class TmqmDataset(Dataset):
     Charge and bond order data are read only when enabled.
 
     Args:
-    path (str): File path to the dataset file.
-    path_charge (str, optional): Charge file to use with a local XYZ file.
-    path_bond (str, optional): Bond order file to use with a local XYZ file.
+    path (str): Path to the XYZ file. The loader looks for tmQM_X.q and
+        tmQM_X.BO in the same directory when enabled.
 
     Electronic_E_key (Optional[str], optional):
         Electronic energy of the system in atomic units.
@@ -130,8 +129,6 @@ class TmqmDataset(Dataset):
     def __init__(
         self,
         path: str,
-        path_charge: str = None,
-        path_bond: str = None,
         electronic_e_key: Optional[str] = None,
         dispersion_e_key: Optional[str] = None,
         dipole_m_key: Optional[str] = None,
@@ -162,14 +159,11 @@ class TmqmDataset(Dataset):
         if not osp.exists(path):
             logger.message("The dataset is not found. Will download it now.")
             root_path = download.get_datasets_path_from_url(self.url, self.md5)
-            data_dir = osp.join(root_path, self.name)
-            path = osp.join(data_dir, "tmQM.xyz")
-            path_charge = osp.join(data_dir, "tmQM_X.q")
-            path_bond = osp.join(data_dir, "tmQM_X.BO")
+            path = osp.join(root_path, self.name, "tmQM.xyz")
 
         self.path = path
-        self.path_charge = path_charge
-        self.path_bond = path_bond
+        self.path_charge = osp.join(osp.dirname(path), "tmQM_X.q")
+        self.path_bond = osp.join(osp.dirname(path), "tmQM_X.BO")
         self.electronic_e_key = electronic_e_key
         self.dispersion_e_key = dispersion_e_key
         self.dipole_m_key = dipole_m_key
@@ -227,23 +221,23 @@ class TmqmDataset(Dataset):
             )
         logger.info(f"Cache path: {self.cache_path}")
 
-        if use_atomic_charge and path_charge is not None:
+        if use_atomic_charge:
             if cache_path_charge is not None:
                 self.cache_path_charge = cache_path_charge
             else:
                 self.cache_path_charge = osp.join(
                     osp.split(path)[0] + "_cache",
-                    osp.splitext(osp.basename(path_charge))[0],
+                    osp.splitext(osp.basename(self.path_charge))[0],
                 )
             logger.info(f"Cache path of charge: {self.cache_path_charge}")
 
-        if use_chemical_bonding and path_bond is not None:
+        if use_chemical_bonding:
             if cache_path_bond is not None:
                 self.cache_path_bond = cache_path_bond
             else:
                 self.cache_path_bond = osp.join(
                     osp.split(path)[0] + "_cache",
-                    osp.splitext(osp.basename(path_bond))[0],
+                    osp.splitext(osp.basename(self.path_bond))[0],
                 )
             logger.info(f"Cache path of bond: {self.cache_path_bond}")
 
@@ -262,15 +256,15 @@ class TmqmDataset(Dataset):
         self.charge_data = None
         self.bond_data = None
 
-        if self.use_atomic_charge and path_charge is not None:
+        if self.use_atomic_charge:
             self.cache_exists_charge = osp.exists(self.cache_path_charge)
-            self.charge_data = self.read_charge_data(path_charge)
-            logger.info(f"Load charge data from {path_charge}")
+            self.charge_data = self.read_charge_data(self.path_charge)
+            logger.info(f"Load charge data from {self.path_charge}")
 
-        if self.use_chemical_bonding and path_bond is not None:
+        if self.use_chemical_bonding:
             self.cache_exists_bond = osp.exists(self.cache_path_bond)
-            self.bond_data = self.read_bond_data(path_bond)
-            logger.info(f"Load bond data from {path_bond}")
+            self.bond_data = self.read_bond_data(self.path_bond)
+            logger.info(f"Load bond data from {self.path_bond}")
 
         structure_cache_path = osp.join(self.cache_path, "structures")
         graph_cache_path = osp.join(self.cache_path, "graphs")

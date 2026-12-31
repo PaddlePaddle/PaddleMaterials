@@ -115,8 +115,6 @@ Dataset:
     __class_name__: TmqmDataset
     __init_params__:
       path: "./data/tmQM/tmQM.xyz"
-      path_charge: "./data/tmQM/tmQM_X.q"
-      path_bond: "./data/tmQM/tmQM_X.BO"
       electronic_e_key: "electronic_e"
       property_names: ${Global.label_names}
       # Determine whether to use the data files of charge and bond

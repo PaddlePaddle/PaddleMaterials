@@ -113,8 +113,6 @@ Dataset:
     __class_name__: TmqmDataset
     __init_params__:
       path: "./data/tmQM/tmQM.xyz"
-      path_charge: "./data/tmQM/tmQM_X.q"
-      path_bond: "./data/tmQM/tmQM_X.BO"
       dipole_m_key: "dipole_m"
       # Determine whether to use the data files of charge and bond
       use_atomic_charge: True
