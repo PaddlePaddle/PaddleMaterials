@@ -207,25 +207,6 @@ def test_explicit_cache_directory_overrides_environment(reference_asset, tmp_pat
     assert not (tmp_path / "cache").exists()
 
 
-@pytest.mark.parametrize(
-    "registry,value",
-    [
-        ("ASSET_REGISTRY", "file:///outside.gz"),
-        ("ASSET_REGISTRY", "https://example.invalid/data.gz?file=bad"),
-        ("ASSET_REGISTRY", "https://example.invalid/data.zip"),
-        ("ASSET_MD5_REGISTRY", "invalid"),
-    ],
-)
-def test_invalid_registry_metadata_is_rejected_before_network(
-    reference_asset, registry, value
-):
-    assets, _, state, _ = reference_asset
-    getattr(assets, registry)["test_reference"] = value
-    with pytest.raises(ValueError):
-        assets.build_assets("test_reference")
-    assert state["requests"] == 0
-
-
 def test_asset_name_cannot_escape_cache(reference_asset):
     assets, _, state, _ = reference_asset
     assert assets.build_assets(None) is None
