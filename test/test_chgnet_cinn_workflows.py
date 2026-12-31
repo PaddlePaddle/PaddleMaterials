@@ -27,8 +27,11 @@ import pytest
 from pymatgen.core import Lattice
 from pymatgen.core import Structure
 
+from ppmat.datasets.collate_fn import DefaultCollator
+from ppmat.models.chgnet.chgnet import AngleEncoder
 from ppmat.models.chgnet.chgnet import CHGNet
 from ppmat.models.chgnet.chgnet_graph_converter import CHGNetGraphConverter
+from ppmat.utils.execution import compiled_execution
 
 ALL_PROPERTIES = ("energy_per_atom", "force", "stress", "magmom")
 
@@ -83,6 +86,58 @@ def test_cinn_uses_one_complete_forward_boundary(monkeypatch):
     assert prediction.keys() == set(ALL_PROPERTIES)
     assert np.asarray(prediction["force"]).shape == (2, 3)
     assert np.asarray(prediction["stress"]).shape == (3, 3)
+
+
+def test_only_compiled_training_detaches_acos_input(monkeypatch):
+    encoder = AngleEncoder()
+    bond_i = paddle.to_tensor([[1.0, 0.0, 0.0]], stop_gradient=False)
+    bond_j = paddle.to_tensor([[0.0, 1.0, 0.0]])
+    detached = []
+    acos = paddle.acos
+
+    def track_acos(x):
+        detached.append(x.stop_gradient)
+        return acos(x)
+
+    monkeypatch.setattr(paddle, "acos", track_acos)
+    encoder(bond_i, bond_j)
+    with compiled_execution():
+        encoder(bond_i, bond_j)
+        encoder.eval()
+        encoder(bond_i, bond_j)
+    encoder(bond_i, bond_j)
+    assert detached == [False, True, False, False]
+
+
+@pytest.mark.parametrize("full_graph", [False, True], ids=["sot", "ast"])
+def test_compiled_angles_match_eager_through_second_derivatives(full_graph):
+    encoder = AngleEncoder()
+    encoder.fourier_expansion = paddle.nn.Identity()
+    # Include nearly parallel and antiparallel bonds where acos is sensitive.
+    x = np.array([-0.9999973, -0.5, 0.0, 0.5, 0.9999973], dtype=np.float32)
+    bond_i = paddle.to_tensor([[1.0, 0.0, 0.0]] * len(x))
+    bond_j = paddle.to_tensor(
+        np.stack([x, np.sqrt(1 - x * x), np.zeros_like(x)], axis=1),
+        stop_gradient=False,
+    )
+
+    def evaluate():
+        angle = encoder(bond_i, bond_j)
+        grad = paddle.grad(angle.sum(), bond_j, create_graph=True)[0]
+        grad2 = paddle.grad(grad.sum(), bond_j)[0]
+        return angle, grad, grad2
+
+    reference = evaluate()
+    with compiled_execution():
+        result = evaluate()
+        # Exercise PIR buffer reuse on CPU without requiring a CINN-enabled build.
+        compiled = paddle.jit.to_static(encoder, full_graph=full_graph)
+        angle = compiled(bond_i, bond_j)
+    for actual, expected in zip(result, reference):
+        np.testing.assert_allclose(
+            actual.numpy(), expected.numpy(), rtol=1e-6, atol=1e-6
+        )
+    np.testing.assert_allclose(angle.numpy(), reference[0].numpy(), atol=1e-6)
 
 
 @pytest.mark.parametrize(
@@ -177,3 +232,30 @@ def test_state_dict_keys_are_unchanged_by_the_backend():
         _make_model(execution_backend="cinn").state_dict().keys()
         == _make_model(execution_backend="eager").state_dict().keys()
     )
+
+
+def test_batch_isolated_atom_graph():
+    converter = CHGNetGraphConverter(num_cpus=1)
+    isolated = converter(Structure(Lattice.cubic(20), ["He"], [[0, 0, 0]]))
+    assert isolated.edge_feat["atom_graph"].shape == (0, 2)
+    assert isolated.edge_feat["atom_graph"].dtype == np.int32
+    regular = converter(
+        Structure(Lattice.cubic(3), ["Li", "O"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    )
+
+    empty = {"graph": isolated, "energy_per_atom": np.array([-1.0], dtype=np.float32)}
+    normal = {"graph": regular, "energy_per_atom": np.array([-2.0], dtype=np.float32)}
+    collate = DefaultCollator()
+    assert collate([empty, empty])["graph"].edge_feat["atom_graph"].shape == (0, 2)
+    for samples in ([empty, normal], [normal, empty]):
+        batch = collate(samples)
+        np.testing.assert_array_equal(
+            batch["graph"].edge_feat["atom_graph"], regular.edge_feat["atom_graph"]
+        )
+        assert batch["graph"].num_nodes == regular.num_nodes + 1
+        batch["energy_per_atom"] = paddle.to_tensor(batch["energy_per_atom"])
+        model = _make_model(property_names=("energy_per_atom",))
+        loss = model(batch)["loss_dict"]["loss"]
+        assert np.isfinite(float(loss))
+        loss.backward()
+        assert any(p.grad is not None for p in model.parameters())
