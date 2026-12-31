@@ -1,0 +1,50 @@
+{
+  "cases": [
+    {
+      "config": "property_prediction/configs/megnet/megnet_mp2018_train_60k_e_form.yaml",
+      "name": "megnet"
+    },
+    {
+      "config": "property_prediction/configs/comformer/comformer_mp2018_train_60k_e_form.yaml",
+      "name": "comformer"
+    },
+    {
+      "config": "property_prediction/configs/dimenet++/dimenet++_mp2018_train_60k_e_form.yaml",
+      "name": "dimenetpp"
+    },
+    {
+      "config": "property_prediction/configs/spherenet/spherenet_qm9_mu.yaml",
+      "name": "spherenet_qm9"
+    },
+    {
+      "config": "interatomic_potentials/configs/chgnet/chgnet_mptrj.yaml",
+      "name": "chgnet"
+    },
+    {
+      "config": "interatomic_potentials/configs/mattersim/mattersim_1M_high_level_water.yaml",
+      "name": "mattersim"
+    },
+    {
+      "config": "spectrum_enhancement/configs/sfin/sfin_bf_enhance.yaml",
+      "name": "sfin"
+    },
+    {
+      "config": "spectrum_elucidation/configs/diffnmr/DiffNMR.yaml",
+      "name": "diffnmr"
+    },
+    {
+      "config": "structure_generation/configs/diffcsp/diffcsp_mp20.yaml",
+      "modes": [
+        "train"
+      ],
+      "name": "diffcsp"
+    },
+    {
+      "config": "structure_generation/configs/mattergen/mattergen_mp20.yaml",
+      "modes": [
+        "train"
+      ],
+      "name": "mattergen"
+    }
+  ]
+}

@@ -158,7 +158,7 @@ Optional fields include `material_id`, `spacegroup`, `energy`, and dataset split
 #### MP-20 split (download link)
 | Dataset | Train | Val | Test |
 | --- | --- | --- | --- |
-| [MP-20](https://paddle-org.bj.bcebos.com/paddlematerial/datasets/mp_20/mp_20.zip) | 27136 | 9047 | 9046 |
+| [MP-20](https://paddle-org.bj.bcebos.com/paddlematerials/datasets/mp_20/mp_20.zip) | 27136 | 9047 | 9046 |
 
 ---
 
@@ -166,7 +166,7 @@ Optional fields include `material_id`, `spacegroup`, `energy`, and dataset split
 
 | Model | Dataset | Match Rate (%) | RMS Dist | GPUs | Training Time | Config | Checkpoint / Log |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| diffcsp_mp20 | mp20 | 51.72 | 0.0591 | 1 | ~13.5 hours | [diffcsp_mp20.yaml](diffcsp_mp20.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerial/checkpoints/structure_generation/diffcsp/diffcsp_mp20.zip) |
+| diffcsp_mp20 | mp20 | 51.72 | 0.0591 | 1 | ~13.5 hours | [diffcsp_mp20.yaml](diffcsp_mp20.yaml) | [checkpoint / log](https://paddle-org.bj.bcebos.com/paddlematerials/checkpoints/structure_generation/diffcsp/diffcsp_mp20.zip) |
 
 | Model | Dataset | S.U.N. (%) | Stable (%) | Unique (%) | Novel (%) | RMSD (Å) | GPUs | Training Time | Config | Checkpoint / Log |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -219,6 +219,12 @@ python structure_generation/sample.py --model_name='diffcsp_mp20_ab_initio' --we
 
 # Mode 2: custom config + checkpoint
 python structure_generation/sample.py --config_path='structure_generation/configs/diffcsp/diffcsp_mp20_ab_initio.yaml' --checkpoint_path='./output/diffcsp_mp20_ab_initio/checkpoints/best.pdparams' --output_path='result_diffcsp_mp20_ab_initio/' --mode='by_dataloader'
+
+# S.U.N. evaluation
+python structure_generation/sample.py --model_name diffcsp_mp20_ab_initio --mode compute_metric
+python structure_generation/sample.py --mode compute_metric \
+  --config_path structure_generation/configs/diffcsp/diffcsp_mp20_ab_initio.yaml \
+  --checkpoint_path output/diffcsp_mp20_ab_initio/checkpoints/best.pdparams
 ```
 
 ---

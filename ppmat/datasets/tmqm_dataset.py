@@ -54,13 +54,12 @@ class TmqmDataset(Dataset):
     at the GFN2-xTB level (with the exception of polarizability, which is
     calculated separately at the GFN2-xTB level).
 
-    For model utility, we provide the option: "Whether to use charge and chemical
-    bond data" If you want to use it, the settings are as follows:
-    use use_atomic_charge: True
-    use_chemical_bonding: True
+    The archive contains tmQM.xyz, tmQM_X.q and tmQM_X.BO in one directory.
+    Charge and bond order data are read only when enabled.
 
     Args:
-    path (str): File path to the dataset file.
+    path (str): Path to the XYZ file. The loader looks for tmQM_X.q and
+        tmQM_X.BO in the same directory when enabled.
 
     Electronic_E_key (Optional[str], optional):
         Electronic energy of the system in atomic units.
@@ -125,19 +124,11 @@ class TmqmDataset(Dataset):
 
     name = "tmqm_train_108k"
     url = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/tmQM/tmQM.zip"
-    md5 = "292f42fbabcd19ba08e9a2878d7f5995"
-
-    # Optional attachment information
-    url_charge = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/tmQM/tmQM_X.q.gz"  # noqa
-    md5_charge = "501c42f8479c740ffbe0b0ebe25c2ab8"
-    url_bond = "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/tmQM/tmQM_X.BO.gz"  # noqa
-    md5_bond = "b8892367c50942b45332e0550be2ba9f"
+    md5 = "ed3d14d20e6bd87e61c537c5d7b48b37"
 
     def __init__(
         self,
         path: str,
-        path_charge: str = None,
-        path_bond: str = None,
         electronic_e_key: Optional[str] = None,
         dispersion_e_key: Optional[str] = None,
         dipole_m_key: Optional[str] = None,
@@ -151,8 +142,6 @@ class TmqmDataset(Dataset):
         build_graph_cfg: Dict = None,
         transforms: Optional[Callable] = None,
         cache_path: Optional[str] = None,
-        cache_path_charge: Optional[str] = None,
-        cache_path_bond: Optional[str] = None,
         overwrite: bool = False,
         filter_unvalid: bool = True,
         # Whether to use additional information for training
@@ -168,67 +157,11 @@ class TmqmDataset(Dataset):
         if not osp.exists(path):
             logger.message("The dataset is not found. Will download it now.")
             root_path = download.get_datasets_path_from_url(self.url, self.md5)
-            if root_path.endswith("/tmQM/tmQM"):
-                root_path = root_path[:-4]
-            # /home/aistudio/.paddlemat/datasets/tmQM/tmQM.xyz
-            path = osp.join(root_path, osp.basename(path))
-
-        if use_atomic_charge and path_charge is not None:
-            logger.message("Use atomic charge dataset. Will download it now.")
-            root_path_charge = download.get_datasets_path_from_url(
-                self.url_charge, self.md5_charge
-            )
-            path_charge = osp.join(root_path_charge, "tmQM_X.q")
-
-        if use_chemical_bonding and path_bond is not None:
-            logger.message("Use chemical bonding dataset. Will download it now.")
-            root_path_bond = download.get_datasets_path_from_url(
-                self.url_bond, self.md5_bond
-            )
-            path_bond = osp.join(root_path_bond, "tmQM_X.BO")
-
-        # Add decompression logic for gz
-        if use_atomic_charge and path_charge is not None:
-            logger.message("Use atomic charge dataset. Will download it now.")
-            root_path_charge = download.get_datasets_path_from_url(
-                self.url_charge, self.md5_charge
-            )
-
-            gz_file = root_path_charge
-            decompressed_file = osp.join(osp.dirname(gz_file), "tmQM_X.q")
-
-            if gz_file.endswith(".gz") and not osp.exists(decompressed_file):
-                logger.message(f"Decompressing {gz_file}...")
-                import gzip
-
-                with gzip.open(gz_file, "rb") as f_in:
-                    with open(decompressed_file, "wb") as f_out:
-                        f_out.write(f_in.read())
-
-            path_charge = decompressed_file
-
-        if use_chemical_bonding and path_bond is not None:
-            logger.message("Use chemical bonding dataset. Will download it now.")
-            root_path_bond = download.get_datasets_path_from_url(
-                self.url_bond, self.md5_bond
-            )
-
-            gz_file = root_path_bond
-            decompressed_file = osp.join(osp.dirname(gz_file), "tmQM_X.BO")
-
-            if gz_file.endswith(".gz") and not osp.exists(decompressed_file):
-                logger.message(f"Decompressing {gz_file}...")
-                import gzip
-
-                with gzip.open(gz_file, "rb") as f_in:
-                    with open(decompressed_file, "wb") as f_out:
-                        f_out.write(f_in.read())
-
-            path_bond = decompressed_file
+            path = osp.join(root_path, self.name, "tmQM.xyz")
 
         self.path = path
-        self.path_charge = path_charge
-        self.path_bond = path_bond
+        self.path_charge = osp.join(osp.dirname(path), "tmQM_X.q")
+        self.path_bond = osp.join(osp.dirname(path), "tmQM_X.BO")
         self.electronic_e_key = electronic_e_key
         self.dispersion_e_key = dispersion_e_key
         self.dipole_m_key = dipole_m_key
@@ -286,26 +219,6 @@ class TmqmDataset(Dataset):
             )
         logger.info(f"Cache path: {self.cache_path}")
 
-        if use_atomic_charge and path_charge is not None:
-            if cache_path_charge is not None:
-                self.cache_path_charge = cache_path_charge
-            else:
-                self.cache_path_charge = osp.join(
-                    osp.split(path)[0] + "_cache",
-                    osp.splitext(osp.basename(path_charge))[0],
-                )
-            logger.info(f"Cache path of charge: {self.cache_path_charge}")
-
-        if use_chemical_bonding and path_bond is not None:
-            if cache_path_bond is not None:
-                self.cache_path_bond = cache_path_bond
-            else:
-                self.cache_path_bond = osp.join(
-                    osp.split(path)[0] + "_cache",
-                    osp.splitext(osp.basename(path_bond))[0],
-                )
-            logger.info(f"Cache path of bond: {self.cache_path_bond}")
-
         self.overwrite = overwrite
         self.filter_unvalid = filter_unvalid
 
@@ -321,15 +234,13 @@ class TmqmDataset(Dataset):
         self.charge_data = None
         self.bond_data = None
 
-        if self.use_atomic_charge and path_charge is not None:
-            self.cache_exists_charge = osp.exists(self.cache_path_charge)
-            self.charge_data = self.read_charge_data(path_charge)
-            logger.info(f"Load charge data from {path_charge}")
+        if self.use_atomic_charge:
+            self.charge_data = self.read_charge_data(self.path_charge)
+            logger.info(f"Load charge data from {self.path_charge}")
 
-        if self.use_chemical_bonding and path_bond is not None:
-            self.cache_exists_bond = osp.exists(self.cache_path_bond)
-            self.bond_data = self.read_bond_data(path_bond)
-            logger.info(f"Load bond data from {path_bond}")
+        if self.use_chemical_bonding:
+            self.bond_data = self.read_bond_data(self.path_bond)
+            logger.info(f"Load bond data from {self.path_bond}")
 
         structure_cache_path = osp.join(self.cache_path, "structures")
         graph_cache_path = osp.join(self.cache_path, "graphs")
