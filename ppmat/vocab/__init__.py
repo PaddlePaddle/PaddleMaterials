@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os.path as osp
 
 from ppmat.utils import download
 
@@ -50,10 +51,13 @@ def build_vocab(
 
 @functools.lru_cache(maxsize=None)
 def _build_vocab_from_name(name: str) -> dict:
-    path = download.get_datasets_path_from_url(
-        VOCAB_REGISTRY[name],
-        VOCAB_MD5_REGISTRY[name],
-    )
+    local_path = name if name.endswith(".json") else f"{name}.json"
+    if name not in VOCAB_REGISTRY and osp.isfile(local_path):
+        path = local_path
+    else:
+        path = download.get_datasets_path_from_url(
+            VOCAB_REGISTRY[name], VOCAB_MD5_REGISTRY[name]
+        )
     with open(path, encoding="utf-8") as file_obj:
         vocabularies = json.load(file_obj)
 

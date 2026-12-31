@@ -49,6 +49,7 @@ from ppmat.datasets.mp20_dataset import MP20Dataset
 from ppmat.datasets.mp20_dataset import MP20MatterGenDataset
 from ppmat.datasets.mp2018_dataset import MP2018Dataset
 from ppmat.datasets.mp2024_dataset import MP2024Dataset
+from ppmat.datasets.mptrj_dataset import MPFDataset
 from ppmat.datasets.mptrj_dataset import MPTrjDataset
 from ppmat.datasets.msd_nmr_dataset import MSDnmrDataset
 from ppmat.datasets.msd_nmr_dataset import MSDnmrinfos
@@ -71,6 +72,7 @@ __all__ = [
     "NumAtomsCrystalDataset",
     "set_signal_handlers",
     "MPTrjDataset",
+    "MPFDataset",
     "JarvisDataset",
     "HighLevelWaterDataset",
     "MSDnmrDataset",

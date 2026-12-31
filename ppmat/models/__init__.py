@@ -45,6 +45,8 @@ from ppmat.models.mattergen.mattergen import MatterGenWithCondition
 from ppmat.models.mattersim.m3gnet import M3GNet
 from ppmat.models.mattersim.m3gnet_graph_converter import M3GNetGraphConvertor
 from ppmat.models.megnet.megnet import MEGNetPlus
+from ppmat.models.sevennet.geometry import SevenNetGraphConverter
+from ppmat.models.sevennet.sevennet import SevenNet
 from ppmat.models.sfin.sfin import SFIN
 from ppmat.models.spherenet.spherenet import SphereNet
 from ppmat.models.uma.escn_md import UMA
@@ -56,6 +58,8 @@ from ppmat.utils.model_package import resolve_model_package_dir
 from ppmat.vocab import build_vocab
 
 __all__ = [
+    "SevenNet",
+    "SevenNetGraphConverter",
     "iComformer",
     "ComformerGraphConverter",
     "DiffCSP",
