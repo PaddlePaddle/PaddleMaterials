@@ -31,7 +31,9 @@ from cinn_workflow_harness import assert_resume_parity
 from cinn_workflow_harness import patch_cinn_runtime
 from cinn_workflow_harness import requires_gpu_cinn
 
+import ppmat.models.common.cinn as cinn_module
 from ppmat.datasets.collate_fn import DefaultCollator
+from ppmat.models.comformer.comformer import iComformer
 from ppmat.models.dimenetpp.dimenetpp import DimeNetPlusPlus
 from ppmat.models.megnet.megnet import MEGNetPlus
 from ppmat.predictor import PropertyPredictor
@@ -238,6 +240,143 @@ def test_trainer_checkpoint_resume_matches_uninterrupted_training(case, tmp_path
 
 def test_property_predictor_loads_checkpoint_and_batches_cifs(case, tmp_path):
     assert_predictor_matches_checkpoint(case, tmp_path)
+
+
+@pytest.fixture
+def cpu_ast(monkeypatch):
+    # Exercise AST capture with real gradients on CPU without a CINN build.
+    def compile_on_cpu(function, *, full_graph, input_spec):
+        return paddle.jit.to_static(
+            function, input_spec=input_spec, full_graph=full_graph
+        )
+
+    monkeypatch.setattr(cinn_module, "compile_cinn", compile_on_cpu)
+    monkeypatch.setattr(cinn_module.CINN_BACKEND, "validate", lambda *a, **k: None)
+
+
+@pytest.mark.parametrize("workflow", CASES, ids=lambda case: case.name)
+def test_dynamic_training_reuses_program_across_validation(workflow, cpu_ast):
+    eager = workflow.make_model("eager")
+    model = workflow.make_model("cinn")
+    model.set_state_dict(eager.state_dict())
+    model.set_runtime_options({"cinn": {"full_graph": True}})
+
+    for training, atoms in [(True, [1, 8, 14]), (False, [6, 7, 8]), (True, [1, 8])]:
+        # Keep two structures per batch while varying atom, edge and triplet counts.
+        samples = []
+        for species in (atoms, [6, 7, 8]):
+            graph = _dimenetpp_graph(species)
+            graph.edge_feat["bond_dist"] = np.ones(graph.num_edges, dtype="float32")
+            samples.append({"graph": graph, PROPERTY: np.float32([0.25])})
+        batch = next(iter(_loader(samples)))
+        for layer in (eager, model):
+            if training:
+                layer.train()
+            else:
+                layer.eval()
+            layer.clear_gradients()
+        with paddle.set_grad_enabled(training):
+            expected = eager(batch)["loss_dict"]["loss"]
+            actual = model(batch)["loss_dict"]["loss"]
+            np.testing.assert_allclose(
+                actual.numpy(), expected.numpy(), rtol=1e-4, atol=1e-5
+            )
+            if training:
+                expected.backward()
+                actual.backward()
+                for left, right in zip(eager.parameters(), model.parameters()):
+                    assert (left.grad is None) == (right.grad is None)
+                    if left.grad is not None:
+                        np.testing.assert_allclose(
+                            left.grad.numpy(), right.grad.numpy(), rtol=1e-4, atol=1e-5
+                        )
+
+    for mode in ("train", "eval"):
+        runtime = model._runtime_cache[("cinn", mode, "forward")]
+        assert len(runtime.programs) == 1
+        assert next(iter(runtime.programs.values())).get_traced_count() == 1
+
+
+def _comformer_graph(rng, n):
+    basis = (4 * np.eye(3) + rng.normal(size=(3, 3)) * 0.3).astype("float32")
+    edges = np.asarray([(i, j) for i in range(n) for j in range(n) if i != j], "int64")
+    return pgl.Graph(
+        edges=edges,
+        num_nodes=n,
+        node_feat={
+            "node_feat": rng.normal(size=(n, 92)).astype("float32"),
+            "atom_lat": np.repeat(basis[None], n, axis=0),
+        },
+        edge_feat={
+            "r": rng.normal(size=(len(edges), 3)).astype("float32"),
+            "nei": np.repeat(basis[None], len(edges), axis=0),
+        },
+    )
+
+
+@pytest.mark.parametrize("backend", ["eager", "cinn"])
+def test_comformer_reuse_projections_matches_checkpoint(backend, cpu_ast):
+    paddle.seed(73)
+    rng = np.random.default_rng(73)
+    params = dict(
+        conv_layers=2,
+        node_features=32,
+        edge_features=32,
+        triplet_input_features=32,
+        fc_features=32,
+    )
+    reference = iComformer(**params)
+    # Nonzero offsets exercise the bias terms of both composed projections.
+    for name, param in reference.named_parameters():
+        if name.endswith(".bias"):
+            param.set_value(paddle.randn(param.shape) * 0.06)
+    model = iComformer(
+        **params,
+        reuse_projections=True,
+        execution_backend=backend,
+        runtime_options={"cinn": {"full_graph": True}},
+    )
+    assert model.state_dict().keys() == reference.state_dict().keys()
+    model.set_state_dict(reference.state_dict())
+
+    for training, sizes in [(False, (5, 4)), (True, (7, 6)), (True, (4, 4))]:
+        batch = {
+            "graph": pgl.Graph.batch(
+                [_comformer_graph(rng, n) for n in sizes]
+            ).tensor(),
+            PROPERTY: paddle.to_tensor([[0.25], [-0.75]]),
+        }
+        for layer in (reference, model):
+            layer.train() if training else layer.eval()
+            layer.clear_gradients()
+        with paddle.set_grad_enabled(training):
+            expected, actual = reference(batch), model(batch)
+            np.testing.assert_allclose(
+                actual["pred_dict"][PROPERTY].numpy(),
+                expected["pred_dict"][PROPERTY].numpy(),
+                rtol=1e-4,
+                atol=1e-4,
+            )
+            if training:
+                expected["loss_dict"]["loss"].backward()
+                actual["loss_dict"]["loss"].backward()
+                for left, right in zip(reference.parameters(), model.parameters()):
+                    assert (left.grad is None) == (right.grad is None)
+                    if left.grad is not None:
+                        np.testing.assert_allclose(
+                            left.grad.numpy(), right.grad.numpy(), rtol=1e-3, atol=1e-4
+                        )
+    if backend == "cinn":
+        runtime = model._runtime_cache[("cinn", "train", "forward")]
+        assert len(runtime.programs) == 1
+        assert next(iter(runtime.programs.values())).get_traced_count() == 1
+
+
+def test_comformer_projection_reuse_requires_single_head():
+    with pytest.raises(ValueError, match="single-head"):
+        iComformer(reuse_projections=True, edge_layer_head=2)
+    with pytest.raises(TypeError, match="boolean"):
+        iComformer(reuse_projections="false")
 
 
 @requires_gpu_cinn

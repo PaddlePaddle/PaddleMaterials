@@ -153,6 +153,14 @@ The framework consists of two variants: iComFormer, which employs $SE(3)$ invari
 **Note:** The original [Comformer paper](https://arxiv.org/abs/2403.11857) used the `Jarvis dft_3d_2021` dataset.
 
 ### Training
+
+To reuse node and lattice projections across edges, set `reuse_projections: true`
+under `Model.__init_params__` in the training YAML. This experimental option is
+off by default. It requires single-head node and edge layers and graphs from
+`ComformerGraphConverter`. It preserves checkpoint keys but changes the FP32
+operation order. You can use it with eager execution or follow the
+[CINN guide](../../../docs/cinn.md) to enable dynamic full-graph training.
+
 ```bash
 # formation energy per atom
 # multi-gpu training, we use 4 gpus here
