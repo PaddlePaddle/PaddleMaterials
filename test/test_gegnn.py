@@ -374,7 +374,9 @@ class TestBinaryActivityPipeline(unittest.TestCase):
             _atom_features=GEGNNBinary._atom_features,
         )
         with patch("ppmat.models.gegnn.scatter_mean", side_effect=[hg1, hg2]):
-            output = GEGNNBinary._component_features(model, batch, 2)
+            output = GEGNNBinary._component_features(
+                model, GEGNNBinary._tensor_inputs(batch), 2
+            )
         np.testing.assert_array_equal(output.numpy(), paddle.concat([hg1, hg2]).numpy())
 
     def test_mixture_matches_cached_solvents(self):

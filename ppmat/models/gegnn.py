@@ -15,6 +15,8 @@
 import paddle
 from rdkit.Chem import HybridizationType
 
+from ppmat.models.common.runtime import RuntimeMixin
+from ppmat.models.common.runtime import runtime_boundary
 from ppmat.utils.scatter import scatter_mean
 from ppmat.utils.scatter import scatter_sum
 
@@ -31,9 +33,9 @@ class HigherOrderGraphConv(paddle.nn.Layer):
             default_initializer=paddle.nn.initializer.Constant(0.0),
         )
 
-    def forward(self, graph, feature):
-        src, dst = graph.edges[:, 0], graph.edges[:, 1]
-        num_nodes = int(graph.num_nodes)
+    def forward(self, edges, feature):
+        src, dst = edges[:, 0], edges[:, 1]
+        num_nodes = feature.shape[0]
         degree = scatter_sum(
             paddle.ones_like(dst, dtype=feature.dtype), dst, dim=0, dim_size=num_nodes
         ).reshape([-1, 1])
@@ -126,7 +128,7 @@ class MPNNconv(paddle.nn.Layer):
         return self.gru(messages, node_feats)
 
 
-class GEGNNBinary(paddle.nn.Layer):
+class GEGNNBinary(RuntimeMixin, paddle.nn.Layer):
     """GE-GNN for binary activity coefficients."""
 
     @staticmethod
@@ -143,8 +145,11 @@ class GEGNNBinary(paddle.nn.Layer):
         mlp_activation="relu",
         property_name="gamma",
         edge_in_feats=1,
+        execution_backend="eager",
+        runtime_options=None,
     ):
         super().__init__()
+        self._init_runtime(execution_backend, runtime_options)
         if edge_in_feats not in (1, 3):
             raise ValueError("edge_in_feats must be 1 or 3.")
         self.edge_in_feats = edge_in_feats
@@ -201,22 +206,42 @@ class GEGNNBinary(paddle.nn.Layer):
             axis=1,
         )
 
-    def _component_features(self, data, batch_size):
-        g1 = data["g1"].tensor()
-        g2 = data["g2"].tensor()
-        h1 = self._atom_features(g1.node_feat["feat"], data["atom_properties1"])
-        h2 = self._atom_features(g2.node_feat["feat"], data["atom_properties2"])
-        h1 = paddle.nn.functional.relu(self.conv1(g1, h1))
-        h1 = paddle.nn.functional.relu(self.conv2(g1, h1))
-        h2 = paddle.nn.functional.relu(self.conv1(g2, h2))
-        h2 = paddle.nn.functional.relu(self.conv2(g2, h2))
-        hg1 = scatter_mean(h1, g1.graph_node_id, dim=0, dim_size=batch_size)
-        hg2 = scatter_mean(h2, g2.graph_node_id, dim=0, dim_size=batch_size)
+    @staticmethod
+    def _tensor_inputs(data):
+        # Keep PGL objects outside the compiled composition derivative.
+        inputs = {
+            key: paddle.as_tensor(data[key])
+            for key in (
+                "x1",
+                "hba1",
+                "hbd1",
+                "hba2",
+                "hbd2",
+                "atom_properties1",
+                "atom_properties2",
+            )
+        }
+        for key in ("g1", "g2"):
+            graph = data[key].tensor()
+            inputs[key] = (graph.edges, graph.node_feat["feat"], graph.graph_node_id)
+        return inputs
 
-        hba1 = paddle.to_tensor(data["hba1"], dtype="float32").reshape([-1, 1])
-        hbd1 = paddle.to_tensor(data["hbd1"], dtype="float32").reshape([-1, 1])
-        hba2 = paddle.to_tensor(data["hba2"], dtype="float32").reshape([-1, 1])
-        hbd2 = paddle.to_tensor(data["hbd2"], dtype="float32").reshape([-1, 1])
+    def _component_features(self, data, batch_size):
+        edges1, features1, ids1 = data["g1"]
+        edges2, features2, ids2 = data["g2"]
+        h1 = self._atom_features(features1, data["atom_properties1"])
+        h2 = self._atom_features(features2, data["atom_properties2"])
+        h1 = paddle.nn.functional.relu(self.conv1(edges1, h1))
+        h1 = paddle.nn.functional.relu(self.conv2(edges1, h1))
+        h2 = paddle.nn.functional.relu(self.conv1(edges2, h2))
+        h2 = paddle.nn.functional.relu(self.conv2(edges2, h2))
+        hg1 = scatter_mean(h1, ids1, dim=0, dim_size=batch_size)
+        hg2 = scatter_mean(h2, ids2, dim=0, dim_size=batch_size)
+
+        hba1 = data["hba1"].astype("float32").reshape([-1, 1])
+        hbd1 = data["hbd1"].astype("float32").reshape([-1, 1])
+        hba2 = data["hba2"].astype("float32").reshape([-1, 1])
+        hbd2 = data["hbd2"].astype("float32").reshape([-1, 1])
         inter_hb = paddle.minimum(hba1, hbd2) + paddle.minimum(hbd1, hba2)
         intra_hb1 = paddle.minimum(hba1, hbd1)
         intra_hb2 = paddle.minimum(hba2, hbd2)
@@ -254,6 +279,10 @@ class GEGNNBinary(paddle.nn.Layer):
         return self.classify3(output)
 
     def _forward(self, data, create_graph=False):
+        return self._forward_tensor(self._tensor_inputs(data), create_graph)
+
+    @runtime_boundary("forward")
+    def _forward_tensor(self, data, create_graph):
         x1 = paddle.to_tensor(data["x1"], dtype="float32").reshape([-1, 1])
         x1.stop_gradient = False
         if create_graph:
