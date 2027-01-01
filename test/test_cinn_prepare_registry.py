@@ -39,14 +39,28 @@ class RegistryProfileTests(unittest.TestCase):
         return result
 
     def test_live_registry_uses_repository_relative_workflows(self):
-        self.assertEqual(len(self.cases), 79)
-        self.assertEqual(sum(len(case["modes"]) for case in self.cases.values()), 155)
+        self.assertEqual(len(self.cases), 81)
+        self.assertEqual(sum(len(case["modes"]) for case in self.cases.values()), 159)
         for case in self.cases.values():
             if case["config"]:
                 self.assertFalse(Path(case["config"]).is_absolute())
                 self.assertTrue((prepare_registry.ROOT / case["config"]).is_file())
             for item in case["overrides"]:
                 self.assertIn(item.split(".", 1)[0], {"Dataset", "Sample"})
+
+    def test_gegnn_uses_fold_validation_and_independent_test(self):
+        one = "gegnn_binary_activity_1edge"
+        three = "gegnn_binary_activity_3edge"
+        root = self.work / "inputs/binary_activity"
+        for name, split, filename in (
+            (one, "train", "fold_0/train.csv"),
+            (one, "val", "fold_0/val.csv"),
+            (three, "train", "all.csv"),
+            (three, "test", "test.csv"),
+        ):
+            key = f"Dataset.{split}.dataset.__init_params__.path"
+            self.assertEqual(Path(self.options(name)[key]), root / filename)
+        self.assertEqual(self.cases[three]["eval_split"], "test")
 
     def test_exact_inputs_for_subset_and_shared_loaders(self):
         label = "Dataset.train.dataset.__init_params__."

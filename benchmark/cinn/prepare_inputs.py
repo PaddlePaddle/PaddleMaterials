@@ -153,7 +153,11 @@ def split_file(source, archive, dest, spec):
             },
         )
     else:
-        with archive.open(f"{directory}/{dest.name}") as raw:
+        member = spec.get("member", f"{directory}/{dest.name}")
+        if "rows" not in spec:
+            dest.write_bytes(archive.read(member))
+            return
+        with archive.open(member) as raw:
             with io.TextIOWrapper(raw, encoding="utf-8") as text:
                 if source["format"] == "mp2024":
                     lines = selected_rows(text, spec["rows"])

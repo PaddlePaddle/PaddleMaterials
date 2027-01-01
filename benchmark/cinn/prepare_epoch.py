@@ -44,6 +44,7 @@ else:
 
 
 KINDS = {
+    "BinaryActivityDataset": "binary_activity",
     "MPTrjDataset": "mptrj",
     "MP2018Dataset": "mp2018",
     "MP2024Dataset": "mp2024",
@@ -108,7 +109,10 @@ def extract_training_source(key, spec, archive, root):
         shutil.copyfile(archive, root / spec["filename"])
     else:
         with zipfile.ZipFile(archive) as packed:
-            if key.startswith("sfin_"):
+            if key == "binary_activity":
+                for name in ("all.csv", "fold_0/train.csv", "solvent_list.csv"):
+                    packed.extract("binary_activity/" + name, root)
+            elif key.startswith("sfin_"):
                 sfin_split(packed, root / key / "train")
             else:
                 member = spec["member"]
@@ -136,6 +140,8 @@ def materialize(key, spec, work, archives, offline):
 
 
 def input_path(key, spec, params, root):
+    if key == "binary_activity":
+        return root / Path(params["path"]).relative_to("data")
     if key == "md17":
         return root / Path(params["path"]).name
     if key == "qm9":
@@ -215,8 +221,13 @@ def prepared_case(
         from ppmat.datasets import build_dataloader
 
         full, _ = load_benchmark_config(dict(case, mode="train"))
+        kwargs = {}
+        if key == "binary_activity":
+            from ppmat.vocab import build_vocab
+
+            kwargs["vocab"] = build_vocab(full["Vocabulary"])
         loader = build_dataloader(
-            full["Dataset"] if shared else full["Dataset"]["train"]
+            full["Dataset"] if shared else full["Dataset"]["train"], **kwargs
         )
         count = len((loader["train"] if shared else loader).dataset)
     case.update(

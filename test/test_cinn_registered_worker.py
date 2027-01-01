@@ -105,6 +105,21 @@ class RegisteredWorkerTests(unittest.TestCase):
             hashlib.sha256(self.package_config.read_bytes()).hexdigest(),
         )
 
+    def test_gegnn_uses_presplit_dataset_with_packaged_model(self):
+        self.registered["Model"] = {"__class_name__": "GEGNNBinary"}
+        self.registered["Dataset"] = {"train": {"split_cfg": {}}}
+        request = dict(self.request, registered_model="gegnn_binary_activity_1edge")
+        config, _ = self.worker.load_benchmark_config(
+            request,
+            package_resolver=lambda name: (
+                self.registered,
+                self.package,
+                self.package_config,
+            ),
+        )
+        self.assertEqual(config["Dataset"], self.training["Dataset"])
+        self.assertEqual(config["Model"], self.registered["Model"])
+
     def test_package_training_sections_override_fallback_without_model_changes(self):
         self.registered["Trainer"] = {"max_epochs": 9}
         self.registered["Dataset"] = {"val": {"source": "package_val"}}

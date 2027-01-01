@@ -124,7 +124,7 @@ class EpochInputsTests(unittest.TestCase):
         specs = prepare_epoch.source_specs()
         registered = prepare_epoch.enumerate_registered_cases()
         cases = [c for c in registered if "train" in c["modes"]]
-        self.assertEqual(len(cases), 76)
+        self.assertEqual(len(cases), 78)
         self.assertEqual(len(registered) - len(cases), 3)
         for case in cases:
             cfg = OmegaConf.to_container(OmegaConf.load(case["config"]), resolve=True)[

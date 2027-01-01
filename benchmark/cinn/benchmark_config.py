@@ -163,6 +163,9 @@ def load_benchmark_config(request, provenance=None, *, package_resolver=None):
             config[section] = merge_workflow_fallback(
                 fallback[section], config.get(section) or {}
             )
+    # The released GE-GNN packages predate the pre-split BinaryActivityDataset.
+    if model_name.startswith("gegnn_") and fallback.get("Dataset"):
+        config["Dataset"] = fallback["Dataset"]
     # Metric workflows evolve independently from registered model packages.
     # Replace the component, so an old CSPMetric argument cannot leak into SUMMetric.
     if (fallback.get("Sample") or {}).get("metrics"):
@@ -1406,7 +1409,7 @@ def build_workflow(request, output, provenance=None):
     verify_sot = (
         train_mode
         and capture == "sot"
-        and common.requires_full_graph(request.get("registered_model") or "")
+        and (request.get("registered_model") or "").startswith(common.MLIP_PREFIXES)
     )
     with verify_mlip_sot_training(provenance, verify_sot):
         if full_epoch:

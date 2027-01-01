@@ -1,8 +1,8 @@
 # CINN 全量注册权重的精度与性能批测
 
 `run_accuracy_matrix.py` 默认读取生产 `MODEL_REGISTRY`，与原有
-`run_registry_matrix.py` 使用同一份 CINN 支持清单。当前清单包含 79 个注册权重，
-默认安排 76 个训练和 79 个推理测试对，共 155 对、310 个后端进程。
+`run_registry_matrix.py` 使用同一份 CINN 支持清单。当前清单包含 81 个注册权重，
+默认安排 78 个训练和 81 个推理测试对，共 159 对、318 个后端进程。
 其中 3 个 ML2DDB 权重仅做推理，按已有 Sampler 比较原始数值输出与耗时；
 未取得对应二维科学参考数据时，明确标记科学 metric 未评估，不声称 loss/metric 精度通过。
 每个测试对包含两个独立后端进程；覆盖清单保留缺少配置、数据或 metric 的项目，
@@ -51,7 +51,7 @@ loss 与采样指标分别计时，`sample_metric_seconds` 不计入 Trainer
 私有解压模型包，并复用原缓存中的不可变 archive/vocabulary 文件。这样生成指标的
 辅助 MatterSim 加载也不会与其他 case 竞争解压目录；原始 archive 和真实数据不被改写。
 
-CHGNet、MatterSim 和 SphereNet MD17 的 CINN 默认使用 AST
+GE-GNN、CHGNet、MatterSim 和 SphereNet MD17 的 CINN 默认使用 AST
 （`Execution.__init_params__.full_graph=true`）；其他工作流沿用包或 YAML 的执行配置，
 未设置 `full_graph` 时使用 SOT。显式 `--override Execution.__init_params__.full_graph=...` 可覆盖默认选择；
 同一编译配置会应用到两种后端的共同工作流，执行后端仍由调度器统一指定。
@@ -80,6 +80,25 @@ CHGNet 在所有模式下都使用 `paddle.matmul` 对晶胞施加应变、将�
 编译训练时（包括 SOT 和 AST），角度前向值使用原生 `acos`，一阶和二阶导数由
 当前点的二阶泰勒展开计算。eager 训练和所有评估模式均直接使用原生 `acos`。
 批测脚本单独为 CHGNet 的 CINN 训练设置 prim 反向分解白名单。
+
+## GE-GNN
+
+GE-GNN 在计算活度系数时需要对摩尔分数求导，因此使用 AST 捕获完整计算图。
+两个注册包均使用仓库当前的数据配置和包内的模型及权重。
+1edge 使用 fold 0 训练集和验证集，3edge 使用 all.csv 训练，用独立的 test.csv 评估。
+以下命令从各文件取样进行后端对比，不用于报告全量精度。
+
+```bash
+work=output/cinn-gegnn
+models=(gegnn_binary_activity_1edge gegnn_binary_activity_3edge)
+python benchmark/cinn/prepare_inputs.py --work-dir "$work" --dataset binary_activity
+python benchmark/cinn/prepare_registry.py --work-dir "$work" --models "${models[@]}"
+python benchmark/cinn/run_accuracy_matrix.py \
+  --manifest "$work/registered_accuracy_cases.json" --gpus 0 \
+  --steps 1 --repeats 3 --warmup 1 --output-dir "$work/accuracy"
+python benchmark/cinn/run_registry_matrix.py --models "${models[@]}" \
+  --gpus 0 --repeats 3 --output_dir "$work/performance"
+```
 
 ## 在新机器复现全量批测
 
@@ -229,7 +248,7 @@ python benchmark/cinn/run_accuracy_matrix.py \
 ```
 
 完整代表 preset 包含 18 个测试对，其中 DiffCSP/MatterGen 仅配置训练。
-它使用本地训练 YAML，不代表注册包及全部 79 个权重；未指定 checkpoint 时可使用
+它使用本地训练 YAML，不代表注册包及全部 81 个权重；未指定 checkpoint 时可使用
 固定随机初始化。默认注册权重模式则始终加载注册包实际权重。
 
 `--manifest /absolute/path/my_cases.json` 可显式替换默认清单，不能与 `--preset`
@@ -313,7 +332,7 @@ python benchmark/cinn/run_accuracy_matrix.py \
 ## 在完整原始训练集上运行一个 epoch
 
 用 `prepare_epoch.py` 根据注册权重对应的训练配置准备完整训练划分并生成本机清单。
-默认覆盖 76 个可训练权重；3 个 ML2DDB 权重仅参加推理。以下命令沿用前文的 Linux GPU 环境：
+默认覆盖 78 个可训练权重；3 个 ML2DDB 权重仅参加推理。以下命令沿用前文的 Linux GPU 环境：
 
 ```bash
 python -m pip install ijson==3.3.0

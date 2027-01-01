@@ -38,6 +38,7 @@ CINN_SUPPORTED_PREFIXES = (
     "dimenetpp_",
     "mattergen_",
     "mattersim_",
+    "gegnn_",
     "megnet_",
     "sfin_",
     "spherenet_",
@@ -45,7 +46,8 @@ CINN_SUPPORTED_PREFIXES = (
 
 # These force/stress workflows differentiate inside the compiled boundary.
 # SOT can split paddle.grad from its input, so the existing qualified path is AST.
-FULL_GRAPH_PREFIXES = ("mattersim_", "chgnet_", "spherenet_md17_")
+MLIP_PREFIXES = ("mattersim_", "chgnet_", "spherenet_md17_")
+FULL_GRAPH_PREFIXES = (*MLIP_PREFIXES, "gegnn_")
 FULL_GRAPH_OPTION = "Execution.__init_params__.full_graph"
 
 _CONFIG_DIRECTORIES = {
@@ -56,6 +58,7 @@ _CONFIG_DIRECTORIES = {
     "dimenetpp": "property_prediction/configs/dimenet++",
     "mattergen": "structure_generation/configs/mattergen",
     "mattersim": "interatomic_potentials/configs/mattersim",
+    "gegnn": "property_prediction/configs/gegnn",
     "megnet": "property_prediction/configs/megnet",
     "sfin": "spectrum_enhancement/configs/sfin",
     "spherenet": "property_prediction/configs/spherenet",
@@ -64,6 +67,7 @@ _CONFIG_DIRECTORIES = {
 # The aliases identify the matching training workflow, never a substitute
 # checkpoint. In particular MatterSim's shorter model-only YAML has no Dataset.
 _CONFIG_STEMS = {
+    "gegnn_binary_activity_1edge": "gegnn_binary_activity",
     "comformer_jarvis_dft_2d_e_form": "comformer_jarvis_dft_2d_train_e_form",
     "comformer_jarvis_dft_3d_e_form": "comformer_jarvis_dft_3d_train_e_form",
     "comformer_jarvis_alex_pbe_2d_all_e_form": (
@@ -129,7 +133,7 @@ def mlip_train_overrides(registered_model, mode, capture, overrides):
         not capture
         or not registered_model
         or mode != "train"
-        or not requires_full_graph(registered_model)
+        or not registered_model.startswith(MLIP_PREFIXES)
     ):
         return list(overrides)
     value = "true" if capture == "ast" else "false"
@@ -202,6 +206,7 @@ def enumerate_registered_cases(
         {
             "name": name,
             "registered_model": name,
+            **({"eval_split": "test"} if name == "gegnn_binary_activity_3edge" else {}),
             "config": training_config(name, root=root),
             "overrides": [],
             "modes": ["infer"]

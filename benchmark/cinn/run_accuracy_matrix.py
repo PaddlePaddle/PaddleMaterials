@@ -360,7 +360,7 @@ def main():
                 repeats=args.repeats,
                 warmup=args.warmup,
                 seed=args.seed,
-                eval_split=args.eval_split,
+                eval_split=case.get("eval_split", args.eval_split),
                 source_identity=identity,
             )
             if args.full_train_epoch:

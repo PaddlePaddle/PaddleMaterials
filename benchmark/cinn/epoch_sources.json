@@ -1,4 +1,7 @@
 {
+  "binary_activity": {
+    "train_samples": "from_loader"
+  },
   "alex_mp20": {
     "member": "alex_mp_20/train.csv",
     "train_samples": {

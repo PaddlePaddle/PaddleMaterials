@@ -36,12 +36,15 @@ def test_supported_models_cover_every_qualified_registered_weight():
     runner = load_script("run_registry_matrix")
     models = runner.supported_models()
 
-    assert len(MODEL_REGISTRY) == 96
-    assert len(models) == 79
+    assert len(MODEL_REGISTRY) == 98
+    assert len(models) == 81
+    compare = load_script("compare_backends")
+    for name in ("gegnn_binary_activity_1edge", "gegnn_binary_activity_3edge"):
+        assert compare.family_name(name) == "GE-GNN"
     assert set(MODEL_REGISTRY) - set(models) == {
         name
         for name in MODEL_REGISTRY
-        if name.startswith(("infgcn_", "gpwno_", "gegnn_", "uma_"))
+        if name.startswith(("infgcn_", "gpwno_", "mace_", "uma_"))
     }
 
 

@@ -50,8 +50,8 @@ class RegistryLauncherTests(unittest.TestCase):
         result = self.run_cli("--dry-run")
         self.assertEqual(result.returncode, 0, result.stderr)
         jobs = json.loads(result.stdout)
-        self.assertEqual(len(jobs), 155)
-        self.assertEqual(len({j["registered_model"] for j in jobs}), 79)
+        self.assertEqual(len(jobs), 159)
+        self.assertEqual(len({j["registered_model"] for j in jobs}), 81)
         for name in {j["registered_model"] for j in jobs}:
             modes = {j["mode"] for j in jobs if j["registered_model"] == name}
             self.assertEqual(

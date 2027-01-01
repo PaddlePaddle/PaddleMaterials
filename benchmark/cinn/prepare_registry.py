@@ -56,6 +56,11 @@ def dataset_options(model, node, split, work):
     options = {"cache_path": cache, "overwrite": False}
     # This profile measures validation inference. Keep unused test inputs isolated
     # so selecting the test split cannot silently compare unrelated data.
+    if kind == "BinaryActivityDataset" and (
+        split != "test" or model == "gegnn_binary_activity_3edge"
+    ):
+        relative = Path(params["path"]).relative_to("data")
+        return dict(options, path=work / "inputs" / relative)
     if split == "test":
         return dict(options, path=work / "unused_test_inputs" / model / split)
     if kind == "SFINDataset":
@@ -183,7 +188,9 @@ def build_manifest(work_dir, *, root=ROOT, models=None):
         "profile": {
             "eval_split": "val",
             "subset_size": SAMPLE_SIZE,
-            "test_split_prepared": False,
+            "test_split_prepared": any(
+                case.get("eval_split") == "test" for case in cases
+            ),
         },
         "cases": cases,
     }
@@ -197,7 +204,9 @@ def write_manifest(work_dir, *, models=None, check_inputs=True):
         for case in manifest["cases"]:
             for override in case["overrides"]:
                 key, _, value = override.partition("=")
-                if key.startswith("Dataset.test.") or not key.endswith(
+                if key.startswith("Dataset.test.") and case.get("eval_split") != "test":
+                    continue
+                if not key.endswith(
                     (".path", ".statistics_cache_path", ".gt_file_path")
                 ):
                     continue

@@ -1,4 +1,85 @@
 {
+  "binary_activity": {
+    "checksum": "6340fe285232f8b2877369834af1cd0396e918347d669cb621ad37f3af4f65f6",
+    "directory": "binary_activity",
+    "filename": "binary_activity.zip",
+    "format": "csv",
+    "outputs": [
+      {
+        "paths": [
+          "inputs/binary_activity/fold_0/train.csv"
+        ],
+        "sha256": "e0c9c69f188fac2a0ec05f9c20f3b442d9d5f823549fb51bd97c414e90bc8502",
+        "member": "binary_activity/fold_0/train.csv",
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "paths": [
+          "inputs/binary_activity/fold_0/val.csv"
+        ],
+        "sha256": "e4a673070b17ea09cc6fb359a9a272c7cfba46be7f5baa6c50169cc10d10e332",
+        "member": "binary_activity/fold_0/val.csv",
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "paths": [
+          "inputs/binary_activity/all.csv"
+        ],
+        "sha256": "20f1d700968bf3ff9ed85a8cd30ce1d571a2500843d31c447a0257dc2a29bf08",
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "paths": [
+          "inputs/binary_activity/test.csv"
+        ],
+        "sha256": "ded9fd0bc380538f542c3eb1c87ba821d65686b9444767f6f8530c81be98ebac",
+        "rows": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "paths": [
+          "inputs/binary_activity/solvent_list.csv"
+        ],
+        "sha256": "00eb3e36300c2f409f89d3a3add7e93878a3ba12867f712c4b0ab16c0e1170ea"
+      }
+    ],
+    "url": "https://paddle-org.bj.bcebos.com/paddlematerials/datasets/thermodynamic_data_of_binary_mixtures/binary_activity.zip"
+  },
   "alex_mp20": {
     "checksum": "1bbc11fb9a37cc7af5a99715851d4fee6471bc9cc4b5f1ce7c0776ee1792f759",
     "directory": "alex_mp_20",

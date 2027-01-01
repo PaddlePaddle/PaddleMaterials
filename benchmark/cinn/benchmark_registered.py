@@ -36,6 +36,7 @@ except ModuleNotFoundError as error:
     from benchmark.cinn import common as cinn_common
 
 from ppmat.datasets.build_image import BuildImage
+from ppmat.datasets.build_mixture import BuildMixture
 from ppmat.datasets.build_molecule import BuildMolecule
 from ppmat.datasets.build_structure import BuildStructure
 from ppmat.predictor import PotentialPredictor
@@ -93,6 +94,19 @@ def build_workflow(
         )
         graph = build_graph(predictor, "xyz", XYZ)
         return predictor, lambda: predictor._run_model(graph), "model_predict"
+
+    if model_name.startswith("gegnn_"):
+        predictor = PropertyPredictor(
+            model_name=model_name,
+            device="gpu:0",
+            config_overrides=overrides,
+        )
+        builder = BuildMixture(
+            predictor.graph_converter_fn,
+            predictor.predict_config.get("build_molecule_cfg"),
+        )
+        mixture = builder("CCO", "O", 0.25)
+        return predictor, lambda: predictor._run_model(mixture), "model_predict"
 
     if model_name.startswith(("comformer_", "megnet_", "dimenetpp_")):
         predictor = PropertyPredictor(

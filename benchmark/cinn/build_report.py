@@ -37,6 +37,7 @@ TASK_BY_DIR = {
     "spectrum_enhancement": "显微图像增强与检测",
 }
 TASK_BY_PREFIX = {
+    "gegnn": TASK_BY_DIR["property_prediction"],
     "megnet": "性质预测",
     "comformer": "性质预测",
     "dimenetpp": "性质预测",
@@ -49,6 +50,7 @@ TASK_BY_PREFIX = {
     "sfin": "显微图像增强与检测",
 }
 FAMILY_BY_DIR = {
+    "gegnn": "GE-GNN",
     "megnet": "MEGNet",
     "comformer": "Comformer",
     "dimenetpp": "DimeNet++",
@@ -63,10 +65,11 @@ FAMILY_BY_DIR = {
 FAMILY_BY_PREFIX = dict(FAMILY_BY_DIR)
 TASK_ORDER = list(TASK_BY_DIR.values())
 FAMILY_ORDER = [
-    "megnet", "comformer", "dimenetpp", "spherenet", "mattergen",
+    "gegnn", "megnet", "comformer", "dimenetpp", "spherenet", "mattergen",
     "diffcsp", "chgnet", "mattersim", "diffnmr", "sfin",
 ]
 MODEL_ORDER = [
+    "gegnn_binary_activity_1edge", "gegnn_binary_activity_3edge",
     "megnet_mp2018_train_60k_e_form", "megnet_mp2018_train_60k_band_gap",
     "megnet_mp2018_train_60k_K", "megnet_mp2018_train_60k_G",
     "megnet_mp2024_train_130k_e_form", "megnet_jarvis_dft_2d_e_form",

@@ -3,7 +3,7 @@
 [随机数据测试](#随机数据测试)用固定的合成输入和随机初始化权重比较动态图与 CINN，
 覆盖 10 个模型的 12 个用例，无需下载数据集或模型包。
 [全量批测](#全量批测)的两个入口使用同一份生产注册表和支持策略，默认覆盖全部
-79 个 CINN 注册权重。InfGCN 仅支持 eager，不在 CINN 清单中。
+81 个 CINN 注册权重。InfGCN 仅支持 eager，不在 CINN 清单中。
 
 | 入口 | 工作流 | 输出用途 |
 | --- | --- | --- |
@@ -11,7 +11,7 @@
 | `cinn/run_registry_matrix.py` | 已有 Predictor/Sampler 的预测或采样 | 注册权重推理/采样耗时与 eager/CINN 对比 |
 | `cinn/run_accuracy_matrix.py` | 生产 Trainer 的训练与带标签评估 | 训练 loss、推理 loss/metric、数值误差与耗时对比 |
 
-注册权重的精度入口默认安排 76 个训练与 79 个推理测试对，共 155 对。3 个 ML2DDB 权重仅
+注册权重的精度入口默认安排 78 个训练与 81 个推理测试对，共 159 对。3 个 ML2DDB 权重仅
 比较已有 Sampler 的推理数值输出与耗时，并单独标记二维科学 metric 是否具备参考数据。
 缺少必要配置、真实标签数据或 metric 的项目仍保留在覆盖清单中，标明
 `unconfigured`，不算通过。原有预测/采样与带标签评估的计时范围不同，分别汇总。
@@ -45,7 +45,7 @@ benchmark/
 `synthetic_cases.py` 集中定义模型、随机输入、编译边界和训练损失。
 
 `common.py` 集中维护 CINN 注册表筛选、配置映射、默认权重和 AST/SOT 策略。
-CHGNet、MatterSim、SphereNet MD17 使用 AST 默认路径。两个全量批测入口默认从对应注册包
+GE-GNN、CHGNet、MatterSim、SphereNet MD17 使用 AST 默认路径。两个全量批测入口默认从对应注册包
 加载实际模型结构和预训练权重，不以另一份代表配置的随机模型替代注册权重。
 `cases.json` 的 10 系列代表配置仅供精度入口显式选择
 `--preset representative`，不是默认全量清单。

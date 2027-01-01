@@ -41,15 +41,15 @@ class RegistryCatalogueTests(unittest.TestCase):
         registry = self.common.load_model_registry()
         cases = self.common.enumerate_registered_cases(registry)
         expected = self.common.supported_models(registry)
-        self.assertEqual(len(registry), 96)
-        self.assertEqual(len(expected), 79)
+        self.assertEqual(len(registry), 98)
+        self.assertEqual(len(expected), 81)
         self.assertEqual([case["name"] for case in cases], expected)
         self.assertEqual(
             set(registry) - set(expected),
             {
                 name
                 for name in registry
-                if name.startswith(("infgcn_", "gpwno_", "gegnn_", "uma_"))
+                if name.startswith(("infgcn_", "gpwno_", "mace_", "uma_"))
             },
         )
         for case in cases:
@@ -141,13 +141,15 @@ class RegistryCatalogueTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "literal"):
                 self.common.load_model_registry(root)
 
-    def test_force_and_stress_families_share_ast_defaults(self):
+    def test_derivative_models_share_ast_defaults(self):
         for name in (
             "chgnet_mptrj",
             "mattersim_1M",
             "mattersim_5M",
             "spherenet_md17_aspirin",
             "spherenet_md17_uracil",
+            "gegnn_binary_activity_1edge",
+            "gegnn_binary_activity_3edge",
         ):
             with self.subTest(name=name):
                 self.assertTrue(self.common.requires_full_graph(name))
@@ -211,7 +213,7 @@ class RegistryCatalogueTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         lines = process.stdout.splitlines()
         self.assertEqual(lines[:-1], self.common.supported_models())
-        self.assertEqual(lines[-1], "total: 79")
+        self.assertEqual(lines[-1], "total: 81")
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@ def family_name(model_name: str) -> str:
         "dimenetpp_": "DimeNet++",
         "mattergen_": "MatterGen",
         "mattersim_": "MatterSim",
+        "gegnn_": "GE-GNN",
         "megnet_": "MEGNet",
         "sfin_": "SFIN",
     }
